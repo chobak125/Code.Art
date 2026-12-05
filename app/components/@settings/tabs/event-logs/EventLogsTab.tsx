@@ -19,43 +19,43 @@ interface SelectOption {
 const logLevelOptions: SelectOption[] = [
   {
     value: 'all',
-    label: 'All Types',
+    label: 'همه انواع',
     icon: 'i-ph:funnel',
     color: '#9333ea',
   },
   {
     value: 'provider',
-    label: 'LLM',
+    label: 'مدل هوش مصنوعی (LLM)',
     icon: 'i-ph:robot',
     color: '#10b981',
   },
   {
     value: 'api',
-    label: 'API',
+    label: 'درخواست API',
     icon: 'i-ph:cloud',
     color: '#3b82f6',
   },
   {
     value: 'error',
-    label: 'Errors',
+    label: 'خطاها',
     icon: 'i-ph:warning-circle',
     color: '#ef4444',
   },
   {
     value: 'warning',
-    label: 'Warnings',
+    label: 'هشدارها',
     icon: 'i-ph:warning',
     color: '#f59e0b',
   },
   {
     value: 'info',
-    label: 'Info',
+    label: 'اطلاعات',
     icon: 'i-ph:info',
     color: '#3b82f6',
   },
   {
     value: 'debug',
-    label: 'Debug',
+    label: 'دیباگ',
     icon: 'i-ph:bug',
     color: '#6b7280',
   },
@@ -77,7 +77,7 @@ const LogEntryItem = ({ log, isExpanded: forceExpanded, use24Hour, showTimestamp
 
   const timestamp = useMemo(() => {
     const date = new Date(log.timestamp);
-    return date.toLocaleTimeString('en-US', { hour12: !use24Hour });
+    return date.toLocaleTimeString('fa-IR', { hour12: !use24Hour });
   }, [log.timestamp, use24Hour]);
 
   const style = useMemo(() => {
@@ -136,15 +136,15 @@ const LogEntryItem = ({ log, isExpanded: forceExpanded, use24Hour, showTimestamp
       return (
         <div className="flex flex-col gap-2">
           <div className="flex items-center gap-2 text-xs text-bolt-elements-textSecondary">
-            <span>Model: {details.model}</span>
+            <span>مدل: {details.model}</span>
             <span>•</span>
-            <span>Tokens: {details.totalTokens}</span>
+            <span>توکن‌ها: {details.totalTokens}</span>
             <span>•</span>
-            <span>Duration: {details.duration}ms</span>
+            <span>زمان: {details.duration}ms</span>
           </div>
           {details.prompt && (
             <div className="flex flex-col gap-1">
-              <div className="text-xs font-medium text-bolt-elements-textPrimary">Prompt:</div>
+              <div className="text-xs font-medium text-bolt-elements-textPrimary">پرامپت:</div>
               <pre className="text-xs text-bolt-elements-textSecondary bg-bolt-elements-background-depth-2 rounded p-2 whitespace-pre-wrap">
                 {details.prompt}
               </pre>
@@ -152,7 +152,7 @@ const LogEntryItem = ({ log, isExpanded: forceExpanded, use24Hour, showTimestamp
           )}
           {details.response && (
             <div className="flex flex-col gap-1">
-              <div className="text-xs font-medium text-bolt-elements-textPrimary">Response:</div>
+              <div className="text-xs font-medium text-bolt-elements-textPrimary">پاسخ:</div>
               <pre className="text-xs text-bolt-elements-textSecondary bg-bolt-elements-background-depth-2 rounded p-2 whitespace-pre-wrap">
                 {details.response}
               </pre>
@@ -166,16 +166,20 @@ const LogEntryItem = ({ log, isExpanded: forceExpanded, use24Hour, showTimestamp
       return (
         <div className="flex flex-col gap-2">
           <div className="flex items-center gap-2 text-xs text-bolt-elements-textSecondary">
-            <span className={details.method === 'GET' ? 'text-green-500' : 'text-blue-500'}>{details.method}</span>
+            <span className={details.method === 'GET' ? 'text-green-500' : 'text-blue-500'} dir="ltr">
+              {details.method}
+            </span>
             <span>•</span>
-            <span>Status: {details.statusCode}</span>
+            <span>وضعیت: {details.statusCode}</span>
             <span>•</span>
-            <span>Duration: {details.duration}ms</span>
+            <span>زمان: {details.duration}ms</span>
           </div>
-          <div className="text-xs text-bolt-elements-textSecondary break-all">{details.url}</div>
+          <div className="text-xs text-bolt-elements-textSecondary break-all" dir="ltr">
+            {details.url}
+          </div>
           {details.request && (
             <div className="flex flex-col gap-1">
-              <div className="text-xs font-medium text-bolt-elements-textPrimary">Request:</div>
+              <div className="text-xs font-medium text-bolt-elements-textPrimary">درخواست:</div>
               <pre className="text-xs text-bolt-elements-textSecondary bg-bolt-elements-background-depth-2 rounded p-2 whitespace-pre-wrap">
                 {JSON.stringify(details.request, null, 2)}
               </pre>
@@ -183,7 +187,7 @@ const LogEntryItem = ({ log, isExpanded: forceExpanded, use24Hour, showTimestamp
           )}
           {details.response && (
             <div className="flex flex-col gap-1">
-              <div className="text-xs font-medium text-bolt-elements-textPrimary">Response:</div>
+              <div className="text-xs font-medium text-bolt-elements-textPrimary">پاسخ:</div>
               <pre className="text-xs text-bolt-elements-textSecondary bg-bolt-elements-background-depth-2 rounded p-2 whitespace-pre-wrap">
                 {JSON.stringify(details.response, null, 2)}
               </pre>
@@ -191,7 +195,7 @@ const LogEntryItem = ({ log, isExpanded: forceExpanded, use24Hour, showTimestamp
           )}
           {details.error && (
             <div className="flex flex-col gap-1">
-              <div className="text-xs font-medium text-red-500">Error:</div>
+              <div className="text-xs font-medium text-red-500">خطا:</div>
               <pre className="text-xs text-red-400 bg-red-50 dark:bg-red-500/10 rounded p-2 whitespace-pre-wrap">
                 {JSON.stringify(details.error, null, 2)}
               </pre>
@@ -234,7 +238,7 @@ const LogEntryItem = ({ log, isExpanded: forceExpanded, use24Hour, showTimestamp
                   onClick={() => setLocalExpanded(!localExpanded)}
                   className="appearance-none self-start rounded border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 px-2 py-1 text-xs font-medium text-bolt-elements-textSecondary transition-colors hover:border-purple-500/40 hover:bg-bolt-elements-background-depth-3 hover:text-purple-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-500"
                 >
-                  {localExpanded ? 'Hide' : 'Show'} Details
+                  {localExpanded ? 'پنهان کردن' : 'نمایش'} جزئیات
                 </button>
                 {localExpanded && renderDetails(log.details)}
               </>
@@ -430,15 +434,15 @@ export function EventLogsTab() {
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `bolt-event-logs-${new Date().toISOString()}.json`;
+      a.download = `codeart-event-logs-${new Date().toISOString()}.json`;
       document.body.appendChild(a);
       a.click();
       window.URL.revokeObjectURL(url);
       document.body.removeChild(a);
-      toast.success('Event logs exported successfully as JSON');
+      toast.success('خروجی JSON گزارش رویدادها با موفقیت ذخیره شد');
     } catch (error) {
       console.error('Failed to export JSON:', error);
-      toast.error('Failed to export event logs as JSON');
+      toast.error('خروجی گرفتن JSON از گزارش رویدادها ناموفق بود');
     }
   };
 
@@ -466,15 +470,15 @@ export function EventLogsTab() {
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `bolt-event-logs-${new Date().toISOString()}.csv`;
+      a.download = `codeart-event-logs-${new Date().toISOString()}.csv`;
       document.body.appendChild(a);
       a.click();
       window.URL.revokeObjectURL(url);
       document.body.removeChild(a);
-      toast.success('Event logs exported successfully as CSV');
+      toast.success('خروجی CSV گزارش رویدادها با موفقیت ذخیره شد');
     } catch (error) {
       console.error('Failed to export CSV:', error);
-      toast.error('Failed to export event logs as CSV');
+      toast.error('خروجی گرفتن CSV از گزارش رویدادها ناموفق بود');
     }
   };
 
@@ -515,10 +519,10 @@ export function EventLogsTab() {
       doc.setFont('helvetica', 'bold');
       doc.text('Event Logs Report', margin, 35);
 
-      // Add subtitle with bolt.diy
+      // Add subtitle with CodeArt
       doc.setFontSize(12);
       doc.setFont('helvetica', 'normal');
-      doc.text('bolt.diy - AI Development Platform', margin, 45);
+      doc.text('CodeArt - AI Development Platform', margin, 45);
       yPos = 70;
 
       // Add report summary section
@@ -715,14 +719,14 @@ export function EventLogsTab() {
         });
 
         // Add footer text
-        doc.text('Generated by bolt.diy', margin, doc.internal.pageSize.getHeight() - 10);
+        doc.text('Generated by CodeArt', margin, doc.internal.pageSize.getHeight() - 10);
 
         const dateStr = new Date().toLocaleDateString();
         doc.text(dateStr, pageWidth - margin, doc.internal.pageSize.getHeight() - 10, { align: 'right' });
       }
 
       // Save the PDF
-      doc.save(`bolt-event-logs-${new Date().toISOString()}.pdf`);
+      doc.save(`codeart-event-logs-${new Date().toISOString()}.pdf`);
       toast.success('Event logs exported successfully as PDF');
     } catch (error) {
       console.error('Failed to export PDF:', error);
@@ -754,40 +758,40 @@ export function EventLogsTab() {
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `bolt-event-logs-${new Date().toISOString()}.txt`;
+      a.download = `codeart-event-logs-${new Date().toISOString()}.txt`;
       document.body.appendChild(a);
       a.click();
       window.URL.revokeObjectURL(url);
       document.body.removeChild(a);
-      toast.success('Event logs exported successfully as text file');
+      toast.success('خروجی متنی گزارش رویدادها با موفقیت ذخیره شد');
     } catch (error) {
       console.error('Failed to export text file:', error);
-      toast.error('Failed to export event logs as text file');
+      toast.error('خروجی گرفتن فایل متنی از گزارش رویدادها ناموفق بود');
     }
   };
 
   const exportFormats: ExportFormat[] = [
     {
       id: 'json',
-      label: 'Export as JSON',
+      label: 'خروجی JSON',
       icon: 'i-ph:file-js',
       handler: exportAsJSON,
     },
     {
       id: 'csv',
-      label: 'Export as CSV',
+      label: 'خروجی CSV',
       icon: 'i-ph:file-csv',
       handler: exportAsCSV,
     },
     {
       id: 'pdf',
-      label: 'Export as PDF',
+      label: 'خروجی PDF',
       icon: 'i-ph:file-pdf',
       handler: exportAsPDF,
     },
     {
       id: 'txt',
-      label: 'Export as Text',
+      label: 'خروجی متنی (Text)',
       icon: 'i-ph:file-text',
       handler: exportAsText,
     },
@@ -820,14 +824,14 @@ export function EventLogsTab() {
           )}
         >
           <span className="i-ph:download text-lg text-gray-500 dark:text-gray-400 group-hover:text-purple-500 transition-colors" />
-          Export
+          خروجی
         </button>
 
         <Dialog showCloseButton>
           <div className="p-6">
             <DialogTitle className="flex items-center gap-2">
               <div className="i-ph:download w-5 h-5" />
-              Export Event Logs
+              خروجی گزارش رویدادها
             </DialogTitle>
 
             <div className="mt-4 flex flex-col gap-2">
@@ -836,7 +840,7 @@ export function EventLogsTab() {
                   key={format.id}
                   onClick={() => handleFormatClick(format.handler)}
                   className={classNames(
-                    'flex items-center gap-3 px-4 py-3 text-sm rounded-lg transition-colors w-full text-left',
+                    'flex items-center gap-3 px-4 py-3 text-sm rounded-lg transition-colors w-full text-start',
                     'bg-bolt-elements-background-depth-1',
                     'border border-bolt-elements-borderColor',
                     'hover:bg-bolt-elements-background-depth-2',
@@ -848,10 +852,10 @@ export function EventLogsTab() {
                   <div>
                     <div className="font-medium">{format.label}</div>
                     <div className="text-xs text-bolt-elements-textSecondary mt-0.5">
-                      {format.id === 'json' && 'Export as a structured JSON file'}
-                      {format.id === 'csv' && 'Export as a CSV spreadsheet'}
-                      {format.id === 'pdf' && 'Export as a formatted PDF document'}
-                      {format.id === 'txt' && 'Export as a formatted text file'}
+                      {format.id === 'json' && 'ذخیره در قالب فایل ساختاریافته JSON'}
+                      {format.id === 'csv' && 'ذخیره در قالب جدول CSV'}
+                      {format.id === 'pdf' && 'ذخیره در قالب سند PDF'}
+                      {format.id === 'txt' && 'ذخیره در قالب فایل متنی ساده'}
                     </div>
                   </div>
                 </button>
@@ -865,7 +869,7 @@ export function EventLogsTab() {
 
   return (
     <div className="flex h-full flex-col gap-6">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between flex-wrap gap-3">
         <DropdownMenu.Root open={showLevelFilter} onOpenChange={setShowLevelFilter}>
           <DropdownMenu.Trigger asChild>
             <button
@@ -883,7 +887,7 @@ export function EventLogsTab() {
                 className={classNames('text-lg', selectedLevelOption?.icon || 'i-ph:funnel')}
                 style={{ color: selectedLevelOption?.color }}
               />
-              {selectedLevelOption?.label || 'All Types'}
+              {selectedLevelOption?.label || 'همه انواع'}
               <span className="i-ph:caret-down text-lg text-gray-500 dark:text-gray-400" />
             </button>
           </DropdownMenu.Trigger>
@@ -901,7 +905,7 @@ export function EventLogsTab() {
                   className="group flex items-center px-4 py-2.5 text-sm text-gray-700 dark:text-gray-200 hover:bg-purple-500/10 dark:hover:bg-purple-500/20 cursor-pointer transition-colors"
                   onClick={() => handleLevelFilterChange(option.value)}
                 >
-                  <div className="mr-3 flex h-5 w-5 items-center justify-center">
+                  <div className="me-3 flex h-5 w-5 items-center justify-center">
                     <div
                       className={classNames(option.icon, 'text-lg group-hover:text-purple-500 transition-colors')}
                       style={{ color: option.color }}
@@ -914,14 +918,14 @@ export function EventLogsTab() {
           </DropdownMenu.Portal>
         </DropdownMenu.Root>
 
-        <div className="flex items-center gap-4">
+        <div className="flex items-center gap-4 flex-wrap">
           <div className="flex items-center gap-2">
             <Switch
               checked={showTimestamps}
               onCheckedChange={(value) => handlePreferenceChange('timestamps', value)}
               className="data-[state=checked]:bg-purple-500"
             />
-            <span className="text-sm text-gray-500 dark:text-gray-400">Show Timestamps</span>
+            <span className="text-sm text-gray-500 dark:text-gray-400">نمایش زمان</span>
           </div>
 
           <div className="flex items-center gap-2">
@@ -930,7 +934,7 @@ export function EventLogsTab() {
               onCheckedChange={(value) => handlePreferenceChange('24hour', value)}
               className="data-[state=checked]:bg-purple-500"
             />
-            <span className="text-sm text-gray-500 dark:text-gray-400">24h Time</span>
+            <span className="text-sm text-gray-500 dark:text-gray-400">ساعت ۲۴ ساعته</span>
           </div>
 
           <div className="flex items-center gap-2">
@@ -939,7 +943,7 @@ export function EventLogsTab() {
               onCheckedChange={(value) => handlePreferenceChange('autoExpand', value)}
               className="data-[state=checked]:bg-purple-500"
             />
-            <span className="text-sm text-gray-500 dark:text-gray-400">Auto Expand</span>
+            <span className="text-sm text-gray-500 dark:text-gray-400">باز کردن خودکار</span>
           </div>
 
           <div className="w-px h-4 bg-gray-200 dark:bg-gray-700" />
@@ -958,7 +962,7 @@ export function EventLogsTab() {
             )}
           >
             <span className="i-ph:arrows-clockwise text-lg text-gray-500 dark:text-gray-400 group-hover:text-purple-500 transition-colors" />
-            Refresh
+            بروزرسانی
           </button>
 
           <ExportButton />
@@ -969,11 +973,11 @@ export function EventLogsTab() {
         <div className="relative">
           <input
             type="text"
-            placeholder="Search logs..."
+            placeholder="جستجو در گزارش‌ها..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             className={classNames(
-              'w-full px-4 py-2 pl-10 rounded-lg',
+              'w-full px-4 py-2 ps-10 rounded-lg',
               'bg-bolt-elements-background-depth-2',
               'border border-bolt-elements-borderColor',
               'text-bolt-elements-textPrimary placeholder:text-bolt-elements-textTertiary',
@@ -981,7 +985,7 @@ export function EventLogsTab() {
               'transition-all duration-200',
             )}
           />
-          <div className="absolute left-3 top-1/2 -translate-y-1/2">
+          <div className="absolute start-3 top-1/2 -translate-y-1/2">
             <div className="i-ph:magnifying-glass text-lg text-gray-500 dark:text-gray-400" />
           </div>
         </div>
@@ -999,8 +1003,8 @@ export function EventLogsTab() {
           >
             <span className="i-ph:clipboard-text text-4xl text-gray-400 dark:text-gray-600" />
             <div className="flex flex-col gap-1">
-              <h3 className="text-sm font-medium text-bolt-elements-textPrimary">No Logs Found</h3>
-              <p className="text-sm text-gray-500 dark:text-gray-400">Try adjusting your search or filters</p>
+              <h3 className="text-sm font-medium text-bolt-elements-textPrimary">گزارشی یافت نشد</h3>
+              <p className="text-sm text-gray-500 dark:text-gray-400">عبارت جستجو یا فیلترهای خود را تغییر دهید</p>
             </div>
           </motion.div>
         ) : (

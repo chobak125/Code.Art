@@ -135,7 +135,7 @@ export const Dialog = memo(
                 <RadixDialog.Close asChild onClick={onClose}>
                   <IconButton
                     icon="i-ph:x"
-                    className="absolute top-3 right-3 text-bolt-elements-textTertiary hover:text-bolt-elements-textSecondary"
+                    className="absolute top-3 end-3 text-bolt-elements-textTertiary hover:text-bolt-elements-textSecondary"
                   />
                 </RadixDialog.Close>
               )}
@@ -205,7 +205,7 @@ export function ConfirmationDialog({
   onClose,
   title,
   description,
-  confirmLabel = 'Confirm',
+  confirmLabel = 'تأیید',
   cancelLabel = 'Cancel',
   variant = 'default',
   isLoading = false,
@@ -305,7 +305,7 @@ export function SelectionDialog({
   isOpen,
   onClose,
   onConfirm,
-  confirmLabel = 'Confirm',
+  confirmLabel = 'تأیید',
   maxHeight = '60vh',
 }: SelectionDialogProps) {
   const [selectedItems, setSelectedItems] = useState<string[]>([]);
@@ -352,7 +352,7 @@ export function SelectionDialog({
         key={item.id}
         {...ariaAttributes}
         className={classNames(
-          'flex items-start space-x-3 p-2 rounded-md transition-colors',
+          'flex items-start gap-3 p-2 rounded-md transition-colors',
           selectedItems.includes(item.id)
             ? 'bg-bolt-elements-item-backgroundAccent'
             : 'bg-bolt-elements-bg-depth-2 hover:bg-bolt-elements-item-backgroundActive',
@@ -392,14 +392,14 @@ export function SelectionDialog({
         <div className="p-6 bg-white dark:bg-gray-950 relative z-10">
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription className="mt-2 mb-4">
-            Select the items you want to include and click{' '}
-            <span className="text-bolt-elements-item-contentAccent font-medium">{confirmLabel}</span>.
+            موارد مورد نظر خود را انتخاب کنید و روی{' '}
+            <span className="text-bolt-elements-item-contentAccent font-medium">{confirmLabel}</span> کلیک کنید.
           </DialogDescription>
 
           <div className="py-4">
             <div className="flex items-center justify-between mb-4">
               <span className="text-sm font-medium text-bolt-elements-textSecondary">
-                {selectedItems.length} of {items.length} selected
+                {selectedItems.length} از {items.length} انتخاب شده
               </span>
               <Button
                 variant="ghost"
@@ -407,12 +407,12 @@ export function SelectionDialog({
                 onClick={handleSelectAll}
                 className="text-xs h-8 px-2 text-bolt-elements-textPrimary hover:text-bolt-elements-item-contentAccent hover:bg-bolt-elements-item-backgroundAccent bg-bolt-elements-bg-depth-2 dark:bg-transparent"
               >
-                {selectAll ? 'Deselect All' : 'Select All'}
+                {selectAll ? 'لغو انتخاب همه' : 'انتخاب همه'}
               </Button>
             </div>
 
             <div
-              className="pr-2 border rounded-md border-bolt-elements-borderColor bg-bolt-elements-bg-depth-2"
+              className="pe-2 border rounded-md border-bolt-elements-borderColor bg-bolt-elements-bg-depth-2"
               style={{
                 maxHeight,
               }}
@@ -427,7 +427,9 @@ export function SelectionDialog({
                   className="scrollbar-thin scrollbar-thumb-rounded scrollbar-thumb-bolt-elements-bg-depth-3"
                 />
               ) : (
-                <div className="text-center py-4 text-sm text-bolt-elements-textTertiary">No items to display</div>
+                <div className="text-center py-4 text-sm text-bolt-elements-textTertiary">
+                  موردی برای نمایش وجود ندارد
+                </div>
               )}
             </div>
           </div>
@@ -438,7 +440,7 @@ export function SelectionDialog({
               onClick={onClose}
               className="border-bolt-elements-borderColor text-bolt-elements-textPrimary hover:bg-bolt-elements-item-backgroundActive"
             >
-              Cancel
+              انصراف
             </Button>
             <Button
               onClick={handleConfirm}

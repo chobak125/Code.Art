@@ -44,8 +44,8 @@ export default function McpTab() {
   useEffect(() => {
     if (!isInitialized) {
       initialize().catch((err) => {
-        setError(`Failed to initialize MCP settings: ${err instanceof Error ? err.message : String(err)}`);
-        toast.error('Failed to load MCP configuration');
+        setError(`مقداردهی اولیه تنظیمات MCP ناموفق بود: ${err instanceof Error ? err.message : String(err)}`);
+        toast.error('بارگذاری پیکربندی MCP ناموفق بود');
       });
     }
   }, [isInitialized]);
@@ -61,7 +61,7 @@ export default function McpTab() {
       setError(null);
       return JSON.parse(mcpConfigText) as MCPConfig;
     } catch (e) {
-      setError(`Invalid JSON format: ${e instanceof Error ? e.message : String(e)}`);
+      setError(`قالب JSON نامعتبر است: ${e instanceof Error ? e.message : String(e)}`);
       return null;
     }
   }, [mcpConfigText]);
@@ -85,12 +85,12 @@ export default function McpTab() {
         connectorEnabled: settings.connectorEnabled,
         toolEnabled: settings.toolEnabled,
       });
-      toast.success('MCP configuration saved');
+      toast.success('پیکربندی MCP ذخیره شد');
 
       setError(null);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to save configuration');
-      toast.error('Failed to save MCP configuration');
+      setError(e instanceof Error ? e.message : 'ذخیره پیکربندی ناموفق بود');
+      toast.error('ذخیره پیکربندی MCP ناموفق بود');
     } finally {
       setIsSaving(false);
     }
@@ -112,7 +112,7 @@ export default function McpTab() {
     try {
       await checkServersAvailabilities();
     } catch (e) {
-      setError(`Failed to check server availability: ${e instanceof Error ? e.message : String(e)}`);
+      setError(`بررسی وضعیت سرورها ناموفق بود: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
       setIsCheckingServers(false);
     }
@@ -128,7 +128,9 @@ export default function McpTab() {
     <div className="max-w-2xl mx-auto space-y-6">
       <section aria-labelledby="server-status-heading">
         <div className="flex justify-between items-center mb-3">
-          <h2 className="text-base font-medium text-bolt-elements-textPrimary">MCP Servers Configured</h2>{' '}
+          <h2 id="server-status-heading" className="text-base font-medium text-bolt-elements-textPrimary">
+            سرورهای MCP پیکربندی‌شده
+          </h2>{' '}
           <button
             onClick={checkServerAvailability}
             disabled={isCheckingServers || !parsedConfig || serverEntries.length === 0}
@@ -146,7 +148,7 @@ export default function McpTab() {
             ) : (
               <div className="i-ph:arrow-counter-clockwise w-3 h-3" />
             )}
-            Check availability
+            بررسی دسترسی‌پذیری
           </button>
         </div>
         <McpServerList
@@ -158,19 +160,22 @@ export default function McpTab() {
       </section>
 
       <section aria-labelledby="config-section-heading">
-        <h2 className="text-base font-medium text-bolt-elements-textPrimary mb-3">Configuration</h2>
+        <h2 id="config-section-heading" className="text-base font-medium text-bolt-elements-textPrimary mb-3">
+          پیکربندی
+        </h2>
 
         <div className="space-y-4">
           <div>
             <label htmlFor="mcp-config" className="block text-sm text-bolt-elements-textSecondary mb-2">
-              Configuration JSON
+              پیکربندی JSON
             </label>
             <textarea
               id="mcp-config"
+              dir="ltr"
               value={mcpConfigText}
               onChange={(e) => setMCPConfigText(e.target.value)}
               className={classNames(
-                'w-full px-3 py-2 rounded-lg text-sm font-mono h-72',
+                'w-full px-3 py-2 rounded-lg text-sm font-mono h-72 text-left',
                 'bg-[#F8F8F8] dark:bg-[#1A1A1A]',
                 'border',
                 error ? 'border-bolt-elements-icon-error' : 'border-[#E5E5E5] dark:border-[#333333]',
@@ -182,12 +187,13 @@ export default function McpTab() {
           <div>{error && <p className="mt-2 mb-2 text-sm text-bolt-elements-icon-error">{error}</p>}</div>
           <div>
             <label htmlFor="max-llm-steps" className="block text-sm text-bolt-elements-textSecondary mb-2">
-              Maximum number of sequential LLM calls (steps)
+              حداکثر تعداد فراخوانی‌های پیاپی مدل (مرحله)
             </label>
             <input
               id="max-llm-steps"
               type="number"
-              placeholder="Maximum number of sequential LLM calls"
+              dir="ltr"
+              placeholder="حداکثر تعداد فراخوانی‌های پیاپی مدل"
               min="1"
               max="20"
               value={maxLLMSteps}
@@ -196,14 +202,14 @@ export default function McpTab() {
             />
           </div>
           <div className="mt-2 text-sm text-bolt-elements-textSecondary">
-            The MCP configuration format is identical to the one used in Claude Desktop.
+            قالب پیکربندی MCP با ساختار استاندارد Claude Desktop یکسان است.{' '}
             <a
               href="https://modelcontextprotocol.io/examples"
               target="_blank"
               rel="noopener noreferrer"
               className="text-bolt-elements-link hover:underline inline-flex items-center gap-1"
             >
-              View example servers
+              مشاهده سرورهای نمونه
               <div className="i-ph:arrow-square-out w-4 h-4" />
             </a>
           </div>
@@ -217,7 +223,7 @@ export default function McpTab() {
                     bg-bolt-elements-background-depth-2 text-bolt-elements-textSecondary
                     hover:bg-bolt-elements-background-depth-3"
         >
-          Load Example
+          بارگذاری نمونه
         </button>
 
         <div className="flex gap-2">
@@ -233,7 +239,7 @@ export default function McpTab() {
             )}
           >
             <div className="i-ph:floppy-disk w-4 h-4" />
-            {isSaving ? 'Saving...' : 'Save Configuration'}
+            {isSaving ? 'در حال ذخیره...' : 'ذخیره پیکربندی'}
           </button>
         </div>
       </div>

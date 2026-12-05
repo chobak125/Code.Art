@@ -613,6 +613,14 @@ export class FilesStore {
 
     const container = await this.#webcontainer;
 
+    /*
+     * In persistent server Docker mode each chat owns its own isolated volume;
+     * do not wipe outgoing chat files on disk during workbench resets/switches.
+     */
+    if ((container as unknown as { mode?: string }).mode === 'docker') {
+      return;
+    }
+
     try {
       for (const entry of await container.fs.readdir('.')) {
         await container.fs.rm(entry, { recursive: true });

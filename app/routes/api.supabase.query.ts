@@ -1,9 +1,14 @@
 import type { ActionFunctionArgs } from 'react-router';
+import { disabledCloudRouteResponse, isConnectorEnabledInPlatform } from '~/config/platform';
 import { createScopedLogger } from '~/utils/logger';
 
 const logger = createScopedLogger('api.supabase.query');
 
 export async function action({ request }: ActionFunctionArgs) {
+  if (!isConnectorEnabledInPlatform('supabase')) {
+    return disabledCloudRouteResponse('Supabase Cloud');
+  }
+
   if (request.method !== 'POST') {
     return new Response('Method not allowed', { status: 405 });
   }

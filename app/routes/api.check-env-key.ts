@@ -1,5 +1,5 @@
 import type { LoaderFunction } from 'react-router';
-import { getApiKeysFromCookie } from '~/lib/api/cookies';
+import { resolveEffectiveApiKeysForRequest } from '~/lib/.server/billing/request-guard';
 import { LLMManager } from '~/lib/modules/llm/manager';
 
 export const loader: LoaderFunction = async ({ context, request }) => {
@@ -19,9 +19,8 @@ export const loader: LoaderFunction = async ({ context, request }) => {
 
   const envVarName = providerInstance.config.apiTokenKey;
 
-  // Get API keys from cookie
-  const cookieHeader = request.headers.get('Cookie');
-  const apiKeys = getApiKeysFromCookie(cookieHeader);
+  // Resolve client-supplied keys only when personal API key mode is permitted for this client
+  const { apiKeys } = await resolveEffectiveApiKeysForRequest(request, context?.cloudflare?.env as any);
 
   /*
    * Check API key in order of precedence:

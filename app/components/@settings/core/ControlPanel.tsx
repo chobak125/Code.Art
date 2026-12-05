@@ -42,18 +42,18 @@ interface ControlPanelProps {
 const BETA_TABS = new Set<TabType>(['local-providers', 'mcp']);
 
 const BetaLabel = () => (
-  <div className="absolute top-2 right-2 px-1.5 py-0.5 rounded-full bg-purple-500/10 dark:bg-purple-500/20">
-    <span className="text-[10px] font-medium text-purple-600 dark:text-purple-400">BETA</span>
+  <div className="absolute top-2 end-2 px-1.5 py-0.5 rounded-full bg-purple-500/10 dark:bg-purple-500/20">
+    <span className="text-[10px] font-medium text-purple-600 dark:text-purple-400">آزمایشی</span>
   </div>
 );
 
 const NAV_GROUPS: { label: string; tabs: TabType[] }[] = [
-  { label: 'Preferences', tabs: ['settings'] },
-  { label: 'Account', tabs: ['profile', 'notifications'] },
-  { label: 'Workspace', tabs: ['features', 'data', 'event-logs'] },
-  { label: 'AI Providers', tabs: ['cloud-providers', 'local-providers'] },
-  { label: 'Integrations', tabs: ['connectors', 'mcp'] },
-  { label: 'Extensions', tabs: ['plugins'] },
+  { label: 'ترجیحات', tabs: ['settings'] },
+  { label: 'حساب کاربری', tabs: ['profile', 'notifications'] },
+  { label: 'فضای کاری', tabs: ['features', 'data', 'event-logs'] },
+  { label: 'ارائه‌دهندگان هوش مصنوعی', tabs: ['cloud-providers', 'local-providers'] },
+  { label: 'اتصال‌ها و سرویس‌ها', tabs: ['connectors', 'mcp'] },
+  { label: 'افزونه‌ها', tabs: ['plugins'] },
 ];
 
 export const ControlPanel = ({ open, onClose, initialTab }: ControlPanelProps) => {
@@ -194,9 +194,9 @@ export const ControlPanel = ({ open, onClose, initialTab }: ControlPanelProps) =
   const getStatusMessage = (tabId: TabType): string => {
     switch (tabId) {
       case 'features':
-        return `${unviewedFeatures.length} new feature${unviewedFeatures.length === 1 ? '' : 's'} to explore`;
+        return `${unviewedFeatures.length} قابلیت جدید برای بررسی`;
       case 'notifications':
-        return `${unreadNotifications.length} unread notification${unreadNotifications.length === 1 ? '' : 's'}`;
+        return `${unreadNotifications.length} اعلان خوانده‌نشده`;
       case 'connectors':
       case 'github':
       case 'gitlab':
@@ -204,10 +204,10 @@ export const ControlPanel = ({ open, onClose, initialTab }: ControlPanelProps) =
       case 'vercel':
       case 'netlify':
         return currentIssue === 'disconnected'
-          ? 'Connection lost'
+          ? 'اتصال قطع شده است'
           : currentIssue === 'high-latency'
-            ? 'High latency detected'
-            : 'Connection issues detected';
+            ? 'تاخیر بالا در اتصال تشخیص داده شد'
+            : 'اختلال در اتصال تشخیص داده شد';
       default:
         return '';
     }
@@ -273,12 +273,12 @@ export const ControlPanel = ({ open, onClose, initialTab }: ControlPanelProps) =
               )}
             >
               <div className="relative z-10 flex h-full min-h-0">
-                <aside className="flex w-[248px] shrink-0 flex-col border-r border-bolt-elements-borderColor bg-bolt-elements-background-depth-2">
+                <aside className="flex w-[248px] shrink-0 flex-col border-e border-bolt-elements-borderColor bg-bolt-elements-background-depth-2">
                   <button
                     onClick={handleClose}
-                    className="mx-4 mt-4 flex appearance-none items-center gap-2 border-0 border-b border-solid border-bolt-elements-borderColor bg-transparent px-2 pb-5 pt-2 text-left text-sm font-semibold text-bolt-elements-textPrimary hover:text-bolt-elements-item-contentAccent"
+                    className="mx-4 mt-4 flex appearance-none items-center gap-2 border-0 border-b border-solid border-bolt-elements-borderColor bg-transparent px-2 pb-5 pt-2 text-start text-sm font-semibold text-bolt-elements-textPrimary hover:text-bolt-elements-item-contentAccent"
                   >
-                    <span className="i-ph:arrow-left w-4 h-4" /> Back to project
+                    <span className="i-ph:arrow-right w-4 h-4" /> بازگشت به پروژه
                   </button>
                   <nav className="min-h-0 flex-1 overflow-y-auto modern-scrollbar px-3 py-4">
                     {navigationTabs.map((group) => (
@@ -295,7 +295,7 @@ export const ControlPanel = ({ open, onClose, initialTab }: ControlPanelProps) =
                               key={tabId}
                               onClick={() => handleTabClick(tabId)}
                               className={classNames(
-                                'flex w-full appearance-none items-center gap-3 rounded-md border-0 px-2 py-2 text-left text-sm transition-colors',
+                                'flex w-full appearance-none items-center gap-3 rounded-md border-0 px-2 py-2 text-start text-sm transition-colors',
                                 selected
                                   ? 'bg-bolt-elements-item-backgroundAccent text-bolt-elements-item-contentAccent'
                                   : 'bg-transparent text-bolt-elements-textSecondary hover:bg-bolt-elements-item-backgroundActive hover:text-bolt-elements-textPrimary',
@@ -318,10 +318,10 @@ export const ControlPanel = ({ open, onClose, initialTab }: ControlPanelProps) =
                   ) : !activeTab ? (
                     <div className="mx-auto max-w-5xl">
                       <DialogTitle className="mb-1 text-2xl font-semibold text-bolt-elements-textPrimary">
-                        Control Panel
+                        تنظیمات سیستم
                       </DialogTitle>
                       <p className="mb-6 text-sm text-bolt-elements-textSecondary">
-                        Manage your account, preferences, providers, and connected services.
+                        مدیریت حساب کاربری، ترجیحات، ارائه‌دهندگان هوش مصنوعی و سرویس‌های متصل.
                       </p>
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                         {visibleTabs.map((tab, index) => (

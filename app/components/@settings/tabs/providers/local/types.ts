@@ -38,7 +38,7 @@ export const PROVIDER_ICONS = {
 } as const;
 
 export const PROVIDER_DESCRIPTIONS = {
-  Ollama: 'Run open-source models locally on your machine',
-  LMStudio: 'Local model inference with LM Studio',
-  OpenAILike: 'Connect to OpenAI-compatible API endpoints',
+  Ollama: 'اجرای مدل‌های متن‌باز به صورت محلی روی سیستم یا سرور شخصی',
+  LMStudio: 'اجرای مدل‌های محلی با رابط کاربری و سرور LM Studio',
+  OpenAILike: 'اتصال به سرورهای محلی یا اختصاصی سازگار با API استاندارد OpenAI',
 } as const;

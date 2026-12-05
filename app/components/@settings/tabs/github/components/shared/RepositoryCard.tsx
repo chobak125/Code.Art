@@ -39,22 +39,22 @@ export function RepositoryCard({
 
   const formatTimeAgo = () => {
     if (daysSinceUpdate === 0) {
-      return 'Today';
+      return 'امروز';
     }
 
     if (daysSinceUpdate === 1) {
-      return '1 day ago';
+      return '۱ روز پیش';
     }
 
     if (daysSinceUpdate < 7) {
-      return `${daysSinceUpdate} days ago`;
+      return `${daysSinceUpdate} روز پیش`;
     }
 
     if (daysSinceUpdate < 30) {
-      return `${Math.floor(daysSinceUpdate / 7)} weeks ago`;
+      return `${Math.floor(daysSinceUpdate / 7)} هفته پیش`;
     }
 
-    return new Date(repository.updated_at).toLocaleDateString(undefined, {
+    return new Date(repository.updated_at).toLocaleDateString('fa-IR', {
       year: 'numeric',
       month: 'short',
       day: 'numeric',
@@ -117,18 +117,18 @@ export function RepositoryCard({
 
   const getHealthTitle = () => {
     if (repository.archived) {
-      return 'Archived';
+      return 'بایگانی‌شده';
     }
 
     if (daysSinceUpdate < 7) {
-      return 'Very Active';
+      return 'بسیار فعال';
     }
 
     if (daysSinceUpdate < 30 && repository.stargazers_count > 0) {
-      return 'Healthy';
+      return 'سالم';
     }
 
-    return 'Needs Attention';
+    return 'نیازمند توجه';
   };
 
   const health = showHealthScore ? calculateHealthScore() : null;
@@ -138,7 +138,7 @@ export function RepositoryCard({
       <button
         onClick={onSelect}
         className={classNames(
-          'w-full text-left p-3 rounded-lg border border-bolt-elements-borderColor hover:border-bolt-elements-borderColorActive hover:bg-bolt-elements-background-depth-1 transition-all duration-200',
+          'w-full text-start p-3 rounded-lg border border-bolt-elements-borderColor hover:border-bolt-elements-borderColorActive hover:bg-bolt-elements-background-depth-1 transition-all duration-200',
           className,
         )}
       >
@@ -209,8 +209,8 @@ export function RepositoryCard({
       {/* Repository Health Indicator */}
       {variant === 'detailed' && (
         <div
-          className={`absolute top-2 right-2 w-2 h-2 rounded-full ${getHealthIndicatorColor()}`}
-          title={`Repository Health: ${getHealthTitle()}`}
+          className={`absolute top-2 end-2 w-2 h-2 rounded-full ${getHealthIndicatorColor()}`}
+          title={`وضعیت سلامت مخزن: ${getHealthTitle()}`}
         />
       )}
 
@@ -227,33 +227,33 @@ export function RepositoryCard({
               {repository.name}
             </h5>
             {repository.fork && (
-              <span title="Forked repository">
+              <span title="مخزن انشعاب‌یافته (Fork)">
                 <GitFork className="w-3 h-3 text-bolt-elements-textTertiary" />
               </span>
             )}
             {repository.archived && (
-              <span title="Archived repository">
+              <span title="مخزن بایگانی‌شده">
                 <Archive className="w-3 h-3 text-bolt-elements-textTertiary" />
               </span>
             )}
           </div>
           <div className="flex items-center gap-3 text-xs text-bolt-elements-textSecondary">
-            <span className="flex items-center gap-1" title="Stars">
+            <span className="flex items-center gap-1" title="ستاره‌ها">
               <Star className="w-3.5 h-3.5 text-bolt-elements-icon-warning" />
               {repository.stargazers_count.toLocaleString()}
             </span>
-            <span className="flex items-center gap-1" title="Forks">
+            <span className="flex items-center gap-1" title="انشعاب‌ها (Forks)">
               <GitFork className="w-3.5 h-3.5 text-bolt-elements-icon-info" />
               {repository.forks_count.toLocaleString()}
             </span>
             {showExtendedMetrics && repository.issues_count !== undefined && (
-              <span className="flex items-center gap-1" title="Open Issues">
+              <span className="flex items-center gap-1" title="مسئله‌های باز">
                 <Circle className="w-3.5 h-3.5 text-bolt-elements-icon-error" />
                 {repository.issues_count}
               </span>
             )}
             {showExtendedMetrics && repository.pull_requests_count !== undefined && (
-              <span className="flex items-center gap-1" title="Pull Requests">
+              <span className="flex items-center gap-1" title="درخواست‌های ادغام (PR)">
                 <GitPullRequest className="w-3.5 h-3.5 text-bolt-elements-icon-success" />
                 {repository.pull_requests_count}
               </span>
@@ -284,12 +284,12 @@ export function RepositoryCard({
               ))}
             {repository.archived && (
               <span className="px-2 py-0.5 rounded-full bg-gray-100 text-gray-800 dark:bg-gray-900/20 dark:text-gray-400">
-                Archived
+                بایگانی‌شده
               </span>
             )}
             {repository.fork && (
               <span className="px-2 py-0.5 rounded-full bg-purple-100 text-purple-800 dark:bg-purple-900/20 dark:text-purple-400">
-                Fork
+                انشعاب (Fork)
               </span>
             )}
           </div>
@@ -297,34 +297,34 @@ export function RepositoryCard({
 
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-3 text-xs text-bolt-elements-textSecondary">
-            <span className="flex items-center gap-1" title="Default Branch">
+            <span className="flex items-center gap-1" title="شاخه پیش‌فرض">
               <GitBranch className="w-3.5 h-3.5" />
               {repository.default_branch}
             </span>
             {showExtendedMetrics && repository.branches_count && (
-              <span className="flex items-center gap-1" title="Total Branches">
+              <span className="flex items-center gap-1" title="کل شاخه‌ها">
                 <GitFork className="w-3.5 h-3.5" />
                 {repository.branches_count}
               </span>
             )}
             {showExtendedMetrics && repository.contributors_count && (
-              <span className="flex items-center gap-1" title="Contributors">
+              <span className="flex items-center gap-1" title="مشارکت‌کنندگان">
                 <Users className="w-3.5 h-3.5" />
                 {repository.contributors_count}
               </span>
             )}
             {repository.size && (
-              <span className="flex items-center gap-1" title="Size">
+              <span className="flex items-center gap-1" title="حجم">
                 <Database className="w-3.5 h-3.5" />
-                {(repository.size / 1024).toFixed(1)}MB
+                {(repository.size / 1024).toFixed(1)} مگابایت
               </span>
             )}
-            <span className="flex items-center gap-1" title="Last Updated">
+            <span className="flex items-center gap-1" title="آخرین بروزرسانی">
               <Clock className="w-3.5 h-3.5" />
               {formatTimeAgo()}
             </span>
             {repository.topics && repository.topics.length > 0 && (
-              <span className="flex items-center gap-1" title={`Topics: ${repository.topics.join(', ')}`}>
+              <span className="flex items-center gap-1" title={`موضوعات: ${repository.topics.join(', ')}`}>
                 <Tag className="w-3.5 h-3.5" />
                 {repository.topics.length}
               </span>
@@ -336,7 +336,7 @@ export function RepositoryCard({
             {health && (
               <div
                 className="flex items-center gap-1"
-                title={`Health Score: ${health.percentage}% (${health.score}/${health.maxScore})`}
+                title={`امتیاز سلامت: ${health.percentage}% (${health.score}/${health.maxScore})`}
               >
                 <Heart className={`w-3.5 h-3.5 ${health.color}`} />
                 <span className={`text-xs font-medium ${health.color}`}>{health.percentage}%</span>
@@ -346,12 +346,12 @@ export function RepositoryCard({
             {onSelect && (
               <span
                 className={classNames(
-                  'flex items-center gap-1 ml-2 transition-colors',
+                  'flex items-center gap-1 ms-2 transition-colors',
                   'group-hover:text-bolt-elements-item-contentAccent',
                 )}
               >
                 <ExternalLink className="w-3.5 h-3.5" />
-                View
+                مشاهده
               </span>
             )}
           </div>

@@ -43,7 +43,7 @@ export function FirstRunOnboarding() {
   const initializeMcp = useMCPStore((store) => store.initialize);
   const updateMcpSettings = useMCPStore((store) => store.updateSettings);
   const mcpInitialized = useMCPStore((store) => store.isInitialized);
-  const stepTitles = useMemo(() => ['Your profile', 'Connect an AI provider', 'MCP servers', 'Appearance'], []);
+  const stepTitles = useMemo(() => ['پروفایل شما', 'اتصال هوش مصنوعی', 'سرورهای MCP', 'ظاهر برنامه'], []);
 
   useEffect(() => {
     let active = true;
@@ -198,7 +198,7 @@ export function FirstRunOnboarding() {
       >
         <div className="mb-5">
           <div className="mb-2 text-xs font-medium text-[#a09baa]">
-            Step {step + 1} of {stepTitles.length}
+            مرحله {step + 1} از {stepTitles.length}
           </div>
           <div className="mb-3 flex gap-1" aria-hidden="true">
             {stepTitles.map((title, index) => (
@@ -208,27 +208,27 @@ export function FirstRunOnboarding() {
               />
             ))}
           </div>
-          <DialogTitle className="text-xl font-semibold">Welcome to Bolt</DialogTitle>
+          <DialogTitle className="text-xl font-semibold">به CodeArt خوش آمدید</DialogTitle>
           <DialogDescription className="mt-1 text-sm !text-[#a09baa]">
-            Let’s get your workspace ready. Optional details can be left blank and changed later in Settings.
+            بیایید فضای کاری شما را آماده کنیم. موارد اختیاری را می‌توانید خالی بگذارید و بعداً در تنظیمات تغییر دهید.
           </DialogDescription>
         </div>
 
         {step === 0 && (
           <div className="space-y-3">
             <label className="block text-sm font-medium" htmlFor="onboarding-name">
-              What should we call you?
+              نام شما چیست؟
             </label>
             <input
               id="onboarding-name"
               autoFocus
               value={name}
               onChange={(event) => setName(event.target.value)}
-              placeholder="Your name"
+              placeholder="نام یا نام کاربری شما"
               className="w-full rounded-md border border-[#302e39] bg-[#121116] px-3 py-2 text-sm text-[#f4f1fa] outline-none focus:border-[#8b5cf6]"
             />
             <div>
-              <span className="mb-2 block text-sm font-medium">Choose an avatar</span>
+              <span className="mb-2 block text-sm font-medium">انتخاب تصویر پروفایل</span>
               <div className="flex flex-wrap items-center gap-3">
                 {DEFAULT_AVATARS.map((preset) => (
                   <button
@@ -255,12 +255,12 @@ export function FirstRunOnboarding() {
                       }
 
                       if (!file.type.startsWith('image/')) {
-                        setError('Choose an image file.');
+                        setError('لطفاً یک فایل تصویری انتخاب کنید.');
                         return;
                       }
 
                       if (file.size > 2 * 1024 * 1024) {
-                        setError('Choose an image smaller than 2 MB.');
+                        setError('حجم تصویر باید کمتر از ۲ مگابایت باشد.');
                         return;
                       }
 
@@ -271,20 +271,20 @@ export function FirstRunOnboarding() {
                           setAvatar(reader.result);
                           setError('');
                         } else {
-                          setError('Could not read that image.');
+                          setError('خواندن تصویر ناموفق بود.');
                         }
                       };
-                      reader.onerror = () => setError('Could not read that image.');
+                      reader.onerror = () => setError('خواندن تصویر ناموفق بود.');
                       reader.readAsDataURL(file);
                       event.target.value = '';
                     }}
                   />
-                  Upload image
+                  آپلود تصویر
                 </label>
                 {avatar.startsWith('data:image/') && (
                   <img
                     src={avatar}
-                    alt="Uploaded avatar preview"
+                    alt="پیش‌نمایش تصویر پروفایل"
                     className="h-14 w-14 rounded-full border border-[#393641] object-cover"
                   />
                 )}
@@ -301,11 +301,11 @@ export function FirstRunOnboarding() {
         {step === 1 && (
           <div className="space-y-3">
             <p className="text-sm text-[#a09baa]">
-              Choose a provider and add its API key to start building. You can also skip this and use a locally
-              configured provider.
+              سرویس‌دهنده هوش مصنوعی خود را انتخاب کنید و کلید API را وارد نمایید. می‌توانید این مرحله را رد کرده و از
+              مدل‌های محلی یا تنظیمات سرور استفاده کنید.
             </p>
             <label className="block text-sm font-medium" htmlFor="onboarding-provider">
-              AI provider
+              سرویس‌دهنده هوش مصنوعی
             </label>
             <select
               id="onboarding-provider"
@@ -320,15 +320,16 @@ export function FirstRunOnboarding() {
               ))}
             </select>
             <label className="block text-sm font-medium" htmlFor="onboarding-api-key">
-              API key
+              کلید API
             </label>
             <input
               id="onboarding-api-key"
               type="password"
+              dir="ltr"
               autoComplete="new-password"
               value={apiKey}
               onChange={(event) => setApiKey(event.target.value)}
-              placeholder="Paste your API key"
+              placeholder="کلید API را وارد کنید"
               className="w-full rounded-md border border-[#302e39] bg-[#121116] px-3 py-2 text-sm text-[#f4f1fa] outline-none focus:border-[#8b5cf6]"
             />
           </div>
@@ -337,13 +338,15 @@ export function FirstRunOnboarding() {
         {step === 2 && (
           <div className="space-y-3">
             <p className="text-sm text-[#a09baa]">
-              Add MCP server configuration as JSON. You can leave this empty and set it up later in Settings.
+              در صورت نیاز، تنظیمات سرورهای MCP را در قالب JSON وارد کنید. این بخش اختیاری است و بعداً در تنظیمات قابل
+              تغییر خواهد بود.
             </p>
             <label className="block text-sm font-medium" htmlFor="onboarding-mcp">
-              MCP configuration
+              پیکربندی MCP
             </label>
             <textarea
               id="onboarding-mcp"
+              dir="ltr"
               spellCheck={false}
               value={mcpText}
               onChange={(event) => setMcpText(event.target.value)}
@@ -362,7 +365,7 @@ export function FirstRunOnboarding() {
           <div className="space-y-4">
             <div>
               <label className="mb-1 block text-sm font-medium" htmlFor="onboarding-theme">
-                Color theme
+                تم رنگی
               </label>
               <select
                 id="onboarding-theme"
@@ -371,7 +374,7 @@ export function FirstRunOnboarding() {
                 className="w-full rounded-md border border-[#302e39] bg-[#121116] px-3 py-2 text-sm text-[#f4f1fa]"
               >
                 {(['light', 'dark'] as const).map((mode) => (
-                  <optgroup key={mode} label={`${mode[0].toUpperCase()}${mode.slice(1)} themes`}>
+                  <optgroup key={mode} label={mode === 'light' ? 'تم‌های روشن' : 'تم‌های تیره'}>
                     {THEMES.filter((theme) => theme.mode === mode).map((theme) => (
                       <option key={theme.id} value={theme.id}>
                         {theme.name}
@@ -385,10 +388,10 @@ export function FirstRunOnboarding() {
             <div className="rounded-md bg-[#22212a] p-3">
               <label className="flex items-center justify-between gap-3 text-sm">
                 <span>
-                  Accent intensity <span className="text-[#a09baa]">({interfaceOptions.accentIntensity}%)</span>
+                  شدت رنگ تاکیدی <span className="text-[#a09baa]">({interfaceOptions.accentIntensity}٪)</span>
                 </span>
                 <input
-                  aria-label="Accent intensity"
+                  aria-label="شدت رنگ تاکیدی"
                   type="range"
                   min="0"
                   max="100"
@@ -402,17 +405,23 @@ export function FirstRunOnboarding() {
             </div>
 
             <div className="flex items-center justify-between gap-3 rounded-md bg-[#22212a] p-3">
-              <span className="text-sm">Corner radius</span>
-              <div className="flex gap-1" role="group" aria-label="Corner radius">
-                {(['sharp', 'soft', 'round'] as const).map((radius) => (
+              <span className="text-sm">انحنای گوشه‌ها</span>
+              <div className="flex gap-1" role="group" aria-label="انحنای گوشه‌ها">
+                {(
+                  [
+                    ['sharp', 'تیز'],
+                    ['soft', 'ملایم'],
+                    ['round', 'گرد'],
+                  ] as const
+                ).map(([radius, radiusLabel]) => (
                   <button
                     key={radius}
                     type="button"
                     aria-pressed={interfaceOptions.cornerRadius === radius}
                     onClick={() => setInterfaceOptions({ ...interfaceOptions, cornerRadius: radius })}
-                    className={`appearance-none rounded-md px-2 py-1 text-xs capitalize ${interfaceOptions.cornerRadius === radius ? 'bg-[#8b5cf6] text-white' : 'bg-[#302e39] text-[#b8b3c2]'}`}
+                    className={`appearance-none rounded-md px-2.5 py-1 text-xs ${interfaceOptions.cornerRadius === radius ? 'bg-[#8b5cf6] text-white' : 'bg-[#302e39] text-[#b8b3c2]'}`}
                   >
-                    {radius}
+                    {radiusLabel}
                   </button>
                 ))}
               </div>
@@ -420,8 +429,8 @@ export function FirstRunOnboarding() {
 
             {(
               [
-                ['compactMode', 'Compact mode', 'Tighter spacing in lists'],
-                ['animatedTransitions', 'Animated transitions', 'Smooth theme switching'],
+                ['compactMode', 'حالت فشرده', 'فاصله کمتر در فهرست‌ها و کارت‌ها'],
+                ['animatedTransitions', 'انیمیشن‌های نرم', 'جلوه‌های حرکتی هنگام تغییر بخش‌ها'],
               ] as const
             ).map(([key, label, description]) => (
               <label
@@ -451,7 +460,7 @@ export function FirstRunOnboarding() {
                 onClick={() => setStep((current) => current - 1)}
                 className="appearance-none rounded-md border border-[#393641] bg-[#302e39] px-4 py-2 text-sm text-[#eeeaf5] hover:bg-[#3b3846] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8b5cf6]"
               >
-                Back
+                قبلی
               </button>
             )}
             <button
@@ -460,7 +469,7 @@ export function FirstRunOnboarding() {
               onClick={() => void next()}
               className="rounded-md bg-[#8b5cf6] px-4 py-2 text-sm font-medium text-white hover:bg-[#9a6bff] disabled:opacity-60"
             >
-              {saving ? 'Saving…' : step === 3 ? 'Finish setup' : 'Continue'}
+              {saving ? 'در حال ذخیره…' : step === 3 ? 'پایان راه‌اندازی' : 'ادامه'}
             </button>
           </div>
         </div>

@@ -12,6 +12,8 @@ export const PROJECT_TOOL_NAMES = [
   'project_run_command',
   'project_get_process_output',
   'project_stop_process',
+  'project_db_tables',
+  'project_db_query',
   'web_search',
   'web_fetch',
 ] as const;
@@ -117,6 +119,16 @@ export const projectToolDefinitions: Record<ProjectToolName, { description: stri
   project_stop_process: {
     description: 'Stop a running project command.',
     inputSchema: objectSchema({ processId: { type: 'string', minLength: 1 } }, ['processId']),
+  },
+  project_db_tables: {
+    description:
+      'List all PostgreSQL tables and column definitions in the active workspace CodeArt internal database (self-hosted PostgreSQL).',
+    inputSchema: objectSchema({}, []),
+  },
+  project_db_query: {
+    description:
+      'Execute a SQL statement or migration against the active workspace CodeArt internal PostgreSQL database and return columns/rows/rowCount.',
+    inputSchema: objectSchema({ sql: { type: 'string', minLength: 1, maxLength: 50_000 } }, ['sql']),
   },
   web_search: {
     description: 'Search the public web without an API key and return sourced result snippets.',

@@ -1,3 +1,4 @@
+import { isConnectorEnabledInPlatform } from '~/config/platform';
 import { githubConnectionStore } from '~/lib/stores/githubConnection';
 import { gitlabConnection, gitlabConnectionStore } from '~/lib/stores/gitlabConnection';
 import { useMCPStore } from '~/lib/stores/mcp';
@@ -31,6 +32,10 @@ async function ensureServerCredential(endpoint: string) {
 }
 
 export async function activateConnector(connector: ConnectorActivationId, enteredApiKey = '') {
+  if (!isConnectorEnabledInPlatform(connector)) {
+    throw new Error('This external cloud connector is disabled in CodeArt v1.');
+  }
+
   const apiKey = enteredApiKey.trim();
 
   switch (connector) {
@@ -109,7 +114,7 @@ export async function activateConnector(connector: ConnectorActivationId, entere
       }
 
       const response = await fetch('https://api.netlify.com/api/v1/user', {
-        headers: { Authorization: `Bearer ${token}`, 'User-Agent': 'Bolt.diy' },
+        headers: { Authorization: `Bearer ${token}`, 'User-Agent': 'CodeArt' },
       });
 
       if (!response.ok) {

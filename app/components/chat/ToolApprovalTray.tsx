@@ -63,18 +63,20 @@ export function ToolApprovalTray({
           exit={{ opacity: 0, y: 24, height: 0 }}
           transition={{ duration: 0.2 }}
           className="overflow-hidden rounded-lg border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 shadow-lg"
-          aria-label="Tool approval requests"
+          aria-label="درخواست‌های تایید اجرای ابزار"
         >
-          <div className="px-3 py-2 text-sm text-bolt-elements-textSecondary">Accept these tool requests?</div>
+          <div className="px-3 py-2 text-sm text-bolt-elements-textSecondary">آیا با اجرای این ابزارها موافقید؟</div>
           <ul className="divide-y divide-bolt-elements-borderColor">
             {pending.map((tool) => {
               const responding = respondingIds.has(tool.id);
               return (
                 <li key={tool.id} className="flex items-center justify-between gap-3 px-3 py-2">
                   <span className="flex min-w-0 flex-col">
-                    <span className="truncate text-sm text-bolt-elements-textPrimary">{tool.name}</span>
+                    <span className="truncate text-sm text-bolt-elements-textPrimary" dir="ltr">
+                      {tool.name}
+                    </span>
                     {approvalDetail(tool.name, tool.input) && (
-                      <span className="truncate text-xs text-bolt-elements-textSecondary">
+                      <span className="truncate text-xs text-bolt-elements-textSecondary" dir="ltr">
                         {approvalDetail(tool.name, tool.input)}
                       </span>
                     )}
@@ -86,7 +88,7 @@ export function ToolApprovalTray({
                       onClick={() => respond(tool, false)}
                       className="rounded-md border border-bolt-elements-borderColor px-3 py-1.5 text-xs text-bolt-elements-textSecondary hover:text-bolt-elements-textPrimary disabled:opacity-50"
                     >
-                      Reject
+                      رد
                     </button>
                     <button
                       type="button"
@@ -94,7 +96,7 @@ export function ToolApprovalTray({
                       onClick={() => respond(tool, true)}
                       className="rounded-md bg-accent-500 px-3 py-1.5 text-xs font-medium text-white hover:bg-accent-600 disabled:opacity-50"
                     >
-                      {responding ? 'Sending…' : 'Accept'}
+                      {responding ? 'در حال ارسال…' : 'تایید'}
                     </button>
                   </div>
                 </li>

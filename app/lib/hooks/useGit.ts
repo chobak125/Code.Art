@@ -65,7 +65,7 @@ export function useGit() {
       const headers: {
         [x: string]: string;
       } = {
-        'User-Agent': 'bolt.diy',
+        'User-Agent': 'CodeArt',
       };
 
       const auth = lookupSavedPassword(url);
@@ -104,10 +104,10 @@ export function useGit() {
 
             console.log('Repository requires authentication:', baseUrl);
 
-            if (confirm('This repository requires authentication. Would you like to enter your GitHub credentials?')) {
+            if (confirm('این مخزن نیاز به احراز هویت دارد. آیا می‌خواهید اطلاعات ورود گیت‌هاب خود را وارد کنید؟')) {
               auth = {
-                username: prompt('Enter username') || '',
-                password: prompt('Enter password or personal access token') || '',
+                username: prompt('نام کاربری را وارد کنید') || '',
+                password: prompt('رمز عبور یا توکن دسترسی شخصی (PAT) را وارد کنید') || '',
               };
               return auth;
             } else {
@@ -116,12 +116,8 @@ export function useGit() {
           },
           onAuthFailure: (baseUrl, _auth) => {
             console.error(`Authentication failed for ${baseUrl}`);
-            toast.error(
-              `Authentication failed for ${baseUrl.split('/')[2]}. Please check your credentials and try again.`,
-            );
-            throw new Error(
-              `Authentication failed for ${baseUrl.split('/')[2]}. Please check your credentials and try again.`,
-            );
+            toast.error(`احراز هویت برای ${baseUrl.split('/')[2]} ناموفق بود. لطفاً اطلاعات ورود خود را بررسی کنید.`);
+            throw new Error(`Authentication failed for ${baseUrl.split('/')[2]}. Please check your credentials.`);
           },
           onAuthSuccess: (baseUrl, auth) => {
             console.log(`Authentication successful for ${baseUrl}`);
@@ -144,33 +140,29 @@ export function useGit() {
 
         // Check for common error patterns
         if (errorMessage.includes('Authentication failed')) {
-          toast.error(`Authentication failed. Please check your GitHub credentials and try again.`);
+          toast.error('احراز هویت ناموفق بود. لطفاً اطلاعات ورود گیت‌هاب خود را بررسی کنید.');
           throw error;
         } else if (
           errorMessage.includes('ENOTFOUND') ||
           errorMessage.includes('ETIMEDOUT') ||
           errorMessage.includes('ECONNREFUSED')
         ) {
-          toast.error(`Network error while connecting to repository. Please check your internet connection.`);
+          toast.error('خطای شبکه هنگام اتصال به مخزن. لطفاً اتصال اینترنت خود را بررسی کنید.');
 
           // Retry for network errors, up to 3 times
           if (retryCount < 3) {
             return gitClone(url, retryCount + 1);
           }
 
-          throw new Error(
-            `Failed to connect to repository after multiple attempts. Please check your internet connection.`,
-          );
+          throw new Error('پس از چند تلاش امکان اتصال به مخزن برقرار نشد. لطفاً اتصال اینترنت را بررسی کنید.');
         } else if (errorMessage.includes('404')) {
-          toast.error(`Repository not found. Please check the URL and make sure the repository exists.`);
-          throw new Error(`Repository not found. Please check the URL and make sure the repository exists.`);
+          toast.error('مخزن یافت نشد. لطفاً نشانی مخزن را بررسی کنید.');
+          throw new Error('مخزن یافت نشد. لطفاً نشانی مخزن را بررسی کنید.');
         } else if (errorMessage.includes('401')) {
-          toast.error(`Unauthorized access to repository. Please connect your GitHub account with proper permissions.`);
-          throw new Error(
-            `Unauthorized access to repository. Please connect your GitHub account with proper permissions.`,
-          );
+          toast.error('دسترسی غیرمجاز به مخزن. لطفاً حساب گیت‌هاب خود را با دسترسی مناسب متصل کنید.');
+          throw new Error('دسترسی غیرمجاز به مخزن. لطفاً حساب گیت‌هاب خود را با دسترسی مناسب متصل کنید.');
         } else {
-          toast.error(`Failed to clone repository: ${errorMessage}`);
+          toast.error(`کلون کردن مخزن ناموفق بود: ${errorMessage}`);
           throw error;
         }
       }

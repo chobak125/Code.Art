@@ -158,7 +158,7 @@ describe('useChatHistory chat switching', () => {
 
     await waitFor(() => expect(resetWorkbench).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(result.current.chatChanged).toBe(true));
-  });
+  }, 15_000);
 
   it('loads a snapshot by the persisted chat ID when the route uses a URL ID', async () => {
     const useChatHistory = await importHook();

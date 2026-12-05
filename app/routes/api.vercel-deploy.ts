@@ -1,4 +1,5 @@
 import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router';
+import { disabledCloudRouteResponse, isConnectorEnabledInPlatform } from '~/config/platform';
 import type { VercelProjectInfo } from '~/types/vercel';
 
 // Function to detect framework from project files
@@ -174,6 +175,10 @@ const detectFramework = (files: Record<string, string>): string => {
 
 // Add loader function to handle GET requests
 export async function loader({ request }: LoaderFunctionArgs) {
+  if (!isConnectorEnabledInPlatform('vercel')) {
+    return disabledCloudRouteResponse('Vercel');
+  }
+
   const url = new URL(request.url);
   const projectId = url.searchParams.get('projectId');
   const token = url.searchParams.get('token');
@@ -241,6 +246,10 @@ interface DeployRequestBody {
 
 // Existing action function for POST requests
 export async function action({ request }: ActionFunctionArgs) {
+  if (!isConnectorEnabledInPlatform('vercel')) {
+    return disabledCloudRouteResponse('Vercel');
+  }
+
   try {
     const { projectId, files, sourceFiles, token, chatId, framework } = (await request.json()) as DeployRequestBody & {
       token: string;
@@ -263,7 +272,7 @@ export async function action({ request }: ActionFunctionArgs) {
 
     // If no projectId provided, create a new project
     if (!targetProjectId) {
-      const projectName = `bolt-diy-${chatId}-${Date.now()}`;
+      const projectName = `codeart-${chatId}-${Date.now()}`;
 
       const createProjectResponse = await fetch('https://api.vercel.com/v9/projects', {
         method: 'POST',
@@ -311,7 +320,7 @@ export async function action({ request }: ActionFunctionArgs) {
         };
       } else {
         // If project doesn't exist, create a new one
-        const projectName = `bolt-diy-${chatId}-${Date.now()}`;
+        const projectName = `codeart-${chatId}-${Date.now()}`;
 
         const createProjectResponse = await fetch('https://api.vercel.com/v9/projects', {
           method: 'POST',

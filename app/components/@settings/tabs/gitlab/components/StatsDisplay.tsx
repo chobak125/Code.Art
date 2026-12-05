@@ -13,15 +13,15 @@ export function StatsDisplay({ stats, onRefresh, isRefreshing }: StatsDisplayPro
     <div className="space-y-4">
       {/* Repository Stats */}
       <div>
-        <h5 className="text-sm font-medium text-bolt-elements-textPrimary mb-2">Repository Stats</h5>
+        <h5 className="text-sm font-medium text-bolt-elements-textPrimary mb-2">آمار مخازن</h5>
         <div className="grid grid-cols-2 gap-4">
           {[
             {
-              label: 'Public Repos',
+              label: 'مخازن عمومی',
               value: stats.publicProjects,
             },
             {
-              label: 'Private Repos',
+              label: 'مخازن خصوصی',
               value: stats.privateProjects,
             },
           ].map((stat, index) => (
@@ -38,23 +38,23 @@ export function StatsDisplay({ stats, onRefresh, isRefreshing }: StatsDisplayPro
 
       {/* Contribution Stats */}
       <div>
-        <h5 className="text-sm font-medium text-bolt-elements-textPrimary mb-2">Contribution Stats</h5>
+        <h5 className="text-sm font-medium text-bolt-elements-textPrimary mb-2">آمار مشارکت</h5>
         <div className="grid grid-cols-3 gap-4">
           {[
             {
-              label: 'Stars',
+              label: 'ستاره‌ها',
               value: stats.stars || 0,
               icon: 'i-ph:star',
               iconColor: 'text-bolt-elements-icon-warning',
             },
             {
-              label: 'Forks',
+              label: 'فورک‌ها',
               value: stats.forks || 0,
               icon: 'i-ph:git-fork',
               iconColor: 'text-bolt-elements-icon-info',
             },
             {
-              label: 'Followers',
+              label: 'دنبال‌کنندگان',
               value: stats.followers || 0,
               icon: 'i-ph:users',
               iconColor: 'text-bolt-elements-icon-success',
@@ -77,11 +77,11 @@ export function StatsDisplay({ stats, onRefresh, isRefreshing }: StatsDisplayPro
       <div className="pt-2 border-t border-bolt-elements-borderColor">
         <div className="flex items-center justify-between">
           <span className="text-xs text-bolt-elements-textSecondary">
-            Last updated: {new Date(stats.lastUpdated).toLocaleString()}
+            آخرین بروزرسانی: {new Date(stats.lastUpdated).toLocaleString('fa-IR')}
           </span>
           {onRefresh && (
             <Button onClick={onRefresh} disabled={isRefreshing} variant="outline" size="sm" className="text-xs">
-              {isRefreshing ? 'Refreshing...' : 'Refresh'}
+              {isRefreshing ? 'در حال بروزرسانی...' : 'بروزرسانی'}
             </Button>
           )}
         </div>

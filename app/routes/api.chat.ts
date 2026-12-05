@@ -19,6 +19,7 @@ import {
   chatRequestSchema,
   parseBody,
 } from '~/lib/.server/api/schemas';
+import { prepareGuardedLlmExecution } from '~/lib/.server/billing/request-guard';
 import { createAgentLoopTools } from '~/lib/.server/llm/agent-loop';
 import { createAgentStreamRecovery } from '~/lib/.server/llm/agent-stream';
 import { MAX_RESPONSE_SEGMENTS, MAX_TOKENS, type FileMap } from '~/lib/.server/llm/constants';
@@ -28,7 +29,6 @@ import { getWebResearchInstructions } from '~/lib/.server/llm/prompt-web-tools';
 import { getFilePaths, selectContext } from '~/lib/.server/llm/select-context';
 import { streamText, type StreamingOptions } from '~/lib/.server/llm/stream-text';
 import { extractPropertiesFromMessage } from '~/lib/.server/llm/utils';
-import { getApiKeysFromCookie, getProviderSettingsFromCookie } from '~/lib/api/cookies';
 import { getAgentLoopInstructions, getAgentLoopProgress } from '~/lib/common/agentLoop';
 import { CONTINUE_PROMPT } from '~/lib/common/prompts/prompts';
 import { getStarterBuildProgress } from '~/lib/common/starterBuild';
@@ -84,9 +84,29 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
   const files = asFileMap(body.files);
   const designScheme = asDesignScheme(body.designScheme);
 
-  const cookieHeader = request.headers.get('Cookie');
-  const apiKeys = getApiKeysFromCookie(cookieHeader);
-  const providerSettings: Record<string, IProviderSetting> = getProviderSettingsFromCookie(cookieHeader);
+  const lastUserMessage = messages.filter((x) => x.role === 'user').slice(-1)[0];
+
+  const initialModelProps = lastUserMessage
+    ? extractPropertiesFromMessage(lastUserMessage)
+    : { model: 'default', provider: 'default' };
+
+  const estimatedPromptChars = messages.reduce((acc, m) => acc + getMessageText(m).length, 0);
+
+  const guard = await prepareGuardedLlmExecution({
+    request,
+    env: context.cloudflare?.env as any,
+    provider: initialModelProps.provider,
+    model: initialModelProps.model,
+    estimatedPromptChars,
+    maxSteps: agentLoopEnabled ? Math.min(maxLLMSteps ?? 12, 12) : (maxLLMSteps ?? 1),
+  });
+
+  if (guard instanceof Response) {
+    return guard;
+  }
+
+  const { apiKeys } = guard;
+  const providerSettings: Record<string, IProviderSetting> = guard.providerSettings;
 
   /*
    * SwitchableStream is no longer used: its .switches counter was the only
@@ -592,10 +612,21 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
        * fullStream loop. With a single consumer, onEnd is the reliable signal
        * that every merged stream has drained.
        */
-      onEnd: () => {
-        // no-op: stream is managed by merged consumer
+      onEnd: async () => {
+        await guard.settle({
+          promptTokens: cumulativeUsage.promptTokens,
+          completionTokens: cumulativeUsage.completionTokens,
+          totalTokens: cumulativeUsage.totalTokens,
+        });
       },
       onError: (error: any) => {
+        void guard.settle({
+          promptTokens: cumulativeUsage.promptTokens,
+          completionTokens: cumulativeUsage.completionTokens,
+          totalTokens: cumulativeUsage.totalTokens,
+          failed: true,
+        });
+
         return toSafeStreamErrorMessage(error);
       },
     });
@@ -611,6 +642,12 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
       keepAliveMs: 15_000,
     });
   } catch (error: unknown) {
+    await guard.settle({
+      promptTokens: cumulativeUsage.promptTokens,
+      completionTokens: cumulativeUsage.completionTokens,
+      totalTokens: cumulativeUsage.totalTokens,
+      failed: true,
+    });
     logger.error('Chat route error');
 
     /*

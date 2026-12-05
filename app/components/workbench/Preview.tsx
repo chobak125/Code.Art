@@ -838,7 +838,7 @@ export const Preview = memo(({ selectedElement, setSelectedElement }: PreviewPro
           <IconButton
             icon={isPreviewPaused ? 'i-ph:play' : 'i-ph:pause'}
             onClick={() => setIsPreviewPaused((prev) => !prev)}
-            title={isPreviewPaused ? 'Resume Preview' : 'Pause Preview'}
+            title={isPreviewPaused ? 'ادامه پیش‌نمایش' : 'توقف موقت پیش‌نمایش'}
           />
           <IconButton
             icon="i-ph:selection"
@@ -890,10 +890,10 @@ export const Preview = memo(({ selectedElement, setSelectedElement }: PreviewPro
           <IconButton
             icon="i-ph:devices"
             onClick={toggleDeviceMode}
-            title={isDeviceModeOn ? 'Switch to Responsive Mode' : 'Switch to Device Mode'}
+            title={isDeviceModeOn ? 'نمای واکنش‌گرا' : 'نمای شبیه‌ساز دستگاه'}
           />
 
-          {expoUrl && <IconButton icon="i-ph:qr-code" onClick={() => setIsExpoQrModalOpen(true)} title="Show QR" />}
+          {expoUrl && <IconButton icon="i-ph:qr-code" onClick={() => setIsExpoQrModalOpen(true)} title="نمایش QR کد" />}
 
           <ExpoQrModal open={isExpoQrModalOpen} onClose={() => setIsExpoQrModalOpen(false)} />
 
@@ -902,12 +902,12 @@ export const Preview = memo(({ selectedElement, setSelectedElement }: PreviewPro
               <IconButton
                 icon="i-ph:device-rotate"
                 onClick={() => setIsLandscape(!isLandscape)}
-                title={isLandscape ? 'Switch to Portrait' : 'Switch to Landscape'}
+                title={isLandscape ? 'حالت عمودی' : 'حالت افقی'}
               />
               <IconButton
                 icon={showDeviceFrameInPreview ? 'i-ph:device-mobile' : 'i-ph:device-mobile-slash'}
                 onClick={() => setShowDeviceFrameInPreview(!showDeviceFrameInPreview)}
-                title={showDeviceFrameInPreview ? 'Hide Device Frame' : 'Show Device Frame'}
+                title={showDeviceFrameInPreview ? 'پنهان کردن قاب دستگاه' : 'نمایش قاب دستگاه'}
               />
             </>
           )}
@@ -917,28 +917,28 @@ export const Preview = memo(({ selectedElement, setSelectedElement }: PreviewPro
             className={
               isInspectorMode ? 'bg-bolt-elements-background-depth-3 !text-bolt-elements-item-contentAccent' : ''
             }
-            title={isInspectorMode ? 'Disable Element Inspector' : 'Enable Element Inspector'}
+            title={isInspectorMode ? 'غیرفعال کردن ابزار انتخاب المان' : 'فعال کردن ابزار انتخاب المان'}
           />
           <IconButton
             icon={isFullscreen ? 'i-ph:arrows-in' : 'i-ph:arrows-out'}
             onClick={toggleFullscreen}
-            title={isFullscreen ? 'Exit Full Screen' : 'Full Screen'}
+            title={isFullscreen ? 'خروج از تمام‌صفحه' : 'تمام‌صفحه'}
           />
 
           <div className="flex items-center relative">
             <IconButton
               icon="i-ph:list"
               onClick={() => setIsWindowSizeDropdownOpen(!isWindowSizeDropdownOpen)}
-              title="New Window Options"
+              title="تنظیمات پنجره پیش‌نمایش"
             />
 
             {isWindowSizeDropdownOpen && (
               <>
                 <div className="fixed inset-0 z-50" onClick={() => setIsWindowSizeDropdownOpen(false)} />
-                <div className="absolute right-0 top-full mt-2 z-50 min-w-[240px] max-h-[400px] overflow-y-auto bg-white dark:bg-black rounded-xl shadow-2xl border border-[#E5E7EB] dark:border-[rgba(255,255,255,0.1)] overflow-hidden">
+                <div className="absolute end-0 top-full mt-2 z-50 min-w-[240px] max-h-[400px] overflow-y-auto bg-white dark:bg-black rounded-xl shadow-2xl border border-[#E5E7EB] dark:border-[rgba(255,255,255,0.1)] overflow-hidden">
                   <div className="p-3 border-b border-[#E5E7EB] dark:border-[rgba(255,255,255,0.1)]">
                     <div className="flex items-center justify-between mb-2">
-                      <span className="text-sm font-medium text-[#111827] dark:text-gray-300">Window Options</span>
+                      <span className="text-sm font-medium text-[#111827] dark:text-gray-300">گزینه‌های پنجره</span>
                     </div>
                     <div className="flex flex-col gap-2">
                       <button
@@ -947,7 +947,7 @@ export const Preview = memo(({ selectedElement, setSelectedElement }: PreviewPro
                           openInNewTab();
                         }}
                       >
-                        <span>Open in new tab</span>
+                        <span>باز کردن در تب جدید</span>
                         <div className="i-ph:arrow-square-out h-5 w-4" />
                       </button>
                       <button
@@ -978,11 +978,11 @@ export const Preview = memo(({ selectedElement, setSelectedElement }: PreviewPro
                           );
                         }}
                       >
-                        <span>Open in new window</span>
+                        <span>باز کردن در پنجره جدید</span>
                         <div className="i-ph:browser h-5 w-4" />
                       </button>
                       <div className="flex items-center justify-between">
-                        <span className="text-xs text-bolt-elements-textTertiary">Show Device Frame</span>
+                        <span className="text-xs text-bolt-elements-textTertiary">نمایش قاب دستگاه</span>
                         <button
                           className={`w-10 h-5 rounded-full transition-colors duration-200 ${
                             showDeviceFrame ? 'bg-[#6D28D9]' : 'bg-gray-300 dark:bg-gray-700'
@@ -1000,7 +1000,7 @@ export const Preview = memo(({ selectedElement, setSelectedElement }: PreviewPro
                         </button>
                       </div>
                       <div className="flex items-center justify-between">
-                        <span className="text-xs text-bolt-elements-textTertiary">Landscape Mode</span>
+                        <span className="text-xs text-bolt-elements-textTertiary">حالت افقی (Landscape)</span>
                         <button
                           className={`w-10 h-5 rounded-full transition-colors duration-200 ${
                             isLandscape ? 'bg-[#6D28D9]' : 'bg-gray-300 dark:bg-gray-700'
@@ -1086,7 +1086,7 @@ export const Preview = memo(({ selectedElement, setSelectedElement }: PreviewPro
             <>
               {isPreviewPaused ? (
                 <div className="flex h-full w-full items-center justify-center text-sm text-bolt-elements-textSecondary">
-                  Preview paused. Click the play icon to resume.
+                  پیش‌نمایش موقتاً متوقف شده است. برای ادامه روی دکمه پخش کلیک کنید.
                 </div>
               ) : isDeviceModeOn && showDeviceFrameInPreview ? (
                 <div
@@ -1190,7 +1190,7 @@ export const Preview = memo(({ selectedElement, setSelectedElement }: PreviewPro
             </>
           ) : (
             <div className="flex w-full h-full justify-center items-center bg-bolt-elements-background-depth-1 text-bolt-elements-textPrimary">
-              No preview available
+              پیش‌نمایشی در دسترس نیست
             </div>
           )}
 

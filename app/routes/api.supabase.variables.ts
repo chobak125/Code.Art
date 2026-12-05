@@ -1,6 +1,11 @@
 import type { ActionFunctionArgs } from 'react-router';
+import { disabledCloudRouteResponse, isConnectorEnabledInPlatform } from '~/config/platform';
 
 export async function action({ request }: ActionFunctionArgs) {
+  if (!isConnectorEnabledInPlatform('supabase')) {
+    return disabledCloudRouteResponse('Supabase Cloud');
+  }
+
   try {
     // Add proper type assertion for the request body
     const body = (await request.json()) as { projectId?: string; token?: string };

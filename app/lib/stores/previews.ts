@@ -208,9 +208,16 @@ export class PreviewsStore {
     });
   }
 
-  // Helper to extract preview ID from URL
+  // Helper to extract preview ID from URL (supports both self-hosted Docker proxy and WebContainer URLs)
   getPreviewId(url: string): string | null {
+    const dockerMatch = url.match(/\/preview\/([^/]+)\/(\d+)/);
+
+    if (dockerMatch) {
+      return `docker-${dockerMatch[1]}-${dockerMatch[2]}`;
+    }
+
     const match = url.match(/^https?:\/\/([^.]+)\.local-credentialless\.webcontainer-api\.io/);
+
     return match ? match[1] : null;
   }
 

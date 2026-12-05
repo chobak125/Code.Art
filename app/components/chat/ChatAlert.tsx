@@ -12,11 +12,11 @@ export default function ChatAlert({ alert, clearAlert, postMessage }: Props) {
   const { description, content, source } = alert;
 
   const isPreview = source === 'preview';
-  const title = isPreview ? 'Preview Error' : 'Terminal Error';
+  const title = isPreview ? 'خطا در پیش‌نمایش زنده' : 'خطا در اجرای دستور ترمینال';
 
   const message = isPreview
-    ? 'We encountered an error while running the preview. Would you like Bolt to analyze and help resolve this issue?'
-    : 'We encountered an error while running terminal commands. Would you like Bolt to analyze and help resolve this issue?';
+    ? 'هنگام اجرای پیش‌نمایش خطایی رخ داد. می‌خواهید CodeArt آن را بررسی و برطرف کند؟'
+    : 'هنگام اجرای دستورات ترمینال خطایی رخ داد. می‌خواهید CodeArt آن را بررسی و برطرف کند؟';
 
   return (
     <AnimatePresence>
@@ -38,7 +38,7 @@ export default function ChatAlert({ alert, clearAlert, postMessage }: Props) {
             <div className={`i-ph:warning-duotone text-xl text-bolt-elements-button-danger-text`}></div>
           </motion.div>
           {/* Content */}
-          <div className="ml-3 flex-1">
+          <div className="ms-3 flex-1">
             <motion.h3
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
@@ -55,7 +55,10 @@ export default function ChatAlert({ alert, clearAlert, postMessage }: Props) {
             >
               <p>{message}</p>
               {description && (
-                <div className="text-xs text-bolt-elements-textSecondary p-2 bg-bolt-elements-background-depth-3 rounded mt-4 mb-4">
+                <div
+                  className="text-xs text-bolt-elements-textSecondary p-2 bg-bolt-elements-background-depth-3 rounded mt-4 mb-4"
+                  dir="ltr"
+                >
                   Error: {description}
                 </div>
               )}
@@ -85,7 +88,7 @@ export default function ChatAlert({ alert, clearAlert, postMessage }: Props) {
                   )}
                 >
                   <div className="i-ph:chat-circle-duotone"></div>
-                  Ask Bolt
+                  رفع خطا با CodeArt
                 </button>
                 <button
                   onClick={clearAlert}
@@ -97,7 +100,7 @@ export default function ChatAlert({ alert, clearAlert, postMessage }: Props) {
                     'text-bolt-elements-button-secondary-text',
                   )}
                 >
-                  Dismiss
+                  بستن
                 </button>
               </div>
             </motion.div>

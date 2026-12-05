@@ -91,25 +91,25 @@ export const Artifact = memo(({ artifactId }: ArtifactProps) => {
 
   // Render terminal states for empty, failed, and cancelled setup artifacts.
   const setupTitles = {
-    failed: restored ? 'Project Restore Failed' : 'Project Setup Failed',
-    aborted: restored ? 'Project Restore Incomplete' : 'Project Setup Incomplete',
-    complete: restored ? 'Project Restored' : 'Project Created',
-    running: restored ? 'Restoring Project...' : 'Creating Project...',
+    failed: restored ? 'بازیابی پروژه ناموفق بود' : 'راه‌اندازی پروژه ناموفق بود',
+    aborted: restored ? 'بازیابی پروژه ناتمام ماند' : 'راه‌اندازی پروژه ناتمام ماند',
+    complete: restored ? 'پروژه بازیابی شد' : 'پروژه ساخته شد',
+    running: restored ? 'در حال بازیابی پروژه...' : 'در حال ساخت پروژه...',
   };
 
   const dynamicTitle = artifact.type === 'bundled' ? setupTitles[setupStatus] : artifact.title;
 
   const setupDescription = failed
-    ? 'One or more setup actions failed.'
+    ? 'یک یا چند مرحله راه‌اندازی با خطا مواجه شد.'
     : interrupted
-      ? 'Project setup was interrupted.'
+      ? 'فرآیند راه‌اندازی پروژه متوقف شد.'
       : emptySetup
-        ? 'No setup actions were generated.'
+        ? 'هیچ مرحله راه‌اندازی ثبت نشد.'
         : allActionFinished
           ? restored
-            ? 'Restore files from snapshot'
-            : 'Initial files created'
-          : 'Creating initial files';
+            ? 'فایل‌ها از اسنپ‌شات بازیابی شدند'
+            : 'فایل‌های اولیه ایجاد شدند'
+          : 'در حال ایجاد فایل‌های اولیه';
 
   return (
     <>
@@ -122,13 +122,13 @@ export const Artifact = memo(({ artifactId }: ArtifactProps) => {
               workbenchStore.showWorkbench.set(!showWorkbench);
             }}
           >
-            <div className="px-5 p-3.5 w-full text-left">
+            <div className="px-5 p-3.5 w-full text-start">
               <div className="w-full text-bolt-elements-textPrimary font-medium leading-5 text-sm">
                 {/* Use the dynamic title here */}
                 {dynamicTitle}
               </div>
               <div className="w-full w-full text-bolt-elements-textSecondary text-xs mt-0.5">
-                Click to open Workbench
+                برای باز کردن میز کار کلیک کنید
               </div>
             </div>
           </button>
@@ -175,7 +175,7 @@ export const Artifact = memo(({ artifactId }: ArtifactProps) => {
             >
               <div className="bg-bolt-elements-artifacts-borderColor h-[1px]" />
 
-              <div className="p-5 text-left bg-bolt-elements-actions-background">
+              <div className="p-5 text-start bg-bolt-elements-actions-background">
                 <ActionList actions={actions} />
               </div>
             </motion.div>
@@ -261,8 +261,9 @@ const ActionList = memo(({ actions }: ActionListProps) => {
                 </div>
                 {type === 'file' ? (
                   <div>
-                    Create{' '}
+                    ایجاد فایل{' '}
                     <code
+                      dir="ltr"
                       className="bg-bolt-elements-artifacts-inlineCode-background text-bolt-elements-artifacts-inlineCode-text px-1.5 py-1 rounded-md text-bolt-elements-item-contentAccent hover:underline cursor-pointer"
                       onClick={() => openArtifactInWorkbench(action.filePath)}
                     >
@@ -271,7 +272,7 @@ const ActionList = memo(({ actions }: ActionListProps) => {
                   </div>
                 ) : type === 'shell' ? (
                   <div className="flex items-center w-full min-h-[28px]">
-                    <span className="flex-1">Run command</span>
+                    <span className="flex-1">اجرای دستور</span>
                   </div>
                 ) : type === 'start' ? (
                   <a
@@ -279,9 +280,9 @@ const ActionList = memo(({ actions }: ActionListProps) => {
                       e.preventDefault();
                       workbenchStore.currentView.set('preview');
                     }}
-                    className="flex items-center w-full min-h-[28px]"
+                    className="flex items-center w-full min-h-[28px] cursor-pointer"
                   >
-                    <span className="flex-1">Start Application</span>
+                    <span className="flex-1">راه‌اندازی برنامه</span>
                   </a>
                 ) : null}
               </div>

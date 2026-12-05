@@ -10,7 +10,7 @@ import type { BoltCloudflare } from '~/lib/cloudflare-context';
  */
 declare module 'react-router' {
   interface RouterContextProvider {
-    cloudflare: BoltCloudflare;
+    cloudflare?: BoltCloudflare;
   }
 }
 

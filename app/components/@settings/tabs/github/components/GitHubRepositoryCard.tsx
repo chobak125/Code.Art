@@ -23,22 +23,23 @@ export function GitHubRepositoryCard({ repo, onClone }: GitHubRepositoryCardProp
               <h5 className="text-sm font-medium text-bolt-elements-textPrimary group-hover:text-bolt-elements-item-contentAccent transition-colors">
                 {repo.name}
               </h5>
-              {repo.private && (
-                <div className="i-ph:lock w-3 h-3 text-bolt-elements-textTertiary" title="Private repository" />
-              )}
+              {repo.private && <div className="i-ph:lock w-3 h-3 text-bolt-elements-textTertiary" title="مخزن خصوصی" />}
               {repo.fork && (
-                <div className="i-ph:git-fork w-3 h-3 text-bolt-elements-textTertiary" title="Forked repository" />
+                <div
+                  className="i-ph:git-fork w-3 h-3 text-bolt-elements-textTertiary"
+                  title="مخزن انشعاب‌یافته (Fork)"
+                />
               )}
               {repo.archived && (
-                <div className="i-ph:archive w-3 h-3 text-bolt-elements-textTertiary" title="Archived repository" />
+                <div className="i-ph:archive w-3 h-3 text-bolt-elements-textTertiary" title="مخزن بایگانی‌شده" />
               )}
             </div>
             <div className="flex items-center gap-3 text-xs text-bolt-elements-textSecondary">
-              <span className="flex items-center gap-1" title="Stars">
+              <span className="flex items-center gap-1" title="ستاره‌ها">
                 <div className="i-ph:star w-3.5 h-3.5 text-bolt-elements-icon-warning" />
                 {repo.stargazers_count.toLocaleString()}
               </span>
-              <span className="flex items-center gap-1" title="Forks">
+              <span className="flex items-center gap-1" title="انشعاب‌ها (Forks)">
                 <div className="i-ph:git-fork w-3.5 h-3.5 text-bolt-elements-icon-info" />
                 {repo.forks_count.toLocaleString()}
               </span>
@@ -50,19 +51,19 @@ export function GitHubRepositoryCard({ repo, onClone }: GitHubRepositoryCardProp
           )}
 
           <div className="flex items-center gap-3 text-xs text-bolt-elements-textSecondary">
-            <span className="flex items-center gap-1" title="Default Branch">
+            <span className="flex items-center gap-1" title="شاخه پیش‌فرض">
               <div className="i-ph:git-branch w-3.5 h-3.5" />
               {repo.default_branch}
             </span>
             {repo.language && (
-              <span className="flex items-center gap-1" title="Primary Language">
+              <span className="flex items-center gap-1" title="زبان اصلی">
                 <div className="w-2 h-2 rounded-full bg-current opacity-60" />
                 {repo.language}
               </span>
             )}
-            <span className="flex items-center gap-1" title="Last Updated">
+            <span className="flex items-center gap-1" title="آخرین بروزرسانی">
               <div className="i-ph:clock w-3.5 h-3.5" />
-              {new Date(repo.updated_at).toLocaleDateString(undefined, {
+              {new Date(repo.updated_at).toLocaleDateString('fa-IR', {
                 year: 'numeric',
                 month: 'short',
                 day: 'numeric',
@@ -77,20 +78,20 @@ export function GitHubRepositoryCard({ repo, onClone }: GitHubRepositoryCardProp
                 <span
                   key={topic}
                   className="px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 dark:bg-blue-900/20 dark:text-blue-400"
-                  title={`Topic: ${topic}`}
+                  title={`موضوع: ${topic}`}
                 >
                   {topic}
                 </span>
               ))}
               {repo.topics.length > 3 && (
-                <span className="text-bolt-elements-textTertiary">+{repo.topics.length - 3} more</span>
+                <span className="text-bolt-elements-textTertiary">+{repo.topics.length - 3} مورد دیگر</span>
               )}
             </div>
           )}
 
           {/* Repository size if available */}
           {repo.size && (
-            <div className="text-xs text-bolt-elements-textTertiary">Size: {(repo.size / 1024).toFixed(1)} MB</div>
+            <div className="text-xs text-bolt-elements-textTertiary">حجم: {(repo.size / 1024).toFixed(1)} مگابایت</div>
           )}
         </div>
 
@@ -98,7 +99,7 @@ export function GitHubRepositoryCard({ repo, onClone }: GitHubRepositoryCardProp
         <div className="flex items-center justify-between pt-3 mt-auto">
           <span className="flex items-center gap-1 text-xs text-bolt-elements-textSecondary group-hover:text-bolt-elements-item-contentAccent transition-colors">
             <div className="i-ph:arrow-square-out w-3.5 h-3.5" />
-            View
+            مشاهده
           </span>
           {onClone && (
             <button
@@ -108,10 +109,10 @@ export function GitHubRepositoryCard({ repo, onClone }: GitHubRepositoryCardProp
                 onClone(repo);
               }}
               className="flex items-center gap-1 px-2 py-1 rounded text-xs bg-bolt-elements-background-depth-2 hover:bg-bolt-elements-background-depth-3 text-bolt-elements-textSecondary hover:text-bolt-elements-textPrimary transition-colors"
-              title="Clone repository"
+              title="کلون مخزن"
             >
               <div className="i-ph:git-branch w-3.5 h-3.5" />
-              Clone
+              کلون
             </button>
           )}
         </div>

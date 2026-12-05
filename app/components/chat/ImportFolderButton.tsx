@@ -28,7 +28,7 @@ export const ImportFolderButton: React.FC<ImportFolderButtonProps> = ({ classNam
     if (filteredFiles.length === 0) {
       const error = new Error('No valid files found');
       logStore.logError('File import failed - no valid files', error, { folderName: 'Unknown Folder' });
-      toast.error('No files found in the selected folder');
+      toast.error('فایل معتبری در پوشه انتخاب‌شده پیدا نشد.');
 
       return;
     }
@@ -40,16 +40,16 @@ export const ImportFolderButton: React.FC<ImportFolderButtonProps> = ({ classNam
         maxFiles: MAX_FILES,
       });
       toast.error(
-        `This folder contains ${filteredFiles.length.toLocaleString()} files. This product is not yet optimized for very large projects. Please select a folder with fewer than ${MAX_FILES.toLocaleString()} files.`,
+        `این پوشه شامل ${filteredFiles.length.toLocaleString('fa-IR')} فایل است. لطفاً پوشه‌ای با کمتر از ${MAX_FILES.toLocaleString('fa-IR')} فایل انتخاب کنید.`,
       );
 
       return;
     }
 
-    const folderName = filteredFiles[0]?.webkitRelativePath.split('/')[0] || 'Unknown Folder';
+    const folderName = filteredFiles[0]?.webkitRelativePath.split('/')[0] || 'پوشه ناشناس';
     setIsLoading(true);
 
-    const loadingToast = toast.loading(`Importing ${folderName}...`);
+    const loadingToast = toast.loading(`در حال وارد کردن ${folderName}...`);
 
     try {
       const fileChecks = await Promise.all(
@@ -68,7 +68,7 @@ export const ImportFolderButton: React.FC<ImportFolderButtonProps> = ({ classNam
       if (textFiles.length === 0) {
         const error = new Error('No text files found');
         logStore.logError('File import failed - no text files', error, { folderName });
-        toast.error('No text files found in the selected folder');
+        toast.error('فایل متنی یا کد در پوشه انتخاب‌شده پیدا نشد.');
 
         return;
       }
@@ -78,7 +78,7 @@ export const ImportFolderButton: React.FC<ImportFolderButtonProps> = ({ classNam
           folderName,
           binaryCount: binaryFilePaths.length,
         });
-        toast.info(`Skipping ${binaryFilePaths.length} binary files`);
+        toast.info(`${binaryFilePaths.length} فایل باینری نادیده گرفته شد.`);
       }
 
       const messages = await createChatFromFolder(textFiles, binaryFilePaths, folderName);
@@ -92,11 +92,11 @@ export const ImportFolderButton: React.FC<ImportFolderButtonProps> = ({ classNam
         textFileCount: textFiles.length,
         binaryFileCount: binaryFilePaths.length,
       });
-      toast.success('Folder imported successfully');
+      toast.success('پوشه پروژه با موفقیت وارد شد.');
     } catch (error) {
       logStore.logError('Failed to import folder', error, { folderName });
       console.error('Failed to import folder:', error);
-      toast.error('Failed to import folder');
+      toast.error('وارد کردن پوشه با خطا مواجه شد.');
     } finally {
       setIsLoading(false);
       toast.dismiss(loadingToast);
@@ -120,7 +120,7 @@ export const ImportFolderButton: React.FC<ImportFolderButtonProps> = ({ classNam
           const input = document.getElementById('folder-import');
           input?.click();
         }}
-        title="Import Folder"
+        title="ورود پوشه پروژه"
         variant="default"
         size="lg"
         className={classNames(
@@ -135,7 +135,7 @@ export const ImportFolderButton: React.FC<ImportFolderButtonProps> = ({ classNam
         disabled={isLoading}
       >
         <span className="i-ph:upload-simple w-4 h-4" />
-        {isLoading ? 'Importing...' : 'Import Folder'}
+        {isLoading ? 'در حال ورود...' : 'ورود پوشه'}
       </Button>
     </>
   );

@@ -30,21 +30,21 @@ export class PromptLibrary {
     }
   > = {
     default: {
-      label: 'Default Prompt',
-      description: 'Optimized prompt with improved tool usage and error recovery',
+      label: 'پرامپت پیش‌فرض',
+      description: 'الگوی بهینه با کارایی بالاتر در استفاده از ابزارها و بازیابی خطا',
       get: (options) =>
         options.projectTools
           ? getProjectToolPrompt(options)
           : getFineTunedPrompt(options.cwd, options.supabase, options.designScheme),
     },
     'tiny-tim': {
-      label: 'Tiny Tim',
-      description: 'Optimized for small models with terse format and modern 2026 standards',
+      label: 'فشرده و سریع (Tiny Tim)',
+      description: 'بهینه‌شده برای مدل‌های کوچک‌تر با ساختار خلاصه و استانداردهای روز',
       get: (options) => getTinyTimPrompt(options.cwd, options.supabase, options.designScheme),
     },
     'experimental-prompt': {
-      label: 'Experimental Prompt',
-      description: 'Experimental version of the prompt for lower token usage',
+      label: 'پرامپت آزمایشی (کم‌مصرف)',
+      description: 'نسخه آزمایشی برای کاهش مصرف توکن',
       get: (options) => optimized(options),
     },
   };

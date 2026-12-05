@@ -2,16 +2,16 @@ import { useEffect, useState } from 'react';
 import type { ElementInfo } from './Inspector';
 
 const editableStyles = [
-  { property: 'color', label: 'Text color', type: 'color' },
-  { property: 'background-color', label: 'Background', type: 'color' },
-  { property: 'font-size', label: 'Font size', type: 'text' },
-  { property: 'font-weight', label: 'Font weight', type: 'text' },
-  { property: 'text-align', label: 'Text alignment', type: 'select' },
-  { property: 'padding', label: 'Padding', type: 'text' },
-  { property: 'margin', label: 'Margin', type: 'text' },
-  { property: 'border-radius', label: 'Corner radius', type: 'text' },
-  { property: 'width', label: 'Width', type: 'text' },
-  { property: 'height', label: 'Height', type: 'text' },
+  { property: 'color', label: 'رنگ متن', type: 'color' },
+  { property: 'background-color', label: 'رنگ پس‌زمینه', type: 'color' },
+  { property: 'font-size', label: 'اندازه فونت', type: 'text' },
+  { property: 'font-weight', label: 'ضخامت فونت', type: 'text' },
+  { property: 'text-align', label: 'چینش متن', type: 'select' },
+  { property: 'padding', label: 'فاصله داخلی', type: 'text' },
+  { property: 'margin', label: 'فاصله خارجی', type: 'text' },
+  { property: 'border-radius', label: 'گردی گوشه‌ها', type: 'text' },
+  { property: 'width', label: 'عرض', type: 'text' },
+  { property: 'height', label: 'ارتفاع', type: 'text' },
 ] as const;
 
 const toColorInputValue = (value: string) => {
@@ -88,11 +88,11 @@ export const InspectorPanel = ({
     '';
 
   return (
-    <aside className="absolute right-3 top-14 z-30 flex max-h-[calc(100%-4.25rem)] w-72 flex-col overflow-hidden rounded-xl border border-bolt-elements-borderColor bg-bolt-elements-background-depth-1 shadow-2xl">
+    <aside className="absolute end-3 top-14 z-30 flex max-h-[calc(100%-4.25rem)] w-72 flex-col overflow-hidden rounded-xl border border-bolt-elements-borderColor bg-bolt-elements-background-depth-1 shadow-2xl">
       <header className="flex items-center justify-between border-b border-bolt-elements-borderColor px-3 py-2.5">
         <div className="min-w-0">
-          <h3 className="text-sm font-semibold text-bolt-elements-textPrimary">Visual edits</h3>
-          <p className="truncate font-mono text-xs text-bolt-elements-textTertiary">
+          <h3 className="text-sm font-semibold text-bolt-elements-textPrimary">ویرایش بصری</h3>
+          <p className="truncate font-mono text-xs text-bolt-elements-textTertiary" dir="ltr">
             {selectedElement.tagName.toLowerCase()}
             {selectedElement.id
               ? `#${selectedElement.id}`
@@ -104,7 +104,7 @@ export const InspectorPanel = ({
         <button
           type="button"
           onClick={onClose}
-          aria-label="Close visual edits"
+          aria-label="بستن ویرایش بصری"
           className="rounded bg-bolt-elements-background-depth-1 p-1 text-bolt-elements-textSecondary transition-colors hover:bg-bolt-elements-background-depth-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
         >
           ×
@@ -113,7 +113,7 @@ export const InspectorPanel = ({
 
       <div className="overflow-y-auto p-3">
         <label className="mb-3 block text-xs font-medium text-bolt-elements-textSecondary">
-          Text content
+          متن المان
           <input
             value={textValue}
             disabled={selectedElement.hasChildElements}
@@ -122,11 +122,11 @@ export const InspectorPanel = ({
               onTextChange(event.target.value);
             }}
             className="mt-1 w-full rounded-md border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 px-2 py-1.5 text-sm text-bolt-elements-textPrimary outline-none focus:border-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
-            aria-label="Element text content"
+            aria-label="متن المان"
           />
           {selectedElement.hasChildElements && (
             <span className="mt-1 block text-[10px] text-bolt-elements-textTertiary">
-              Text editing is disabled for elements with nested markup.
+              ویرایش متن برای المان‌های دارای تگ‌های تودرتو غیرفعال است.
             </span>
           )}
         </label>
@@ -148,11 +148,11 @@ export const InspectorPanel = ({
                     className="w-32 rounded-md border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 px-2 py-1.5 text-xs text-bolt-elements-textPrimary"
                     aria-label={label}
                   >
-                    <option value="">Default</option>
-                    <option value="left">Left</option>
-                    <option value="center">Center</option>
-                    <option value="right">Right</option>
-                    <option value="justify">Justify</option>
+                    <option value="">پیش‌فرض</option>
+                    <option value="left">چپ</option>
+                    <option value="center">وسط</option>
+                    <option value="right">راست</option>
+                    <option value="justify">تراز کامل</option>
                   </select>
                 ) : type === 'color' ? (
                   <div className="flex w-32 items-center gap-1.5">
@@ -163,12 +163,13 @@ export const InspectorPanel = ({
                       aria-label={label}
                       className="h-7 w-8 cursor-pointer rounded border border-bolt-elements-borderColor bg-transparent p-0.5"
                     />
-                    <span className="truncate font-mono text-[10px]" title={value}>
+                    <span className="truncate font-mono text-[10px]" dir="ltr" title={value}>
                       {value || '—'}
                     </span>
                   </div>
                 ) : (
                   <input
+                    dir="ltr"
                     value={value}
                     onChange={(event) => onStyleChange(property, event.target.value)}
                     aria-label={label}
@@ -182,12 +183,11 @@ export const InspectorPanel = ({
 
         {selectedElement.visualEdits?.length ? (
           <p className="mt-3 text-[11px] text-amber-500">
-            {selectedElement.visualEdits.length} pending {selectedElement.visualEdits.length === 1 ? 'edit' : 'edits'} —
-            send a prompt to apply them to project files.
+            {selectedElement.visualEdits.length} تغییر در انتظار اعمال — برای ثبت در کد، یک پیام در چت بفرستید.
           </p>
         ) : (
           <p className="mt-3 text-[11px] text-bolt-elements-textTertiary">
-            Changes are live in this preview. Send a prompt with this selection to keep them in your code.
+            تغییرات فعلاً فقط در پیش‌نمایش دیده می‌شوند. برای ثبت در کد پروژه، پیام بفرستید.
           </p>
         )}
       </div>
@@ -199,7 +199,7 @@ export const InspectorPanel = ({
           disabled={!canUndo}
           className="flex-1 appearance-none rounded-md border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 px-2 py-1.5 text-xs font-medium text-bolt-elements-textPrimary transition-colors hover:bg-bolt-elements-background-depth-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-500 disabled:cursor-not-allowed disabled:text-bolt-elements-textSecondary disabled:opacity-100"
         >
-          Undo
+          واگردانی
         </button>
         <button
           type="button"
@@ -207,7 +207,7 @@ export const InspectorPanel = ({
           disabled={!selectedElement.visualEdits?.length}
           className="flex-1 appearance-none rounded-md border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 px-2 py-1.5 text-xs font-medium text-bolt-elements-textPrimary transition-colors hover:bg-bolt-elements-background-depth-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-500 disabled:cursor-not-allowed disabled:text-bolt-elements-textSecondary disabled:opacity-100"
         >
-          Reset preview
+          بازنشانی پیش‌نمایش
         </button>
       </footer>
     </aside>

@@ -1,10 +1,36 @@
 services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: codeart-postgres
+    restart: unless-stopped
+    environment:
+      - POSTGRES_USER=${POSTGRES_USER:-codeart}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-codeart}
+      - POSTGRES_DB=${POSTGRES_DB:-codeart}
+    ports:
+      - '${POSTGRES_PORT:-5435}:5432'
+    volumes:
+      - codeart_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-codeart} -d ${POSTGRES_DB:-codeart}']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    profiles:
+      - production
+      - development
+      - default
+      - prebuilt
+
   app-prod:
-    image: bolt-ai:production
+    image: codeart:production
+    depends_on:
+      postgres:
+        condition: service_healthy
     build:
       context: .
       dockerfile: Dockerfile
-      target: bolt-ai-production
+      target: codeart-production
     ports:
       - '5173:5173'
     env_file: 
@@ -29,6 +55,14 @@ services:
       - VITE_LOG_LEVEL=${VITE_LOG_LEVEL:-debug}
       - DEFAULT_NUM_CTX=${DEFAULT_NUM_CTX:-32768}
       - RUNNING_IN_DOCKER=true
+      - DATABASE_URL=${DATABASE_URL:-postgres://codeart:codeart@postgres:5432/codeart}
+      - SESSION_SECRET=${SESSION_SECRET:-codeart-docker-session-secret}
+      - APP_BASE_URL=${APP_BASE_URL:-http://localhost:5173}
+      - CODEART_BILLING_MODE=${CODEART_BILLING_MODE:-credits}
+      - CODEART_ADMIN_EMAIL=${CODEART_ADMIN_EMAIL:-admin@codeart.local}
+      - CODEART_ADMIN_PASSWORD=${CODEART_ADMIN_PASSWORD:-ChangeMeAdmin123!}
+      - ZARINPAL_MERCHANT_ID=${ZARINPAL_MERCHANT_ID:-00000000-0000-0000-0000-000000000000}
+      - ZARINPAL_SANDBOX=${ZARINPAL_SANDBOX:-true}
     extra_hosts:
       - 'host.docker.internal:host-gateway'
     command: pnpm run dockerstart
@@ -36,7 +70,10 @@ services:
       - production
 
   app-dev:
-    image: bolt-ai:development
+    image: codeart:development
+    depends_on:
+      postgres:
+        condition: service_healthy
     build:
       context: .
       dockerfile: Dockerfile
@@ -66,6 +103,14 @@ services:
       - VITE_LOG_LEVEL=${VITE_LOG_LEVEL:-debug}
       - DEFAULT_NUM_CTX=${DEFAULT_NUM_CTX:-32768}
       - RUNNING_IN_DOCKER=true
+      - DATABASE_URL=${DATABASE_URL:-postgres://codeart:codeart@postgres:5432/codeart}
+      - SESSION_SECRET=${SESSION_SECRET:-codeart-docker-session-secret}
+      - APP_BASE_URL=${APP_BASE_URL:-http://localhost:5173}
+      - CODEART_BILLING_MODE=${CODEART_BILLING_MODE:-credits}
+      - CODEART_ADMIN_EMAIL=${CODEART_ADMIN_EMAIL:-admin@codeart.local}
+      - CODEART_ADMIN_PASSWORD=${CODEART_ADMIN_PASSWORD:-ChangeMeAdmin123!}
+      - ZARINPAL_MERCHANT_ID=${ZARINPAL_MERCHANT_ID:-00000000-0000-0000-0000-000000000000}
+      - ZARINPAL_SANDBOX=${ZARINPAL_SANDBOX:-true}
     extra_hosts:
       - 'host.docker.internal:host-gateway'
     volumes:
@@ -80,7 +125,7 @@ services:
     profiles: ['development', 'default']
 
   app-prebuild:
-    image: ghcr.io/stackblitz-labs/bolt.diy:latest
+    image: codeart:latest
     ports:
       - '5173:5173'
     environment:
@@ -91,8 +136,19 @@ services:
       - OLLAMA_API_BASE_URL=http://127.0.0.1:11434
       - DEFAULT_NUM_CTX=${DEFAULT_NUM_CTX:-32768}
       - RUNNING_IN_DOCKER=true
+      - DATABASE_URL=${DATABASE_URL:-postgres://codeart:codeart@postgres:5432/codeart}
+      - SESSION_SECRET=${SESSION_SECRET:-codeart-docker-session-secret}
+      - APP_BASE_URL=${APP_BASE_URL:-http://localhost:5173}
+      - CODEART_BILLING_MODE=${CODEART_BILLING_MODE:-credits}
+      - CODEART_ADMIN_EMAIL=${CODEART_ADMIN_EMAIL:-admin@codeart.local}
+      - CODEART_ADMIN_PASSWORD=${CODEART_ADMIN_PASSWORD:-ChangeMeAdmin123!}
+      - ZARINPAL_MERCHANT_ID=${ZARINPAL_MERCHANT_ID:-00000000-0000-0000-0000-000000000000}
+      - ZARINPAL_SANDBOX=${ZARINPAL_SANDBOX:-true}
     extra_hosts:
       - 'host.docker.internal:host-gateway'
     command: pnpm run dockerstart
     profiles:
       - prebuilt
+
+volumes:
+  codeart_pgdata:

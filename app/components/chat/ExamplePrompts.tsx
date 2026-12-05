@@ -1,20 +1,16 @@
 import React from 'react';
 
 const EXAMPLE_PROMPTS = [
-  { text: 'Build a personal portfolio' },
-  { text: 'Make a recipe finder' },
-  { text: 'Build a markdown blog' },
-  { text: 'Create a Kanban board in react' },
-  { text: 'Make a Pomodoro timer' },
-  { text: 'Make a simple landing page' },
-  { text: 'Make a slide deck about dogs' },
+  { text: 'یک سایت معرفی شخصی مدرن بساز' },
+  { text: 'یک اپلیکیشن جستجوی دستور پخت بساز' },
+  { text: 'یک وبلاگ با پشتیبانی از Markdown بساز' },
+  { text: 'یک تابلوی کانبان (Kanban) با React طراحی کن' },
+  { text: 'یک تایمر پومودورو مینیمال بساز' },
+  { text: 'یک صفحه فرود (Landing Page) حرفه‌ای به زبان انگلیسی بساز' },
 ];
 
 /**
  * Renders a collection of example prompt buttons that users can click to quickly start a conversation.
- *
- * @param sendMessage - Optional callback function to send a message when a prompt is clicked
- * @returns React component displaying example prompt buttons
  */
 export function ExamplePrompts(sendMessage?: { (event: React.UIEvent, messageInput?: string): void | undefined }) {
   return (

@@ -1,7 +1,12 @@
+import { disabledCloudRouteResponse, isConnectorEnabledInPlatform, PLATFORM_CONFIG } from '~/config/platform';
 import { getApiKeysFromCookie } from '~/lib/api/cookies';
 import { withSecurity } from '~/lib/security';
 
 async function supabaseUserLoader({ request, context }: { request: Request; context: any }) {
+  if (!isConnectorEnabledInPlatform('supabase')) {
+    return disabledCloudRouteResponse('Supabase Cloud');
+  }
+
   try {
     // Get API keys from cookies (server-side only)
     const cookieHeader = request.headers.get('Cookie');
@@ -21,7 +26,7 @@ async function supabaseUserLoader({ request, context }: { request: Request; cont
     const response = await fetch('https://api.supabase.com/v1/projects', {
       headers: {
         Authorization: `Bearer ${supabaseToken}`,
-        'User-Agent': 'bolt.diy-app',
+        'User-Agent': PLATFORM_CONFIG.userAgent,
       },
     });
 
@@ -81,6 +86,10 @@ export const loader = withSecurity(supabaseUserLoader, {
 });
 
 async function supabaseUserAction({ request, context }: { request: Request; context: any }) {
+  if (!isConnectorEnabledInPlatform('supabase')) {
+    return disabledCloudRouteResponse('Supabase Cloud');
+  }
+
   try {
     const formData = await request.formData();
     const action = formData.get('action');
@@ -104,7 +113,7 @@ async function supabaseUserAction({ request, context }: { request: Request; cont
       const response = await fetch('https://api.supabase.com/v1/projects', {
         headers: {
           Authorization: `Bearer ${supabaseToken}`,
-          'User-Agent': 'bolt.diy-app',
+          'User-Agent': 'CodeArt',
         },
       });
 
@@ -158,7 +167,7 @@ async function supabaseUserAction({ request, context }: { request: Request; cont
       const response = await fetch(`https://api.supabase.com/v1/projects/${projectId}/api-keys`, {
         headers: {
           Authorization: `Bearer ${supabaseToken}`,
-          'User-Agent': 'bolt.diy-app',
+          'User-Agent': 'CodeArt',
         },
       });
 

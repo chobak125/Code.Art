@@ -1,3 +1,4 @@
+import { useStore } from '@nanostores/react';
 import { motion } from 'framer-motion';
 import React, { useEffect, useState, useCallback } from 'react';
 import type { IconType } from 'react-icons';
@@ -9,6 +10,7 @@ import { TbBrain, TbCloudComputing } from 'react-icons/tb';
 import { toast } from 'react-toastify';
 import { Switch } from '~/components/ui/Switch';
 import { useSettings } from '~/lib/hooks/useSettings';
+import { authStore, refreshAuthSession } from '~/lib/stores/auth';
 import { logStore } from '~/lib/stores/logs';
 import { URL_CONFIGURABLE_PROVIDERS } from '~/lib/stores/settings';
 import type { IProviderConfig } from '~/types/model';
@@ -54,16 +56,21 @@ const PROVIDER_ICONS: Record<ProviderName, IconType> = {
 
 // Update PROVIDER_DESCRIPTIONS to use the same type
 const PROVIDER_DESCRIPTIONS: Partial<Record<ProviderName, string>> = {
-  Anthropic: 'Access Claude and other Anthropic models',
-  Github: 'Use OpenAI models hosted through GitHub infrastructure',
-  OpenAI: 'Use GPT-4, GPT-3.5, and other OpenAI models',
+  Anthropic: 'دسترسی به مدل‌های Claude و سایر مدل‌های Anthropic',
+  Github: 'استفاده از مدل‌های OpenAI از طریق زیرساخت گیت‌هاب',
+  OpenAI: 'استفاده از GPT-4، GPT-3.5 و سایر مدل‌های OpenAI',
 };
 
 const CloudProvidersTab = () => {
   const settings = useSettings();
+  const auth = useStore(authStore);
   const [editingProvider, setEditingProvider] = useState<string | null>(null);
   const [filteredProviders, setFilteredProviders] = useState<IProviderConfig[]>([]);
   const [categoryEnabled, setCategoryEnabled] = useState<boolean>(false);
+
+  useEffect(() => {
+    void refreshAuthSession();
+  }, []);
 
   // Load and filter providers
   useEffect(() => {
@@ -95,7 +102,7 @@ const CloudProvidersTab = () => {
       });
 
       setCategoryEnabled(enabled);
-      toast.success(enabled ? 'All cloud providers enabled' : 'All cloud providers disabled');
+      toast.success(enabled ? 'همه ارائه‌دهندگان ابری فعال شدند' : 'همه ارائه‌دهندگان ابری غیرفعال شدند');
     },
     [filteredProviders, settings],
   );
@@ -107,10 +114,10 @@ const CloudProvidersTab = () => {
 
       if (enabled) {
         logStore.logProvider(`Provider ${provider.name} enabled`, { provider: provider.name });
-        toast.success(`${provider.name} enabled`);
+        toast.success(`${provider.name} فعال شد`);
       } else {
         logStore.logProvider(`Provider ${provider.name} disabled`, { provider: provider.name });
-        toast.success(`${provider.name} disabled`);
+        toast.success(`${provider.name} غیرفعال شد`);
       }
     },
     [settings],
@@ -127,7 +134,7 @@ const CloudProvidersTab = () => {
         provider: provider.name,
         baseUrl: newBaseUrl,
       });
-      toast.success(`${provider.name} base URL updated`);
+      toast.success(`آدرس پایه ${provider.name} به‌روزرسانی شد`);
       setEditingProvider(null);
     },
     [settings],
@@ -141,6 +148,13 @@ const CloudProvidersTab = () => {
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.3 }}
       >
+        {!auth.policy.canUsePersonalApiKeys && (
+          <div className="p-4 rounded-xl border border-blue-500/30 bg-blue-500/10 text-xs sm:text-sm text-blue-600 dark:text-blue-300">
+            در نسخه تحت وب اشتراکی، کلیدهای API ارائه‌دهندگان ابری توسط سرور مرکزی CodeArt مدیریت می‌شوند و مصرف بر اساس
+            اعتبار حساب محاسبه می‌گردد. وارد کردن کلید شخصی در نسخه دسکتاپ یا حساب مدیر فعال است.
+          </div>
+        )}
+
         <div className="flex items-center justify-between gap-4 mt-8 mb-4">
           <div className="flex items-center gap-2">
             <div
@@ -153,13 +167,13 @@ const CloudProvidersTab = () => {
               <TbCloudComputing className="w-5 h-5" />
             </div>
             <div>
-              <h4 className="text-md font-medium text-bolt-elements-textPrimary">Cloud Providers</h4>
-              <p className="text-sm text-bolt-elements-textSecondary">Connect to cloud-based AI models and services</p>
+              <h4 className="text-md font-medium text-bolt-elements-textPrimary">ارائه‌دهندگان ابری</h4>
+              <p className="text-sm text-bolt-elements-textSecondary">اتصال به سرویس‌ها و مدل‌های هوش مصنوعی ابری</p>
             </div>
           </div>
 
           <div className="flex items-center gap-2">
-            <span className="text-sm text-bolt-elements-textSecondary">Enable All Cloud</span>
+            <span className="text-sm text-bolt-elements-textSecondary">فعال‌سازی همه ابری‌ها</span>
             <Switch checked={categoryEnabled} onCheckedChange={handleToggleCategory} />
           </div>
         </div>
@@ -179,14 +193,14 @@ const CloudProvidersTab = () => {
               transition={{ delay: index * 0.1 }}
               whileHover={{ scale: 1.02 }}
             >
-              <div className="absolute top-0 right-0 p-2 flex gap-1">
+              <div className="absolute top-0 end-0 p-2 flex gap-1">
                 {URL_CONFIGURABLE_PROVIDERS.includes(provider.name) && (
                   <motion.span
                     className="px-2 py-0.5 text-xs rounded-full bg-purple-500/10 text-purple-500 font-medium"
                     whileHover={{ scale: 1.05 }}
                     whileTap={{ scale: 0.95 }}
                   >
-                    Configurable
+                    قابل پیکربندی
                   </motion.span>
                 )}
               </div>
@@ -219,8 +233,8 @@ const CloudProvidersTab = () => {
                       <p className="text-xs text-bolt-elements-textSecondary mt-0.5">
                         {PROVIDER_DESCRIPTIONS[provider.name as keyof typeof PROVIDER_DESCRIPTIONS] ||
                           (URL_CONFIGURABLE_PROVIDERS.includes(provider.name)
-                            ? 'Configure custom endpoint for this provider'
-                            : 'Standard AI provider integration')}
+                            ? 'پیکربندی آدرس اختصاصی (Endpoint) برای این ارائه‌دهنده'
+                            : 'یکپارچه‌سازی استاندارد ارائه‌دهنده هوش مصنوعی')}
                       </p>
                     </div>
                     <Switch
@@ -240,8 +254,9 @@ const CloudProvidersTab = () => {
                         {editingProvider === provider.name ? (
                           <input
                             type="text"
+                            dir="ltr"
                             defaultValue={provider.settings.baseUrl}
-                            placeholder={`Enter ${provider.name} base URL`}
+                            placeholder={`آدرس پایه ${provider.name} را وارد کنید`}
                             className={classNames(
                               'flex-1 px-3 py-1.5 rounded-lg text-sm',
                               'bg-bolt-elements-background-depth-3 border border-bolt-elements-borderColor',
@@ -266,8 +281,8 @@ const CloudProvidersTab = () => {
                           >
                             <div className="flex items-center gap-2 text-bolt-elements-textSecondary">
                               <div className="i-ph:link text-sm" />
-                              <span className="group-hover/url:text-purple-500 transition-colors">
-                                {provider.settings.baseUrl || 'Click to set base URL'}
+                              <span className="group-hover/url:text-purple-500 transition-colors" dir="ltr">
+                                {provider.settings.baseUrl || 'برای تنظیم آدرس پایه کلیک کنید'}
                               </span>
                             </div>
                           </div>
@@ -278,7 +293,7 @@ const CloudProvidersTab = () => {
                         <div className="mt-2 text-xs text-green-500">
                           <div className="flex items-center gap-1">
                             <div className="i-ph:info" />
-                            <span>Environment URL set in .env file</span>
+                            <span>آدرس محیطی در فایل .env تنظیم شده است</span>
                           </div>
                         </div>
                       )}

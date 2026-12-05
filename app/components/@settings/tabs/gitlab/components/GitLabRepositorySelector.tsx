@@ -54,15 +54,15 @@ export function GitLabRepositorySelector({ onClone, className }: GitLabRepositor
       });
 
       if (!response.ok) {
-        const errorData: any = await response.json().catch(() => ({ error: 'Failed to fetch repositories' }));
-        throw new Error(errorData.error || 'Failed to fetch repositories');
+        const errorData: any = await response.json().catch(() => ({ error: 'دریافت مخازن ناموفق بود' }));
+        throw new Error(errorData.error || 'دریافت مخازن ناموفق بود');
       }
 
       const data: any = await response.json();
       setRepositories(data.projects || []);
     } catch (err) {
       console.error('Failed to fetch GitLab repositories:', err);
-      setError(err instanceof Error ? err.message : 'Failed to fetch repositories');
+      setError(err instanceof Error ? err.message : 'دریافت مخازن ناموفق بود');
 
       // Fallback to empty array on error
       setRepositories([]);
@@ -166,9 +166,9 @@ export function GitLabRepositorySelector({ onClone, className }: GitLabRepositor
   if (!isConnected || !connection) {
     return (
       <div className="text-center p-8">
-        <p className="text-bolt-elements-textSecondary mb-4">Please connect to GitLab first to browse repositories</p>
+        <p className="text-bolt-elements-textSecondary mb-4">لطفاً برای مشاهده مخازن، ابتدا به گیت‌لب متصل شوید</p>
         <Button variant="outline" onClick={() => window.location.reload()}>
-          Refresh Connection
+          بروزرسانی اتصال
         </Button>
       </div>
     );
@@ -179,12 +179,12 @@ export function GitLabRepositorySelector({ onClone, className }: GitLabRepositor
       <div className="text-center p-8">
         <div className="text-red-500 mb-4">
           <GitBranch className="w-12 h-12 mx-auto mb-2" />
-          <p className="font-medium">Failed to load repositories</p>
+          <p className="font-medium">بارگذاری مخازن ناموفق بود</p>
           <p className="text-sm text-bolt-elements-textSecondary mt-1">{error}</p>
         </div>
         <Button variant="outline" onClick={handleRefresh} disabled={isRefreshing}>
-          <RefreshCw className={classNames('w-4 h-4 mr-2', { 'animate-spin': isRefreshing })} />
-          Try Again
+          <RefreshCw className={classNames('w-4 h-4 me-2', { 'animate-spin': isRefreshing })} />
+          تلاش مجدد
         </Button>
       </div>
     );
@@ -194,7 +194,7 @@ export function GitLabRepositorySelector({ onClone, className }: GitLabRepositor
     return (
       <div className="flex flex-col items-center justify-center p-8 space-y-4">
         <div className="animate-spin w-8 h-8 border-2 border-bolt-elements-borderColorActive border-t-transparent rounded-full" />
-        <p className="text-sm text-bolt-elements-textSecondary">Loading repositories...</p>
+        <p className="text-sm text-bolt-elements-textSecondary">در حال بارگذاری مخازن...</p>
       </div>
     );
   }
@@ -203,10 +203,10 @@ export function GitLabRepositorySelector({ onClone, className }: GitLabRepositor
     return (
       <div className="text-center p-8">
         <GitBranch className="w-12 h-12 text-bolt-elements-textTertiary mx-auto mb-4" />
-        <p className="text-bolt-elements-textSecondary mb-4">No repositories found</p>
+        <p className="text-bolt-elements-textSecondary mb-4">هیچ مخزنی یافت نشد</p>
         <Button variant="outline" onClick={handleRefresh} disabled={isRefreshing}>
-          <RefreshCw className={classNames('w-4 h-4 mr-2', { 'animate-spin': isRefreshing })} />
-          Refresh
+          <RefreshCw className={classNames('w-4 h-4 me-2', { 'animate-spin': isRefreshing })} />
+          بروزرسانی
         </Button>
       </div>
     );
@@ -222,9 +222,9 @@ export function GitLabRepositorySelector({ onClone, className }: GitLabRepositor
       {/* Header with stats */}
       <div className="flex items-center justify-between">
         <div>
-          <h3 className="text-lg font-semibold text-bolt-elements-textPrimary">Select Repository to Clone</h3>
+          <h3 className="text-lg font-semibold text-bolt-elements-textPrimary">انتخاب مخزن برای کلون</h3>
           <p className="text-sm text-bolt-elements-textSecondary">
-            {filteredRepositories.length} of {repositories.length} repositories
+            {filteredRepositories.length} از {repositories.length} مخزن
           </p>
         </div>
         <Button
@@ -235,13 +235,15 @@ export function GitLabRepositorySelector({ onClone, className }: GitLabRepositor
           className="flex items-center gap-2"
         >
           <RefreshCw className={classNames('w-4 h-4', { 'animate-spin': isRefreshing })} />
-          Refresh
+          بروزرسانی
         </Button>
       </div>
 
       {error && repositories.length > 0 && (
         <div className="p-3 rounded-lg bg-yellow-50 border border-yellow-200 dark:bg-yellow-900/20 dark:border-yellow-700">
-          <p className="text-sm text-yellow-800 dark:text-yellow-200">Warning: {error}. Showing cached data.</p>
+          <p className="text-sm text-yellow-800 dark:text-yellow-200">
+            هشدار: {error}. داده‌های ذخیره‌شده موقت نمایش داده می‌شوند.
+          </p>
         </div>
       )}
 
@@ -249,13 +251,13 @@ export function GitLabRepositorySelector({ onClone, className }: GitLabRepositor
       <div className="flex flex-col sm:flex-row gap-4">
         {/* Search */}
         <div className="relative flex-1">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-bolt-elements-textTertiary" />
+          <Search className="absolute start-3 top-1/2 -translate-y-1/2 w-4 h-4 text-bolt-elements-textTertiary" />
           <input
             type="text"
-            placeholder="Search repositories..."
+            placeholder="جستجوی مخازن..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full pl-10 pr-4 py-2 rounded-lg bg-bolt-elements-background-depth-1 border border-bolt-elements-borderColor text-bolt-elements-textPrimary placeholder-bolt-elements-textTertiary focus:outline-none focus:ring-1 focus:ring-bolt-elements-borderColorActive"
+            className="w-full ps-10 pe-4 py-2 rounded-lg bg-bolt-elements-background-depth-1 border border-bolt-elements-borderColor text-bolt-elements-textPrimary placeholder-bolt-elements-textTertiary focus:outline-none focus:ring-1 focus:ring-bolt-elements-borderColorActive"
           />
         </div>
 
@@ -267,10 +269,10 @@ export function GitLabRepositorySelector({ onClone, className }: GitLabRepositor
             onChange={(e) => setSortBy(e.target.value as SortOption)}
             className="px-3 py-2 rounded-lg bg-bolt-elements-background-depth-1 border border-bolt-elements-borderColor text-bolt-elements-textPrimary text-sm focus:outline-none focus:ring-1 focus:ring-bolt-elements-borderColorActive"
           >
-            <option value="updated">Recently updated</option>
-            <option value="stars">Most starred</option>
-            <option value="name">Name (A-Z)</option>
-            <option value="created">Recently created</option>
+            <option value="updated">بروزرسانی اخیر</option>
+            <option value="stars">بیشترین ستاره</option>
+            <option value="name">نام (الف-ی / A-Z)</option>
+            <option value="created">ایجاد شده اخیر</option>
           </select>
         </div>
 
@@ -282,9 +284,9 @@ export function GitLabRepositorySelector({ onClone, className }: GitLabRepositor
             onChange={(e) => setFilterBy(e.target.value as FilterOption)}
             className="px-3 py-2 rounded-lg bg-bolt-elements-background-depth-1 border border-bolt-elements-borderColor text-bolt-elements-textPrimary text-sm focus:outline-none focus:ring-1 focus:ring-bolt-elements-borderColorActive"
           >
-            <option value="all">All repositories</option>
-            <option value="owned">Owned repositories</option>
-            <option value="member">Member repositories</option>
+            <option value="all">همه مخازن</option>
+            <option value="owned">مخازن شخصی</option>
+            <option value="member">مخازن عضو</option>
           </select>
         </div>
       </div>
@@ -304,9 +306,9 @@ export function GitLabRepositorySelector({ onClone, className }: GitLabRepositor
           {totalPages > 1 && (
             <div className="flex items-center justify-between pt-4 border-t border-bolt-elements-borderColor">
               <div className="text-sm text-bolt-elements-textSecondary">
-                Showing {Math.min(startIndex + 1, filteredRepositories.length)} to{' '}
-                {Math.min(startIndex + REPOS_PER_PAGE, filteredRepositories.length)} of {filteredRepositories.length}{' '}
-                repositories
+                نمایش {Math.min(startIndex + 1, filteredRepositories.length)} تا{' '}
+                {Math.min(startIndex + REPOS_PER_PAGE, filteredRepositories.length)} از {filteredRepositories.length}{' '}
+                مخزن
               </div>
               <div className="flex items-center gap-2">
                 <Button
@@ -315,10 +317,10 @@ export function GitLabRepositorySelector({ onClone, className }: GitLabRepositor
                   variant="outline"
                   size="sm"
                 >
-                  Previous
+                  قبلی
                 </Button>
                 <span className="text-sm text-bolt-elements-textSecondary px-3">
-                  {currentPage} of {totalPages}
+                  {currentPage} از {totalPages}
                 </span>
                 <Button
                   onClick={() => setCurrentPage((prev) => Math.min(totalPages, prev + 1))}
@@ -326,7 +328,7 @@ export function GitLabRepositorySelector({ onClone, className }: GitLabRepositor
                   variant="outline"
                   size="sm"
                 >
-                  Next
+                  بعدی
                 </Button>
               </div>
             </div>
@@ -334,7 +336,7 @@ export function GitLabRepositorySelector({ onClone, className }: GitLabRepositor
         </>
       ) : (
         <div className="text-center py-8">
-          <p className="text-bolt-elements-textSecondary">No repositories found matching your search criteria.</p>
+          <p className="text-bolt-elements-textSecondary">مخزنی مطابق با معیار جستجوی شما یافت نشد.</p>
         </div>
       )}
 

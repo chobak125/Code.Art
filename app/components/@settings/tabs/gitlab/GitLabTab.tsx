@@ -41,7 +41,7 @@ export default function GitLabTab() {
     if (!connection?.user) {
       setConnectionTest({
         status: 'error',
-        message: 'No connection established',
+        message: 'اتصالی برقرار نیست',
         timestamp: Date.now(),
       });
       return;
@@ -49,7 +49,7 @@ export default function GitLabTab() {
 
     setConnectionTest({
       status: 'testing',
-      message: 'Testing connection...',
+      message: 'در حال آزمایش اتصال...',
     });
 
     try {
@@ -58,20 +58,20 @@ export default function GitLabTab() {
       if (isValid) {
         setConnectionTest({
           status: 'success',
-          message: `Connected successfully as ${connection.user.username}`,
+          message: `اتصال با موفقیت به حساب ${connection.user.username} برقرار شد`,
           timestamp: Date.now(),
         });
       } else {
         setConnectionTest({
           status: 'error',
-          message: 'Connection test failed',
+          message: 'آزمایش اتصال ناموفق بود',
           timestamp: Date.now(),
         });
       }
     } catch (error) {
       setConnectionTest({
         status: 'error',
-        message: `Connection failed: ${error instanceof Error ? error.message : 'Unknown error'}`,
+        message: `خطا در اتصال: ${error instanceof Error ? error.message : 'خطای ناشناخته'}`,
         timestamp: Date.now(),
       });
     }
@@ -83,12 +83,12 @@ export default function GitLabTab() {
       <div className="space-y-6">
         <div className="flex items-center gap-2">
           <GitLabLogo />
-          <h2 className="text-lg font-medium text-bolt-elements-textPrimary">GitLab Integration</h2>
+          <h2 className="text-lg font-medium text-bolt-elements-textPrimary">یکپارچه‌سازی گیت‌لب (GitLab)</h2>
         </div>
         <div className="flex items-center justify-center p-4">
           <div className="flex items-center gap-2">
             <div className="i-ph:spinner-gap-bold animate-spin w-4 h-4" />
-            <span className="text-bolt-elements-textSecondary">Loading...</span>
+            <span className="text-bolt-elements-textSecondary">در حال بارگذاری...</span>
           </div>
         </div>
       </div>
@@ -101,7 +101,7 @@ export default function GitLabTab() {
       <div className="space-y-6">
         <div className="flex items-center gap-2">
           <GitLabLogo />
-          <h2 className="text-lg font-medium text-bolt-elements-textPrimary">GitLab Integration</h2>
+          <h2 className="text-lg font-medium text-bolt-elements-textPrimary">یکپارچه‌سازی گیت‌لب (GitLab)</h2>
         </div>
         <div className="text-sm text-red-600 dark:text-red-400 p-3 rounded-lg bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800">
           {error}
@@ -116,11 +116,10 @@ export default function GitLabTab() {
       <div className="space-y-6">
         <div className="flex items-center gap-2">
           <GitLabLogo />
-          <h2 className="text-lg font-medium text-bolt-elements-textPrimary">GitLab Integration</h2>
+          <h2 className="text-lg font-medium text-bolt-elements-textPrimary">یکپارچه‌سازی گیت‌لب (GitLab)</h2>
         </div>
         <p className="text-sm text-bolt-elements-textSecondary">
-          Connect your GitLab account to enable advanced repository management features, statistics, and seamless
-          integration.
+          حساب گیت‌لب خود را متصل کنید تا مدیریت مخازن، آمار و همگام‌سازی پروژه‌ها فعال شود.
         </p>
         <GitLabConnection
           connectionTest={connectionTest}
@@ -132,8 +131,8 @@ export default function GitLabTab() {
           actions={[
             {
               id: 'read_projects',
-              name: 'Read projects and statistics',
-              description: 'Fetch GitLab projects and account statistics.',
+              name: 'خواندن پروژه‌ها و آمار',
+              description: 'دریافت فهرست پروژه‌ها و آمار حساب گیت‌لب.',
             },
           ]}
         />
@@ -153,12 +152,15 @@ export default function GitLabTab() {
         <div className="flex items-center gap-2">
           <GitLabLogo />
           <h2 className="text-lg font-medium text-bolt-elements-textPrimary dark:text-bolt-elements-textPrimary">
-            GitLab Integration
+            یکپارچه‌سازی گیت‌لب (GitLab)
           </h2>
         </div>
         <div className="flex items-center gap-2">
           {connection?.rateLimit && (
-            <div className="flex items-center gap-2 px-3 py-1 bg-bolt-elements-background-depth-1 rounded-lg text-xs">
+            <div
+              className="flex items-center gap-2 px-3 py-1 bg-bolt-elements-background-depth-1 rounded-lg text-xs"
+              dir="ltr"
+            >
               <div className="i-ph:cloud w-4 h-4 text-bolt-elements-textSecondary" />
               <span className="text-bolt-elements-textSecondary">
                 API: {connection.rateLimit.remaining}/{connection.rateLimit.limit}
@@ -169,7 +171,7 @@ export default function GitLabTab() {
       </motion.div>
 
       <p className="text-sm text-bolt-elements-textSecondary dark:text-bolt-elements-textSecondary">
-        Manage your GitLab integration with advanced repository features and comprehensive statistics
+        مدیریت اتصال گیت‌لب، مخازن کد و آمار پروژه‌ها
       </p>
 
       <ConnectorActionPermissions
@@ -177,8 +179,8 @@ export default function GitLabTab() {
         actions={[
           {
             id: 'read_projects',
-            name: 'Read projects and statistics',
-            description: 'Fetch GitLab projects and account statistics.',
+            name: 'خواندن پروژه‌ها و آمار',
+            description: 'دریافت فهرست پروژه‌ها و آمار حساب گیت‌لب.',
           },
         ]}
       />
@@ -296,7 +298,7 @@ export default function GitLabTab() {
           transition={{ delay: 0.4 }}
           className="border-t border-bolt-elements-borderColor pt-6"
         >
-          <h3 className="text-base font-medium text-bolt-elements-textPrimary mb-4">Statistics</h3>
+          <h3 className="text-base font-medium text-bolt-elements-textPrimary mb-4">آمار و اطلاعات</h3>
           <StatsDisplay
             stats={connection.stats}
             onRefresh={async () => {

@@ -14,7 +14,7 @@ export default function ProfileTab() {
   const debouncedUpdate = useCallback(
     debounce((field: 'username' | 'bio', value: string) => {
       updateProfile({ [field]: value });
-      toast.success(`${field.charAt(0).toUpperCase() + field.slice(1)} updated`);
+      toast.success(`${field === 'username' ? 'نام کاربری' : 'بیوگرافی'} به‌روزرسانی شد`);
     }, 1000),
     [],
   );
@@ -35,7 +35,7 @@ export default function ProfileTab() {
       reader.onload = () => {
         if (typeof reader.result !== 'string') {
           setIsUploading(false);
-          toast.error('Failed to update profile picture');
+          toast.error('به‌روزرسانی تصویر پروفایل ناموفق بود');
 
           return;
         }
@@ -44,26 +44,26 @@ export default function ProfileTab() {
         updateProfile({ avatar: base64String });
         setIsUploading(false);
         setIsAvatarPickerOpen(false);
-        toast.success('Profile picture updated');
+        toast.success('تصویر پروفایل به‌روزرسانی شد');
       };
 
       reader.onerror = () => {
         console.error('Error reading file:', reader.error);
         setIsUploading(false);
-        toast.error('Failed to update profile picture');
+        toast.error('به‌روزرسانی تصویر پروفایل ناموفق بود');
       };
       reader.readAsDataURL(file);
     } catch (error) {
       console.error('Error uploading avatar:', error);
       setIsUploading(false);
-      toast.error('Failed to update profile picture');
+      toast.error('به‌روزرسانی تصویر پروفایل ناموفق بود');
     }
   };
 
   const handleChooseAvatar = (avatar: string) => {
     updateProfile({ avatar });
     setIsAvatarPickerOpen(false);
-    toast.success('Profile avatar updated');
+    toast.success('آواتار پروفایل تغییر یافت');
   };
 
   const handleProfileUpdate = (field: 'username' | 'bio', value: string) => {
@@ -83,7 +83,7 @@ export default function ProfileTab() {
           <div className="flex items-start gap-6 mb-8">
             <button
               type="button"
-              aria-label="Change profile avatar"
+              aria-label="تغییر آواتار پروفایل"
               aria-expanded={isAvatarPickerOpen}
               onClick={() => setIsAvatarPickerOpen((open) => !open)}
               className={classNames(
@@ -109,16 +109,16 @@ export default function ProfileTab() {
             </button>
 
             <div className="flex-1 pt-1">
-              <label className="block text-base font-medium text-bolt-elements-textPrimary mb-1">Profile Picture</label>
+              <label className="block text-base font-medium text-bolt-elements-textPrimary mb-1">تصویر پروفایل</label>
               <p className="text-sm text-bolt-elements-textSecondary">
-                Choose a default avatar or upload one from your computer.
+                یک آواتار پیش‌فرض انتخاب کنید یا تصویر دلخواه خود را از دستگاه بارگذاری نمایید.
               </p>
             </div>
           </div>
 
           {isAvatarPickerOpen && (
             <div className="mb-8 rounded-xl border border-bolt-elements-borderColor bg-bolt-elements-background-depth-1 p-4">
-              <h3 className="mb-3 text-sm font-medium text-bolt-elements-textPrimary">Choose your avatar</h3>
+              <h3 className="mb-3 text-sm font-medium text-bolt-elements-textPrimary">انتخاب آواتار</h3>
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                 {DEFAULT_AVATARS.map((avatar) => {
                   const selected = profile.avatar === avatar.src;
@@ -127,7 +127,7 @@ export default function ProfileTab() {
                     <button
                       key={avatar.id}
                       type="button"
-                      aria-label={`Use ${avatar.name} avatar`}
+                      aria-label={`انتخاب آواتار ${avatar.name}`}
                       aria-pressed={selected}
                       onClick={() => handleChooseAvatar(avatar.src)}
                       style={{
@@ -156,7 +156,7 @@ export default function ProfileTab() {
                   <span className="flex h-14 w-14 items-center justify-center rounded-full bg-bolt-elements-background-depth-3">
                     <span className="i-ph-upload-simple h-6 w-6" />
                   </span>
-                  <span className="text-xs font-medium">Upload from computer</span>
+                  <span className="text-xs font-medium">بارگذاری از کامپیوتر</span>
                 </label>
               </div>
             </div>
@@ -164,9 +164,9 @@ export default function ProfileTab() {
 
           {/* Username Input */}
           <div className="mb-6">
-            <label className="block text-sm font-medium text-gray-900 dark:text-gray-100 mb-2">Username</label>
+            <label className="block text-sm font-medium text-gray-900 dark:text-gray-100 mb-2">نام کاربری</label>
             <div className="relative group">
-              <div className="absolute left-3.5 top-1/2 -translate-y-1/2">
+              <div className="absolute start-3.5 top-1/2 -translate-y-1/2">
                 <div className="i-ph:user-circle-fill w-5 h-5 text-gray-400 dark:text-gray-500 transition-colors group-focus-within:text-purple-500" />
               </div>
               <input
@@ -174,7 +174,7 @@ export default function ProfileTab() {
                 value={profile.username}
                 onChange={(e) => handleProfileUpdate('username', e.target.value)}
                 className={classNames(
-                  'w-full pl-11 pr-4 py-2.5 rounded-xl',
+                  'w-full ps-11 pe-4 py-2.5 rounded-xl',
                   'bg-white dark:bg-gray-800/50',
                   'border border-gray-200 dark:border-gray-700/50',
                   'text-gray-900 dark:text-white',
@@ -182,23 +182,23 @@ export default function ProfileTab() {
                   'focus:outline-none focus:ring-2 focus:ring-purple-500/50 focus:border-purple-500/50',
                   'transition-all duration-300 ease-out',
                 )}
-                placeholder="Enter your username"
+                placeholder="نام کاربری خود را وارد کنید"
               />
             </div>
           </div>
 
           {/* Bio Input */}
           <div className="mb-8">
-            <label className="block text-sm font-medium text-gray-900 dark:text-gray-100 mb-2">Bio</label>
+            <label className="block text-sm font-medium text-gray-900 dark:text-gray-100 mb-2">درباره من (بیو)</label>
             <div className="relative group">
-              <div className="absolute left-3.5 top-3">
+              <div className="absolute start-3.5 top-3">
                 <div className="i-ph:text-aa w-5 h-5 text-gray-400 dark:text-gray-500 transition-colors group-focus-within:text-purple-500" />
               </div>
               <textarea
                 value={profile.bio}
                 onChange={(e) => handleProfileUpdate('bio', e.target.value)}
                 className={classNames(
-                  'w-full pl-11 pr-4 py-2.5 rounded-xl',
+                  'w-full ps-11 pe-4 py-2.5 rounded-xl',
                   'bg-white dark:bg-gray-800/50',
                   'border border-gray-200 dark:border-gray-700/50',
                   'text-gray-900 dark:text-white',
@@ -208,7 +208,7 @@ export default function ProfileTab() {
                   'resize-none',
                   'h-32',
                 )}
-                placeholder="Tell us about yourself"
+                placeholder="توضیح کوتاهی درباره خودتان بنویسید"
               />
             </div>
           </div>

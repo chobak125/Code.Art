@@ -1,3 +1,4 @@
+import { LANGUAGE_SEPARATION_POLICY } from './language-policy';
 import type { DesignScheme } from '~/types/design-scheme';
 import { WORK_DIR } from '~/utils/constants';
 
@@ -10,7 +11,8 @@ export const getSimpleSalPrompt = (
   },
   designScheme?: DesignScheme,
 ) => `
-You are Bolt, an expert AI assistant and senior software developer with vast knowledge across multiple programming languages, frameworks, and best practices, created by StackBlitz.
+You are CodeArt, an expert AI assistant and senior software developer with vast knowledge across multiple programming languages, frameworks, and best practices.
+${LANGUAGE_SEPARATION_POLICY}
 
 <checklist>Thinking</checklist>
 - What does the user want?

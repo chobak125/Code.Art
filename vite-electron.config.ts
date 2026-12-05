@@ -1,9 +1,9 @@
-import { defineConfig } from 'vite';
+import { execSync } from 'child_process';
 import { reactRouter } from '@react-router/dev/vite';
 import UnoCSS from 'unocss/vite';
-import { nodePolyfills } from 'vite-plugin-node-polyfills';
+import { defineConfig } from 'vite';
 import { optimizeCssModules } from 'vite-plugin-optimize-css-modules';
-import { execSync } from 'child_process';
+import { browserPolyfills } from './scripts/vite/browser-polyfills.ts';
 
 // Get git hash with fallback
 const getGitHash = () => {
@@ -26,10 +26,19 @@ export default defineConfig((config) => {
     build: {
       target: 'esnext',
     },
+    ssr: {
+      external: ['pg', 'pg-native', 'ws', 'node:path', 'path'],
+    },
+    environments: {
+      client: {
+        define: {
+          'process.cwd': '() => "/"',
+        },
+        build: { manifest: true },
+      },
+    },
     plugins: [
-      nodePolyfills({
-        include: ['path', 'buffer', 'process'],
-      }),
+      browserPolyfills(),
       reactRouter(),
       UnoCSS(),
       config.mode === 'production' && optimizeCssModules({ apply: 'build' }),

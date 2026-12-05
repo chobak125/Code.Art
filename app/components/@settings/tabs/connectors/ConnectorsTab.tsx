@@ -9,6 +9,7 @@ import SupabaseTab from '~/components/@settings/tabs/supabase/SupabaseTab';
 import VercelTab from '~/components/@settings/tabs/vercel/VercelTab';
 import { Dialog, DialogDescription, DialogRoot, DialogTitle, DialogButton } from '~/components/ui/Dialog';
 import { Switch } from '~/components/ui/Switch';
+import { isConnectorEnabledInPlatform } from '~/config/platform';
 import { activateConnector, type ConnectorActivationId } from '~/lib/services/connectorActivation';
 import { useMCPStore, type ConnectorId } from '~/lib/stores/mcp';
 import { classNames } from '~/utils/classNames';
@@ -83,52 +84,52 @@ const CONNECTORS: Connector[] = [
   {
     id: 'github',
     name: 'GitHub',
-    description: 'Connect your GitHub account for repository management and version control',
+    description: 'اتصال حساب گیت‌هاب برای مدیریت مخازن کد و کنترل نسخه',
     icon: <GitHubIcon />,
     category: 'source-control',
   },
   {
     id: 'gitlab',
     name: 'GitLab',
-    description: 'Integrate with GitLab for code hosting and CI/CD pipelines',
+    description: 'یکپارچه‌سازی با گیت‌لب برای میزبانی کد و پایپ‌لاین‌های CI/CD',
     icon: <GitLabIcon />,
     category: 'source-control',
   },
   {
     id: 'vercel',
     name: 'Vercel',
-    description: 'Deploy and manage your projects on Vercel platform',
+    description: 'انتشار و مدیریت پروژه‌ها در پلتفرم Vercel',
     icon: <VercelIcon />,
     category: 'deployment',
   },
   {
     id: 'netlify',
     name: 'Netlify',
-    description: 'Deploy and manage your sites on Netlify',
+    description: 'انتشار و مدیریت وب‌سایت‌ها در Netlify',
     icon: <NetlifyIcon />,
     category: 'deployment',
   },
   {
     id: 'supabase',
-    name: 'Supabase',
-    description: 'Connect to Supabase for database, auth, and storage',
+    name: 'دیتابیس داخلی (Supabase جایگزین)',
+    description: 'اتصال به دیتابیس، احراز هویت و فضای ذخیره‌سازی (در نسخه ابری غیرفعال؛ دیتابیس بومی سرور در فاز ۴)',
     icon: <SupabaseIcon />,
     category: 'database',
   },
   {
     id: 'browser-use-cloud',
     name: 'Browser Use Cloud',
-    description: 'Run hosted browser tasks and inspect websites from your chat',
+    description: 'اجرای خودکار وظایف مرورگر در فضای ابری',
     icon: <div className="i-ph:globe-hemisphere-west w-5 h-5" />,
     category: 'browser-automation',
   },
 ];
 
 const CATEGORY_LABELS = {
-  'source-control': 'Source Control',
-  deployment: 'Deployment',
-  database: 'Database & Backend',
-  'browser-automation': 'Browser Automation',
+  'source-control': 'کنترل نسخه و سورس‌کد',
+  deployment: 'انتشار (Deployment)',
+  database: 'دیتابیس و بک‌اند',
+  'browser-automation': 'اتوماسیون مرورگر',
 };
 
 export default function ConnectorsTab() {
@@ -160,7 +161,7 @@ export default function ConnectorsTab() {
 
     if (!enabled) {
       setConnectorEnabled(settingsId, false);
-      toast.info(`${connector.name} is off.`);
+      toast.info(`${connector.name} غیرفعال شد.`);
 
       return;
     }
@@ -170,11 +171,13 @@ export default function ConnectorsTab() {
     try {
       await activateConnector(getActivationId(connector));
       setConnectorEnabled(settingsId, true);
-      toast.success(`${connector.name} is on. You can configure it here or open its configure page.`);
+      toast.success(`${connector.name} فعال شد. می‌توانید تنظیمات آن را در همین بخش انجام دهید.`);
     } catch (error) {
       setCredentialConnector(connector);
       setApiKey('');
-      setCredentialError(error instanceof Error ? error.message : 'Enter a valid API key to enable this connector.');
+      setCredentialError(
+        error instanceof Error ? error.message : 'برای فعال‌سازی این سرویس، یک کلید API معتبر وارد کنید.',
+      );
     } finally {
       setIsActivating(false);
     }
@@ -191,12 +194,14 @@ export default function ConnectorsTab() {
     try {
       await activateConnector(getActivationId(credentialConnector), apiKey);
       setConnectorEnabled(getSettingsId(credentialConnector), true);
-      toast.success(`${credentialConnector.name} is on. You can now configure it on its connector page.`);
+      toast.success(`${credentialConnector.name} فعال شد. اکنون می‌توانید آن را پیکربندی کنید.`);
       setCredentialConnector(null);
       setApiKey('');
     } catch (error) {
       setCredentialError(
-        error instanceof Error ? error.message : 'That API key could not be validated. The connector remains off.',
+        error instanceof Error
+          ? error.message
+          : 'اعتبارسنجی این کلید API ناموفق بود. سرویس همچنان غیرفعال باقی می‌ماند.',
       );
     } finally {
       setIsActivating(false);
@@ -206,7 +211,7 @@ export default function ConnectorsTab() {
   const closeCredentialDialog = () => {
     if (!isActivating) {
       if (credentialConnector) {
-        toast.info(`${credentialConnector.name} remains off until a valid API key is entered.`);
+        toast.info(`تا زمانی که کلید API معتبر وارد نشود، ${credentialConnector.name} غیرفعال می‌ماند.`);
       }
 
       setCredentialConnector(null);
@@ -215,8 +220,14 @@ export default function ConnectorsTab() {
     }
   };
 
+  // Filter out external cloud deployment/browser connectors disabled in v1, keeping Database visible as disabled
+  const visibleConnectors = CONNECTORS.filter((connector) => {
+    const settingsId = connector.id === 'browser-use-cloud' ? 'browserUseCloud' : connector.id;
+    return isConnectorEnabledInPlatform(settingsId) || connector.id === 'supabase';
+  });
+
   // Group connectors by category
-  const connectorsByCategory = CONNECTORS.reduce(
+  const connectorsByCategory = visibleConnectors.reduce(
     (acc, connector) => {
       if (!acc[connector.category]) {
         acc[connector.category] = [];
@@ -259,8 +270,8 @@ export default function ConnectorsTab() {
           onClick={handleBack}
           className="flex appearance-none items-center gap-2 border-0 bg-transparent text-sm text-bolt-elements-textSecondary transition-colors hover:text-bolt-elements-textPrimary"
         >
-          <div className="i-ph:arrow-left w-4 h-4" />
-          Back to Connectors
+          <div className="i-ph:arrow-right w-4 h-4" />
+          بازگشت به سرویس‌های متصل
         </button>
         {renderConnectorContent()}
       </div>
@@ -273,10 +284,10 @@ export default function ConnectorsTab() {
       <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.1 }}>
         <div className="flex items-center gap-3 mb-2">
           <div className="i-ph:plug w-6 h-6 text-bolt-elements-item-contentAccent" />
-          <h2 className="text-lg font-medium text-bolt-elements-textPrimary">Connectors</h2>
+          <h2 className="text-lg font-medium text-bolt-elements-textPrimary">سرویس‌های متصل</h2>
         </div>
         <p className="text-sm text-bolt-elements-textSecondary">
-          Connect and manage your development tools and services in one place
+          ابزارها و سرویس‌های توسعه خود را در یک جا متصل و مدیریت کنید
         </p>
       </motion.div>
 
@@ -291,7 +302,7 @@ export default function ConnectorsTab() {
               : 'border-bolt-elements-borderColor bg-transparent text-bolt-elements-textSecondary hover:border-bolt-elements-borderColorActive hover:text-bolt-elements-textPrimary',
           )}
         >
-          All
+          همه
         </button>
         {Object.keys(connectorsByCategory).map((category) => (
           <button
@@ -325,48 +336,64 @@ export default function ConnectorsTab() {
                 </h3>
               )}
               <div className="space-y-3">
-                {connectors.map((connector, index) => (
-                  <motion.div
-                    key={connector.id}
-                    initial={{ opacity: 0, y: 20 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ delay: index * 0.05 }}
-                    className="group flex w-full items-center gap-4 rounded-xl border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 px-5 py-4 text-left text-bolt-elements-textPrimary transition-colors hover:border-bolt-elements-borderColorActive hover:bg-bolt-elements-background-depth-3"
-                  >
-                    <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-bolt-elements-background-depth-3 text-bolt-elements-textSecondary">
-                      {connector.icon}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="mb-1 flex flex-wrap items-center gap-2">
-                        <h4 className="text-sm font-semibold text-bolt-elements-textPrimary">{connector.name}</h4>
-                        <span className="rounded-full bg-bolt-elements-background-depth-3 px-2 py-0.5 text-[11px] text-bolt-elements-textSecondary">
-                          {CATEGORY_LABELS[connector.category]}
-                        </span>
+                {connectors.map((connector, index) => {
+                  const settingsId = getSettingsId(connector);
+                  const platformEnabled = isConnectorEnabledInPlatform(settingsId);
+
+                  return (
+                    <motion.div
+                      key={connector.id}
+                      initial={{ opacity: 0, y: 20 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ delay: index * 0.05 }}
+                      className={classNames(
+                        'group flex w-full items-center gap-4 rounded-xl border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 px-5 py-4 text-start text-bolt-elements-textPrimary transition-colors',
+                        platformEnabled
+                          ? 'hover:border-bolt-elements-borderColorActive hover:bg-bolt-elements-background-depth-3'
+                          : 'opacity-65',
+                      )}
+                    >
+                      <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-bolt-elements-background-depth-3 text-bolt-elements-textSecondary">
+                        {connector.icon}
                       </div>
-                      <p className="text-sm text-bolt-elements-textSecondary">{connector.description}</p>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-4">
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs text-bolt-elements-textSecondary">
-                          {connectorEnabled[getSettingsId(connector)] ? 'On' : 'Off'}
-                        </span>
-                        <Switch
-                          checked={connectorEnabled[getSettingsId(connector)]}
-                          disabled={!isInitialized || isActivating}
-                          aria-label={`${connectorEnabled[getSettingsId(connector)] ? 'Turn off' : 'Turn on'} ${connector.name}`}
-                          onCheckedChange={(enabled) => void handleConnectorToggle(connector, enabled)}
-                        />
+                      <div className="min-w-0 flex-1">
+                        <div className="mb-1 flex flex-wrap items-center gap-2">
+                          <h4 className="text-sm font-semibold text-bolt-elements-textPrimary">{connector.name}</h4>
+                          <span className="rounded-full bg-bolt-elements-background-depth-3 px-2 py-0.5 text-[11px] text-bolt-elements-textSecondary">
+                            {CATEGORY_LABELS[connector.category]}
+                          </span>
+                          {!platformEnabled && (
+                            <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-400">
+                              غیرفعال (دیتابیس داخلی سرور در راه است)
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-sm text-bolt-elements-textSecondary">{connector.description}</p>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => setSelectedConnector(connector.id)}
-                        className="flex items-center gap-2 rounded-md border border-bolt-elements-borderColor bg-bolt-elements-background-depth-3 px-3 py-1.5 text-sm font-medium text-bolt-elements-textSecondary transition-colors hover:border-bolt-elements-borderColorActive hover:bg-bolt-elements-background-depth-1 hover:text-bolt-elements-textPrimary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-500/50"
-                      >
-                        Configure <span aria-hidden="true">→</span>
-                      </button>
-                    </div>
-                  </motion.div>
-                ))}
+                      <div className="flex shrink-0 items-center gap-4">
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs text-bolt-elements-textSecondary">
+                            {platformEnabled && connectorEnabled[settingsId] ? 'روشن' : 'خاموش'}
+                          </span>
+                          <Switch
+                            checked={platformEnabled && connectorEnabled[settingsId]}
+                            disabled={!platformEnabled || !isInitialized || isActivating}
+                            aria-label={`${connectorEnabled[settingsId] ? 'خاموش کردن' : 'روشن کردن'} ${connector.name}`}
+                            onCheckedChange={(enabled) => void handleConnectorToggle(connector, enabled)}
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          disabled={!platformEnabled}
+                          onClick={() => setSelectedConnector(connector.id)}
+                          className="flex items-center gap-2 rounded-md border border-bolt-elements-borderColor bg-bolt-elements-background-depth-3 px-3 py-1.5 text-sm font-medium text-bolt-elements-textSecondary transition-colors hover:border-bolt-elements-borderColorActive hover:bg-bolt-elements-background-depth-1 hover:text-bolt-elements-textPrimary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-500/50 disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          پیکربندی <span aria-hidden="true">←</span>
+                        </button>
+                      </div>
+                    </motion.div>
+                  );
+                })}
               </div>
             </div>
           );
@@ -376,21 +403,22 @@ export default function ConnectorsTab() {
       <DialogRoot open={!!credentialConnector} onOpenChange={(open) => !open && closeCredentialDialog()}>
         {credentialConnector && (
           <Dialog className="max-w-[min(520px,calc(100vw-2rem))] p-6" showCloseButton onClose={closeCredentialDialog}>
-            <DialogTitle>Enable {credentialConnector.name}</DialogTitle>
+            <DialogTitle>فعال‌سازی {credentialConnector.name}</DialogTitle>
             <DialogDescription>
-              Enter a valid API key to turn this connector on. If validation fails, it stays off. After it is enabled,
-              use the Configure page for its remaining settings.
+              برای روشن شدن این سرویس، یک کلید API معتبر وارد کنید. در صورت نامعتبر بودن کلید، سرویس خاموش باقی می‌ماند.
+              پس از فعال‌سازی می‌توانید سایر تنظیمات را در صفحه پیکربندی انجام دهید.
             </DialogDescription>
             <label className="mt-5 block text-sm font-medium" htmlFor="connector-api-key">
-              {credentialConnector.name} API key
+              کلید API برای {credentialConnector.name}
             </label>
             <input
               id="connector-api-key"
               type="password"
               autoComplete="new-password"
+              dir="ltr"
               value={apiKey}
               onChange={(event) => setApiKey(event.target.value)}
-              placeholder="Paste your API key"
+              placeholder="کلید API را اینجا جای‌گذاری کنید"
               className="mt-2 w-full rounded-md border border-bolt-elements-borderColor bg-bolt-elements-background-depth-1 px-3 py-2 text-sm text-bolt-elements-textPrimary outline-none focus:border-bolt-elements-borderColorActive"
             />
             {credentialError && (
@@ -400,10 +428,10 @@ export default function ConnectorsTab() {
             )}
             <div className="mt-5 flex justify-end gap-2">
               <DialogButton type="secondary" onClick={closeCredentialDialog} disabled={isActivating}>
-                Cancel
+                انصراف
               </DialogButton>
               <DialogButton type="primary" onClick={() => void handleCredentialSubmit()} disabled={isActivating}>
-                {isActivating ? 'Checking…' : 'Validate and turn on'}
+                {isActivating ? 'در حال بررسی…' : 'اعتبارسنجی و فعال‌سازی'}
               </DialogButton>
             </div>
           </Dialog>

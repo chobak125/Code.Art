@@ -17,6 +17,7 @@ import { ColorSchemeDialog } from '~/components/ui/ColorSchemeDialog';
 import { IconButton } from '~/components/ui/IconButton';
 import { ExpoQrModal } from '~/components/workbench/ExpoQrModal';
 import type { ElementInfo } from '~/components/workbench/Inspector';
+import { isConnectorEnabledInPlatform, PLATFORM_CONFIG } from '~/config/platform';
 import { isGitHubConnected } from '~/lib/stores/githubConnection';
 import { isGitLabConnected } from '~/lib/stores/gitlabConnection';
 import { useMCPStore, type ConnectorId } from '~/lib/stores/mcp';
@@ -124,7 +125,7 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
       },
     ] as { id: ConnectorId; name: string; icon: React.ReactNode; available: boolean }[]
   )
-    .filter((connector) => connector.available)
+    .filter((connector) => connector.available && isConnectorEnabledInPlatform(connector.id))
     .map(({ available: _available, ...connector }) => ({
       ...connector,
       enabled: mcpSettings.connectorEnabled[connector.id],
@@ -245,17 +246,17 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
       </ClientOnly>
       {props.selectedElement && (
         <div className="flex mx-1.5 gap-2 items-center justify-between rounded-lg rounded-b-none border border-b-none border-bolt-elements-borderColor text-bolt-elements-textPrimary flex py-1 px-2.5 font-medium text-xs">
-          <div className="flex gap-2 items-center lowercase">
-            <code className="bg-accent-500 rounded-4px px-1.5 py-1 mr-0.5 text-white">
+          <div className="flex gap-2 items-center">
+            <code className="bg-accent-500 rounded-4px px-1.5 py-1 ms-0.5 text-white lowercase" dir="ltr">
               {props?.selectedElement?.tagName}
             </code>
-            selected for inspection
+            برای ویرایش انتخاب شد
           </div>
           <button
             className="bg-transparent text-accent-500 pointer-auto"
             onClick={() => props.setSelectedElement?.(null)}
           >
-            Clear
+            پاک کردن
           </button>
         </div>
       )}
@@ -265,7 +266,7 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
         <textarea
           ref={props.textareaRef}
           className={classNames(
-            'w-full pl-4 pt-4 pr-16 outline-none resize-none text-bolt-elements-textPrimary placeholder-bolt-elements-textTertiary bg-transparent text-sm',
+            'w-full ps-4 pt-4 pe-16 outline-none resize-none text-bolt-elements-textPrimary placeholder-bolt-elements-textTertiary bg-transparent text-sm',
             'transition-all duration-200',
             'hover:border-bolt-elements-focus',
           )}
@@ -329,7 +330,11 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
             minHeight: props.TEXTAREA_MIN_HEIGHT,
             maxHeight: props.TEXTAREA_MAX_HEIGHT,
           }}
-          placeholder={props.chatMode === 'build' ? 'How can Bolt help you today?' : 'What would you like to discuss?'}
+          placeholder={
+            props.chatMode === 'build'
+              ? 'چه چیزی بسازیم؟ ایده یا تغییر مورد نظرتان را بنویسید...'
+              : 'درباره چه موضوعی مشورت یا گفتگو کنیم؟'
+          }
           translate="no"
         />
         <ClientOnly>
@@ -362,7 +367,7 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
                      * Trigger the design dialog by programmatically clicking the hidden button
                      * This is a workaround since ColorSchemeDialog manages its own state
                      */
-                    const designButton = document.querySelector('[title="Design Palette"]') as HTMLButtonElement;
+                    const designButton = document.querySelector('[title="پالت رنگ و طراحی"]') as HTMLButtonElement;
                     designButton?.click();
                   }}
                   onEnhancePrompt={() => {
@@ -383,14 +388,14 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
             {/* Hidden components for programmatic access from menu */}
             <div className="hidden">
               <ColorSchemeDialog designScheme={props.designScheme} setDesignScheme={props.setDesignScheme} />
-              <SupabaseConnection />
+              {PLATFORM_CONFIG.features.externalCloudConnectors.supabase && <SupabaseConnection />}
             </div>
             <McpTools open={isMcpToolsOpen} onOpenChange={setIsMcpToolsOpen} />
             <DropdownMenu.Root>
               <DropdownMenu.Trigger asChild>
                 <button
                   type="button"
-                  title={props.chatMode === 'discuss' ? 'Discuss Mode' : 'Agent Mode'}
+                  title={props.chatMode === 'discuss' ? 'حالت گفتگو' : 'حالت عامل هوشمند (Agent)'}
                   className={classNames(
                     'transition-all flex items-center gap-1 rounded-md px-1.5 py-1 text-xs',
                     props.chatMode === 'discuss'
@@ -403,12 +408,12 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
                   {props.chatMode === 'discuss' ? (
                     <>
                       <div className="i-ph:chats text-lg" />
-                      <span>Discuss</span>
+                      <span>گفتگو</span>
                     </>
                   ) : (
                     <>
                       <div className="i-ph:robot text-lg" />
-                      <span>Agent</span>
+                      <span>عامل هوشمند</span>
                     </>
                   )}
                   <div className="i-ph:caret-down text-sm" />
@@ -417,7 +422,7 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
               <DropdownMenu.Portal>
                 <DropdownMenu.Content
                   className={classNames(
-                    'min-w-[160px] rounded-lg p-1',
+                    'min-w-[190px] rounded-lg p-1',
                     'bg-bolt-elements-background-depth-2',
                     'border border-bolt-elements-borderColor',
                     'shadow-lg',
@@ -441,8 +446,8 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
                   >
                     <div className="i-ph:robot text-lg" />
                     <div className="flex flex-col">
-                      <span>Agent</span>
-                      <span className="text-xs text-bolt-elements-textSecondary">Plans & uses tools</span>
+                      <span>عامل هوشمند (Agent)</span>
+                      <span className="text-xs text-bolt-elements-textSecondary">برنامه‌ریزی و ساخت با ابزارها</span>
                     </div>
                   </DropdownMenu.Item>
                   <DropdownMenu.Item
@@ -460,8 +465,8 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
                   >
                     <div className="i-ph:chats text-lg" />
                     <div className="flex flex-col">
-                      <span>Discuss</span>
-                      <span className="text-xs text-bolt-elements-textSecondary">Chat without tools</span>
+                      <span>گفتگو (Discuss)</span>
+                      <span className="text-xs text-bolt-elements-textSecondary">مشورت و بررسی بدون تغییر کد</span>
                     </div>
                   </DropdownMenu.Item>
                 </DropdownMenu.Content>
@@ -474,7 +479,14 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
               disabled={props.isStreaming}
             />
             <IconButton
-              title="Model Settings"
+              title="دیتابیس داخلی پروژه (PostgreSQL)"
+              className="transition-all flex items-center gap-1 bg-bolt-elements-item-backgroundDefault text-bolt-elements-item-contentDefault hover:text-emerald-500"
+              onClick={() => document.dispatchEvent(new CustomEvent('open-project-db-modal'))}
+            >
+              <div className="i-ph:database text-lg" />
+            </IconButton>
+            <IconButton
+              title="تنظیمات مدل"
               className={classNames('transition-all flex items-center gap-1', {
                 'bg-bolt-elements-item-backgroundAccent text-bolt-elements-item-contentAccent':
                   props.isModelSettingsCollapsed,

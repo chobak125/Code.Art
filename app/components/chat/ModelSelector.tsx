@@ -433,8 +433,8 @@ export const ModelSelector = ({
     return (
       <div className="mb-2 p-4 rounded-lg border border-bolt-elements-borderColor bg-bolt-elements-prompt-background text-bolt-elements-textPrimary">
         <p className="text-center">
-          No providers are currently enabled. Please enable at least one provider in the settings to start using the
-          chat.
+          در حال حاضر هیچ سرویس‌دهنده هوش مصنوعی فعالی وجود ندارد. لطفاً از بخش تنظیمات حداقل یک سرویس‌دهنده را فعال
+          کنید.
         </p>
       </div>
     );
@@ -479,14 +479,14 @@ export const ModelSelector = ({
                   )}
                   title={
                     localProviderStatus[provider.name] === 'connected'
-                      ? `${provider.name} is running`
+                      ? `${provider.name} متصل است`
                       : localProviderStatus[provider.name] === 'disconnected'
-                        ? `${provider.name} is not reachable`
-                        : 'Checking...'
+                        ? `${provider.name} در دسترس نیست`
+                        : 'در حال بررسی...'
                   }
                 />
               )}
-              {provider?.name || 'Select provider'}
+              {provider?.name === 'CodexCLI' ? 'Codex CLI (محلی)' : provider?.name || 'انتخاب سرویس‌دهنده'}
             </div>
             <div
               className={classNames(
@@ -510,9 +510,9 @@ export const ModelSelector = ({
                   type="text"
                   value={providerSearchQuery}
                   onChange={(e) => setProviderSearchQuery(e.target.value)}
-                  placeholder="Search providers... (⌘K to clear)"
+                  placeholder="جستجوی سرویس‌دهنده... (⌘K برای پاک کردن)"
                   className={classNames(
-                    'w-full pl-8 pr-8 py-1.5 rounded-md text-sm',
+                    'w-full ps-8 pe-8 py-1.5 rounded-md text-sm',
                     'bg-bolt-elements-background-depth-1 border border-bolt-elements-borderColor',
                     'text-bolt-elements-textPrimary placeholder:text-bolt-elements-textTertiary',
                     'focus:outline-none focus:ring-2 focus:ring-bolt-elements-focus',
@@ -520,9 +520,9 @@ export const ModelSelector = ({
                   )}
                   onClick={(e) => e.stopPropagation()}
                   role="searchbox"
-                  aria-label="Search providers"
+                  aria-label="جستجوی سرویس‌دهنده"
                 />
-                <div className="absolute left-2.5 top-1/2 -translate-y-1/2">
+                <div className="absolute start-2.5 top-1/2 -translate-y-1/2">
                   <span className="i-ph:magnifying-glass text-bolt-elements-textTertiary" />
                 </div>
                 {providerSearchQuery && (
@@ -532,8 +532,8 @@ export const ModelSelector = ({
                       e.stopPropagation();
                       clearProviderSearch();
                     }}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 rounded hover:bg-bolt-elements-background-depth-3 transition-colors"
-                    aria-label="Clear search"
+                    className="absolute end-2.5 top-1/2 -translate-y-1/2 p-0.5 rounded hover:bg-bolt-elements-background-depth-3 transition-colors"
+                    aria-label="پاک کردن جستجو"
                   >
                     <span className="i-ph:x text-bolt-elements-textTertiary text-xs" />
                   </button>
@@ -561,12 +561,12 @@ export const ModelSelector = ({
                 <div className="px-3 py-3 text-sm">
                   <div className="text-bolt-elements-textTertiary mb-1">
                     {debouncedProviderSearchQuery
-                      ? `No providers match "${debouncedProviderSearchQuery}"`
-                      : 'No providers found'}
+                      ? `سرویس‌دهنده‌ای با عبارت «${debouncedProviderSearchQuery}» پیدا نشد`
+                      : 'سرویس‌دهنده‌ای یافت نشد'}
                   </div>
                   {debouncedProviderSearchQuery && (
                     <div className="text-xs text-bolt-elements-textTertiary">
-                      Try searching for provider names like "OpenAI", "Anthropic", or "Google"
+                      نام سرویس‌دهنده‌هایی مثل OpenAI، Anthropic یا Google را جستجو کنید
                     </div>
                   )}
                 </div>
@@ -623,7 +623,10 @@ export const ModelSelector = ({
                       )}
                       <span
                         dangerouslySetInnerHTML={{
-                          __html: (providerOption as any).highlightedName || providerOption.name,
+                          __html:
+                            providerOption.name === 'CodexCLI'
+                              ? 'Codex CLI (محلی)'
+                              : (providerOption as any).highlightedName || providerOption.name,
                         }}
                       />
                     </div>
@@ -659,7 +662,7 @@ export const ModelSelector = ({
           tabIndex={0}
         >
           <div className="flex items-center justify-between">
-            <div className="truncate">{modelList.find((m) => m.name === model)?.label || 'Select model'}</div>
+            <div className="truncate">{modelList.find((m) => m.name === model)?.label || 'انتخاب مدل'}</div>
             <div
               className={classNames(
                 'i-ph:caret-down w-4 h-4 text-bolt-elements-textSecondary opacity-75',
@@ -695,12 +698,10 @@ export const ModelSelector = ({
                     )}
                   >
                     <span className="i-ph:gift text-xs" />
-                    Free models only
+                    فقط مدل‌های رایگان
                   </button>
                   {showFreeModelsOnly && (
-                    <span className="text-xs text-bolt-elements-textTertiary">
-                      {filteredModels.length} free model{filteredModels.length !== 1 ? 's' : ''}
-                    </span>
+                    <span className="text-xs text-bolt-elements-textTertiary">{filteredModels.length} مدل رایگان</span>
                   )}
                 </div>
               )}
@@ -708,8 +709,8 @@ export const ModelSelector = ({
               {/* Search Result Count */}
               {debouncedModelSearchQuery && filteredModels.length > 0 && (
                 <div className="text-xs text-bolt-elements-textTertiary px-1">
-                  {filteredModels.length} model{filteredModels.length !== 1 ? 's' : ''} found
-                  {filteredModels.length > 5 && ' (showing best matches)'}
+                  {filteredModels.length} مدل یافت شد
+                  {filteredModels.length > 5 && ' (بهترین تطابق‌ها)'}
                 </div>
               )}
 
@@ -720,9 +721,9 @@ export const ModelSelector = ({
                   type="text"
                   value={modelSearchQuery}
                   onChange={(e) => setModelSearchQuery(e.target.value)}
-                  placeholder="Search models... (⌘K to clear)"
+                  placeholder="جستجوی مدل... (⌘K برای پاک کردن)"
                   className={classNames(
-                    'w-full pl-8 pr-8 py-1.5 rounded-md text-sm',
+                    'w-full ps-8 pe-8 py-1.5 rounded-md text-sm',
                     'bg-bolt-elements-background-depth-1 border border-bolt-elements-borderColor',
                     'text-bolt-elements-textPrimary placeholder:text-bolt-elements-textTertiary',
                     'focus:outline-none focus:ring-2 focus:ring-bolt-elements-focus',
@@ -730,9 +731,9 @@ export const ModelSelector = ({
                   )}
                   onClick={(e) => e.stopPropagation()}
                   role="searchbox"
-                  aria-label="Search models"
+                  aria-label="جستجوی مدل"
                 />
-                <div className="absolute left-2.5 top-1/2 -translate-y-1/2">
+                <div className="absolute start-2.5 top-1/2 -translate-y-1/2">
                   <span className="i-ph:magnifying-glass text-bolt-elements-textTertiary" />
                 </div>
                 {modelSearchQuery && (
@@ -742,8 +743,8 @@ export const ModelSelector = ({
                       e.stopPropagation();
                       clearModelSearch();
                     }}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 rounded hover:bg-bolt-elements-background-depth-3 transition-colors"
-                    aria-label="Clear search"
+                    className="absolute end-2.5 top-1/2 -translate-y-1/2 p-0.5 rounded hover:bg-bolt-elements-background-depth-3 transition-colors"
+                    aria-label="پاک کردن جستجو"
                   >
                     <span className="i-ph:x text-bolt-elements-textTertiary text-xs" />
                   </button>
@@ -771,35 +772,35 @@ export const ModelSelector = ({
                 <div className="px-3 py-3 text-sm">
                   <div className="flex items-center gap-2 text-bolt-elements-textTertiary">
                     <span className="i-ph:spinner animate-spin" />
-                    Loading models...
+                    در حال بارگذاری مدل‌ها...
                   </div>
                 </div>
               ) : filteredModels.length === 0 ? (
                 <div className="px-3 py-3 text-sm">
                   <div className="text-bolt-elements-textTertiary mb-1">
                     {debouncedModelSearchQuery
-                      ? `No models match "${debouncedModelSearchQuery}"${showFreeModelsOnly ? ' (free only)' : ''}`
+                      ? `مدلی با عبارت «${debouncedModelSearchQuery}» یافت نشد${showFreeModelsOnly ? ' (فقط رایگان)' : ''}`
                       : showFreeModelsOnly
-                        ? 'No free models available'
+                        ? 'مدل رایگانی موجود نیست'
                         : provider?.name && LOCAL_PROVIDERS.includes(provider.name)
-                          ? `No models found — is ${provider.name} running?`
-                          : 'No models available'}
+                          ? `مدلی پیدا نشد — آیا ${provider.name} در حال اجرا است؟`
+                          : 'مدلی در دسترس نیست'}
                   </div>
                   {!debouncedModelSearchQuery && provider?.name && LOCAL_PROVIDERS.includes(provider.name) && (
                     <div className="text-xs text-bolt-elements-textTertiary mt-1">
-                      Make sure {provider.name} is running and has at least one model loaded.
-                      {provider.name === 'Ollama' && ' Try: ollama pull llama3.2'}
-                      {provider.name === 'LMStudio' && ' Load a model in LM Studio first.'}
+                      مطمئن شوید {provider.name} در حال اجرا است و حداقل یک مدل بارگذاری شده دارد.
+                      {provider.name === 'Ollama' && ' مثال: ollama pull llama3.2'}
+                      {provider.name === 'LMStudio' && ' ابتدا یک مدل در LM Studio لود کنید.'}
                     </div>
                   )}
                   {debouncedModelSearchQuery && (
                     <div className="text-xs text-bolt-elements-textTertiary">
-                      Try searching for model names, context sizes (e.g., "128k", "1M"), or capabilities
+                      می‌توانید نام مدل یا اندازه کانتکست (مثل 128k یا 1M) را جستجو کنید
                     </div>
                   )}
                   {showFreeModelsOnly && !debouncedModelSearchQuery && (
                     <div className="text-xs text-bolt-elements-textTertiary">
-                      Try disabling the "Free models only" filter to see all available models
+                      برای مشاهده همه مدل‌ها، فیلتر «فقط مدل‌های رایگان» را خاموش کنید
                     </div>
                   )}
                 </div>
@@ -842,21 +843,21 @@ export const ModelSelector = ({
                         </div>
                         <div className="flex items-center gap-2 mt-0.5">
                           <span className="text-xs text-bolt-elements-textTertiary">
-                            {formatContextSize(modelOption.maxTokenAllowed)} tokens
+                            {formatContextSize(modelOption.maxTokenAllowed)} توکن
                           </span>
                           {debouncedModelSearchQuery && (modelOption as any).searchScore > 70 && (
                             <span className="text-xs text-green-500 font-medium">
-                              {(modelOption as any).searchScore.toFixed(0)}% match
+                              {(modelOption as any).searchScore.toFixed(0)}٪ تطابق
                             </span>
                           )}
                         </div>
                       </div>
-                      <div className="flex items-center gap-1 ml-2">
+                      <div className="flex items-center gap-1 ms-2">
                         {isModelLikelyFree(modelOption, provider?.name) && (
-                          <span className="i-ph:gift text-xs text-purple-400" title="Free model" />
+                          <span className="i-ph:gift text-xs text-purple-400" title="مدل رایگان" />
                         )}
                         {model === modelOption.name && (
-                          <span className="i-ph:check text-xs text-green-500" title="Selected" />
+                          <span className="i-ph:check text-xs text-green-500" title="انتخاب‌شده" />
                         )}
                       </div>
                     </div>

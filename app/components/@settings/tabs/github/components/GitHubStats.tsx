@@ -62,10 +62,10 @@ function GitHubStatsContent({
             {isLoading ? (
               <>
                 <div className="i-ph:spinner-gap-bold animate-spin w-4 h-4" />
-                <span className="text-bolt-elements-textSecondary">Loading GitHub stats...</span>
+                <span className="text-bolt-elements-textSecondary">در حال بارگذاری آمار گیت‌هاب...</span>
               </>
             ) : (
-              <span className="text-bolt-elements-textSecondary">No stats available</span>
+              <span className="text-bolt-elements-textSecondary">آماری در دسترس نیست</span>
             )}
           </div>
         </div>
@@ -81,8 +81,8 @@ function GitHubStatsContent({
             <div className="flex items-center gap-2">
               <div className="i-ph:chart-bar w-4 h-4 text-bolt-elements-item-contentAccent" />
               <span className="text-sm font-medium text-bolt-elements-textPrimary">
-                GitHub Stats
-                {isStale && <span className="text-bolt-elements-textTertiary ml-1">(Stale)</span>}
+                آمار گیت‌هاب
+                {isStale && <span className="text-bolt-elements-textTertiary ms-1">(قدیمی)</span>}
               </span>
             </div>
             <div className="flex items-center gap-2">
@@ -99,12 +99,12 @@ function GitHubStatsContent({
                 {isRefreshing ? (
                   <>
                     <div className="i-ph:spinner-gap w-3 h-3 animate-spin" />
-                    Refreshing...
+                    در حال بروزرسانی...
                   </>
                 ) : (
                   <>
                     <div className="i-ph:arrows-clockwise w-3 h-3" />
-                    Refresh
+                    بروزرسانی
                   </>
                 )}
               </Button>
@@ -122,7 +122,7 @@ function GitHubStatsContent({
           <div className="space-y-4 mt-4">
             {/* Languages Section */}
             <div className="mb-6">
-              <h4 className="text-sm font-medium text-bolt-elements-textPrimary mb-3">Top Languages</h4>
+              <h4 className="text-sm font-medium text-bolt-elements-textPrimary mb-3">زبان‌های پرکاربرد</h4>
               {stats.mostUsedLanguages && stats.mostUsedLanguages.length > 0 ? (
                 <div className="space-y-3">
                   <div className="flex flex-wrap gap-2">
@@ -130,15 +130,13 @@ function GitHubStatsContent({
                       <span
                         key={language}
                         className="px-3 py-1 text-xs rounded-full bg-bolt-elements-sidebar-buttonBackgroundDefault text-bolt-elements-sidebar-buttonText"
-                        title={`${language}: ${(bytes / 1024 / 1024).toFixed(2)}MB across ${repos} repos`}
+                        title={`${language}: ${(bytes / 1024 / 1024).toFixed(2)} مگابایت در ${repos} مخزن`}
                       >
                         {language} ({repos})
                       </span>
                     ))}
                   </div>
-                  <div className="text-xs text-bolt-elements-textSecondary">
-                    Based on actual codebase size across repositories
-                  </div>
+                  <div className="text-xs text-bolt-elements-textSecondary">بر اساس حجم واقعی کدها در مخازن</div>
                 </div>
               ) : (
                 <div className="flex flex-wrap gap-2">
@@ -159,58 +157,58 @@ function GitHubStatsContent({
 
             {/* GitHub Overview Summary */}
             <div className="mb-6 p-4 bg-bolt-elements-background-depth-1 rounded-lg border border-bolt-elements-borderColor">
-              <h4 className="text-sm font-medium text-bolt-elements-textPrimary mb-3">GitHub Overview</h4>
+              <h4 className="text-sm font-medium text-bolt-elements-textPrimary mb-3">نمای کلی گیت‌هاب</h4>
               <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                 <div className="text-center">
                   <div className="text-2xl font-bold text-bolt-elements-textPrimary">
                     {(stats.publicRepos || 0) + (stats.privateRepos || 0)}
                   </div>
-                  <div className="text-xs text-bolt-elements-textSecondary">Total Repositories</div>
+                  <div className="text-xs text-bolt-elements-textSecondary">کل مخازن</div>
                 </div>
                 <div className="text-center">
                   <div className="text-2xl font-bold text-bolt-elements-textPrimary">{stats.totalBranches || 0}</div>
-                  <div className="text-xs text-bolt-elements-textSecondary">Total Branches</div>
+                  <div className="text-xs text-bolt-elements-textSecondary">کل شاخه‌ها</div>
                 </div>
                 <div className="text-center">
                   <div className="text-2xl font-bold text-bolt-elements-textPrimary">
                     {stats.organizations?.length || 0}
                   </div>
-                  <div className="text-xs text-bolt-elements-textSecondary">Organizations</div>
+                  <div className="text-xs text-bolt-elements-textSecondary">سازمان‌ها</div>
                 </div>
                 <div className="text-center">
                   <div className="text-2xl font-bold text-bolt-elements-textPrimary">
                     {Object.keys(stats.languages).length}
                   </div>
-                  <div className="text-xs text-bolt-elements-textSecondary">Languages Used</div>
+                  <div className="text-xs text-bolt-elements-textSecondary">زبان‌های استفاده‌شده</div>
                 </div>
               </div>
             </div>
 
             {/* Activity Summary */}
             <div className="mb-6">
-              <h5 className="text-sm font-medium text-bolt-elements-textPrimary mb-2">Activity Summary</h5>
+              <h5 className="text-sm font-medium text-bolt-elements-textPrimary mb-2">خلاصه فعالیت</h5>
               <div className="grid grid-cols-4 gap-4">
                 {[
                   {
-                    label: 'Total Branches',
+                    label: 'کل شاخه‌ها',
                     value: stats.totalBranches || 0,
                     icon: 'i-ph:git-branch',
                     iconColor: 'text-bolt-elements-icon-info',
                   },
                   {
-                    label: 'Contributors',
+                    label: 'مشارکت‌کنندگان',
                     value: stats.totalContributors || 0,
                     icon: 'i-ph:users',
                     iconColor: 'text-bolt-elements-icon-success',
                   },
                   {
-                    label: 'Issues',
+                    label: 'مسئله‌ها (Issues)',
                     value: stats.totalIssues || 0,
                     icon: 'i-ph:circle',
                     iconColor: 'text-bolt-elements-icon-warning',
                   },
                   {
-                    label: 'Pull Requests',
+                    label: 'درخواست‌های ادغام (PR)',
                     value: stats.totalPullRequests || 0,
                     icon: 'i-ph:git-pull-request',
                     iconColor: 'text-bolt-elements-icon-accent',
@@ -233,7 +231,7 @@ function GitHubStatsContent({
             {/* Organizations Section */}
             {stats.organizations && stats.organizations.length > 0 && (
               <div>
-                <h5 className="text-sm font-medium text-bolt-elements-textPrimary mb-2">Organizations</h5>
+                <h5 className="text-sm font-medium text-bolt-elements-textPrimary mb-2">سازمان‌ها</h5>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   {stats.organizations.map((org) => (
                     <a
@@ -280,7 +278,7 @@ function GitHubStatsContent({
             {/* Last Updated */}
             <div className="pt-2 border-t border-bolt-elements-borderColor">
               <span className="text-xs text-bolt-elements-textSecondary">
-                Last updated: {stats.lastUpdated ? new Date(stats.lastUpdated).toLocaleString() : 'Never'}
+                آخرین بروزرسانی: {stats.lastUpdated ? new Date(stats.lastUpdated).toLocaleString('fa-IR') : 'هرگز'}
               </span>
             </div>
           </div>

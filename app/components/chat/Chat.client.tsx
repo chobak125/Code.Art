@@ -11,6 +11,14 @@ import type { ElementInfo } from '~/components/workbench/Inspector';
 import { API_KEYS_UPDATED_EVENT, type ApiKeysUpdatedDetail } from '~/lib/api/apiKeys';
 import { isServerAgentTool } from '~/lib/common/agentLoop';
 import { STARTER_BUILD_FLAG } from '~/lib/common/starterBuild';
+import {
+  CODEX_CLI_PROVIDER,
+  desktopStore,
+  executeCodexPromptStreaming,
+  initializeDesktopBridge,
+  isDesktopClient,
+  selectLocalProjectFolder,
+} from '~/lib/desktop/codex-client';
 import { useMessageParser, usePromptEnhancer, useShortcuts } from '~/lib/hooks';
 import { useSettings } from '~/lib/hooks/useSettings';
 import { description, useChatHistory } from '~/lib/persistence';
@@ -30,12 +38,13 @@ import { pluginDatabase } from '~/lib/plugins/database';
 import type { PluginManifest } from '~/lib/plugins/schema';
 import { pluginManifestSchema } from '~/lib/plugins/schema';
 import { callProjectMcpTool, PROJECT_TOOL_NAMES } from '~/lib/runtime/projectMcp';
+import { authStore, getApiBaseUrl, getClientHeaders, refreshAuthSession } from '~/lib/stores/auth';
 import { chatStore } from '~/lib/stores/chat';
 import { logStore } from '~/lib/stores/logs';
 import { useMCPStore } from '~/lib/stores/mcp';
 import { usePluginStore } from '~/lib/stores/plugins';
+import { projectDbStore, refreshProjectDbStatus } from '~/lib/stores/projectDb';
 import { streamingState } from '~/lib/stores/streaming';
-import { supabaseConnection } from '~/lib/stores/supabase';
 import { workbenchStore } from '~/lib/stores/workbench';
 import type { LlmErrorAlertType } from '~/types/actions';
 import type { ProgressAnnotation } from '~/types/context';
@@ -131,14 +140,27 @@ export const ChatImpl = memo(
     const [designScheme, setDesignScheme] = useState<DesignScheme>(defaultDesignScheme);
     const actionAlert = useStore(workbenchStore.alert);
     const deployAlert = useStore(workbenchStore.deployAlert);
-    const supabaseConn = useStore(supabaseConnection);
+    const supabaseAlert = useStore(workbenchStore.supabaseAlert);
+    const projectDb = useStore(projectDbStore);
+    const desktop = useStore(desktopStore);
+    const auth = useStore(authStore);
+    const activeChatId = useStore(chatId);
+    const codexAbortRef = useRef<AbortController | null>(null);
 
-    const selectedProject = supabaseConn.stats?.projects?.find(
-      (project) => project.id === supabaseConn.selectedProjectId,
-    );
+    useEffect(() => {
+      void initializeDesktopBridge();
+    }, []);
 
-    // const _supabaseAlert = undefined;
+    useEffect(() => {
+      void refreshProjectDbStatus(activeChatId || 'default');
+    }, [activeChatId]);
+
     const { activeProviders, promptId, autoSelectTemplate, contextOptimizationEnabled } = useSettings();
+
+    const effectiveProviders = desktop.isDesktop
+      ? [...activeProviders.filter((p) => p.name !== 'CodexCLI'), CODEX_CLI_PROVIDER]
+      : activeProviders;
+
     const [llmErrorAlert, setLlmErrorAlert] = useState<LlmErrorAlertType | undefined>(undefined);
 
     const [model, setModel] = useState(() => {
@@ -147,6 +169,11 @@ export const ChatImpl = memo(
     });
     const [provider, setProvider] = useState(() => {
       const savedProvider = Cookies.get('selectedProvider');
+
+      if (savedProvider === 'CodexCLI' && isDesktopClient()) {
+        return CODEX_CLI_PROVIDER;
+      }
+
       return (PROVIDER_LIST.find((p) => p.name === savedProvider) || DEFAULT_PROVIDER) as ProviderInfo;
     });
 
@@ -192,12 +219,14 @@ export const ChatImpl = memo(
       agentMode,
       designScheme,
       supabase: {
-        isConnected: mcpSettings.connectorEnabled.supabase && supabaseConn.isConnected,
-        hasSelectedProject: mcpSettings.connectorEnabled.supabase && !!selectedProject,
-        credentials: {
-          supabaseUrl: mcpSettings.connectorEnabled.supabase ? supabaseConn?.credentials?.supabaseUrl : undefined,
-          anonKey: mcpSettings.connectorEnabled.supabase ? supabaseConn?.credentials?.anonKey : undefined,
-        },
+        isConnected: Boolean(projectDb.database),
+        hasSelectedProject: Boolean(projectDb.database),
+        credentials: projectDb.database
+          ? {
+              supabaseUrl: '/api/project-db/rest',
+              anonKey: projectDb.database.apiKey,
+            }
+          : undefined,
       },
       maxLLMSteps: mcpSettings.maxLLMSteps,
       webSearchEnabled: mcpSettings.webSearchEnabled,
@@ -223,12 +252,14 @@ export const ChatImpl = memo(
       agentMode,
       designScheme,
       supabase: {
-        isConnected: mcpSettings.connectorEnabled.supabase && supabaseConn.isConnected,
-        hasSelectedProject: mcpSettings.connectorEnabled.supabase && !!selectedProject,
-        credentials: {
-          supabaseUrl: mcpSettings.connectorEnabled.supabase ? supabaseConn?.credentials?.supabaseUrl : undefined,
-          anonKey: mcpSettings.connectorEnabled.supabase ? supabaseConn?.credentials?.anonKey : undefined,
-        },
+        isConnected: Boolean(projectDb.database),
+        hasSelectedProject: Boolean(projectDb.database),
+        credentials: projectDb.database
+          ? {
+              supabaseUrl: '/api/project-db/rest',
+              anonKey: projectDb.database.apiKey,
+            }
+          : undefined,
       },
       maxLLMSteps: mcpSettings.maxLLMSteps,
       webSearchEnabled: mcpSettings.webSearchEnabled,
@@ -255,7 +286,8 @@ export const ChatImpl = memo(
       addToolOutput,
     } = useChat({
       transport: new DefaultChatTransport({
-        api: '/api/chat',
+        api: `${getApiBaseUrl()}/api/chat`,
+        headers: () => getClientHeaders(),
 
         /*
          * body is resolved per request, but only if it is a function. Passing a
@@ -290,6 +322,7 @@ export const ChatImpl = memo(
       sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithToolCalls,
       onError: (e) => {
         setFakeLoading(false);
+        void refreshAuthSession(true);
         handleError(e, 'chat');
       },
       onFinish: ({ message }) => {
@@ -350,6 +383,7 @@ export const ChatImpl = memo(
         });
 
         logger.debug('Finished streaming');
+        void refreshAuthSession(true);
       },
 
       /*
@@ -754,6 +788,8 @@ export const ChatImpl = memo(
     };
 
     const abort = () => {
+      codexAbortRef.current?.abort();
+      codexAbortRef.current = null;
       stop();
       chatStore.setKey('aborted', true);
       workbenchStore.abortAllActions();
@@ -773,12 +809,20 @@ export const ChatImpl = memo(
         stop();
         setFakeLoading(false);
 
-        let errorInfo = {
-          message: 'An unexpected error occurred',
+        let errorInfo: {
+          message: string;
+          isRetryable: boolean;
+          statusCode: number;
+          provider: string;
+          code?: string;
+          type: string;
+          retryDelay: number;
+        } = {
+          message: 'خطای غیرمنتظره‌ای رخ داد',
           isRetryable: true,
           statusCode: 500,
           provider: provider.name,
-          type: 'unknown' as const,
+          type: 'unknown',
           retryDelay: 0,
         };
 
@@ -797,20 +841,33 @@ export const ChatImpl = memo(
         }
 
         let errorType: LlmErrorAlertType['errorType'] = 'unknown';
-        let title = 'Request Failed';
+        let title = 'خطا در ارسال درخواست';
 
-        if (errorInfo.statusCode === 401 || errorInfo.message.toLowerCase().includes('api key')) {
+        if (
+          errorInfo.statusCode === 402 ||
+          errorInfo.code === 'insufficient_credits' ||
+          errorInfo.message.includes('اعتبار حساب شما')
+        ) {
+          errorType = 'insufficient_credits';
+          title = 'اتمام اعتبار حساب';
+        } else if (
+          errorInfo.code === 'unauthorized' ||
+          (errorInfo.statusCode === 401 && errorInfo.message.includes('وارد حساب کاربری'))
+        ) {
+          errorType = 'account_auth';
+          title = 'نیاز به ورود به حساب کاربری';
+        } else if (errorInfo.statusCode === 401 || errorInfo.message.toLowerCase().includes('api key')) {
           errorType = 'authentication';
-          title = 'Authentication Error';
+          title = 'خطای احراز هویت کلید API';
         } else if (errorInfo.statusCode === 429 || errorInfo.message.toLowerCase().includes('rate limit')) {
           errorType = 'rate_limit';
-          title = 'Rate Limit Exceeded';
+          title = 'تکمیل سقف تعداد درخواست';
         } else if (errorInfo.message.toLowerCase().includes('quota')) {
           errorType = 'quota';
-          title = 'Quota Exceeded';
+          title = 'اتمام سهمیه سرویس';
         } else if (errorInfo.statusCode >= 500) {
           errorType = 'network';
-          title = 'Server Error';
+          title = 'خطای ارتباط با سرور';
         }
 
         logStore.logError(`${context} request failed`, error, {
@@ -933,8 +990,110 @@ export const ChatImpl = memo(
         return;
       }
 
-      if (isLoading) {
+      if (isLoading || codexAbortRef.current) {
         abort();
+        return;
+      }
+
+      if (provider.name === 'CodexCLI') {
+        const hasDesktopAccess =
+          !auth.policy.billingEnforced ||
+          auth.user?.role === 'admin' ||
+          Boolean(auth.subscription) ||
+          (auth.user?.creditBalance ?? 0) > 0;
+
+        if (!hasDesktopAccess) {
+          toast.error('برای استفاده از موتور Codex CLI، اشتراک فعال یا حساب کاربری مجاز دسکتاپ لازم است.');
+          document.dispatchEvent(new CustomEvent('open-desktop-modal'));
+
+          return;
+        }
+
+        if (!desktop.codexStatus?.installed || !desktop.codexStatus?.loggedIn) {
+          toast.warning(desktop.codexStatus?.hintFa || 'ابتدا وضعیت Codex CLI را در تنظیمات دسکتاپ بررسی کنید.');
+          document.dispatchEvent(new CustomEvent('open-desktop-modal'));
+
+          return;
+        }
+
+        let targetDir = desktop.localWorkspaceDir;
+
+        if (!targetDir) {
+          targetDir = await selectLocalProjectFolder();
+        }
+
+        if (!targetDir) {
+          toast.info('برای اجرای Codex CLI ابتدا یک پوشه پروژه محلی انتخاب کنید.');
+          return;
+        }
+
+        runAnimation();
+        workbenchStore.showWorkbench.set(true);
+
+        const userMsgId = `codex-u-${Date.now()}`;
+        const assistantMsgId = `codex-a-${Date.now() + 1}`;
+        const userText = `[Model: ${model}]\n\n[Provider: CodexCLI]\n\n${messageContent}`;
+
+        const abortController = new AbortController();
+        codexAbortRef.current = abortController;
+        setFakeLoading(true);
+        setInput('');
+        Cookies.remove(PROMPT_COOKIE_KEY);
+        setUploadedFiles([]);
+        setImageDataList([]);
+        resetEnhancer();
+        textareaRef.current?.blur();
+
+        const baseMessages = [
+          ...messages,
+          createMessage({ id: userMsgId, role: 'user', text: userText }),
+          createMessage({ id: assistantMsgId, role: 'assistant', text: 'در حال پردازش با Codex CLI محلی...' }),
+        ] as unknown as UIMessage[];
+
+        setMessages(baseMessages);
+
+        try {
+          const result = await executeCodexPromptStreaming({
+            prompt: messageContent,
+            model,
+            workspaceDir: targetDir,
+            signal: abortController.signal,
+            onChunk: (fullText) => {
+              setMessages(
+                baseMessages.map((m) =>
+                  m.id === assistantMsgId
+                    ? (createMessage({ id: assistantMsgId, role: 'assistant', text: fullText }) as unknown as UIMessage)
+                    : m,
+                ),
+              );
+            },
+          });
+
+          const finalMessages = baseMessages.map((m) =>
+            m.id === assistantMsgId
+              ? (createMessage({ id: assistantMsgId, role: 'assistant', text: result.text }) as unknown as UIMessage)
+              : m,
+          );
+          setMessages(finalMessages);
+        } catch (err) {
+          const errText = err instanceof Error ? err.message : 'اجرای Codex CLI با خطا مواجه شد.';
+          toast.error(errText);
+          setMessages(
+            baseMessages.map((m) =>
+              m.id === assistantMsgId
+                ? (createMessage({
+                    id: assistantMsgId,
+                    role: 'assistant',
+                    text: `خطا در اجرای Codex CLI:\n\n${errText}`,
+                  }) as unknown as UIMessage)
+                : m,
+            ),
+          );
+        } finally {
+          codexAbortRef.current = null;
+          setFakeLoading(false);
+        }
+
         return;
       }
 
@@ -1150,7 +1309,7 @@ export const ChatImpl = memo(
         setModel={handleModelChange}
         provider={provider}
         setProvider={handleProviderChange}
-        providerList={activeProviders}
+        providerList={effectiveProviders}
         handleInputChange={(e) => {
           onTextareaChange(e);
           debouncedCachePrompt(e);
@@ -1195,6 +1354,8 @@ export const ChatImpl = memo(
         clearAlert={() => workbenchStore.clearAlert()}
         deployAlert={deployAlert}
         _clearDeployAlert={() => workbenchStore.clearDeployAlert()}
+        supabaseAlert={supabaseAlert}
+        clearSupabaseAlert={() => workbenchStore.clearSupabaseAlert()}
         llmErrorAlert={llmErrorAlert}
         clearLlmErrorAlert={clearApiErrorAlert}
         progressAnnotations={progressAnnotations}

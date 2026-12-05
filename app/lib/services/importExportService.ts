@@ -1,6 +1,7 @@
 import { type UIMessage } from 'ai';
 import Cookies from 'js-cookie';
 import { getAllChats, deleteChat } from '~/lib/persistence/chats';
+import { ensureAuthSessionLoaded, isServerPersistenceActive } from '~/lib/stores/auth';
 
 interface ExtendedMessage extends UIMessage {
   name?: string;
@@ -18,7 +19,9 @@ export class ImportExportService {
    * @returns A promise that resolves to the export data
    */
   static async exportAllChats(db: IDBDatabase): Promise<{ chats: any[]; exportDate: string }> {
-    if (!db) {
+    await ensureAuthSessionLoaded();
+
+    if (!db && !isServerPersistenceActive()) {
       throw new Error('Database not initialized');
     }
 
@@ -342,11 +345,13 @@ export class ImportExportService {
    * @param db The IndexedDB database instance
    */
   static async deleteAllChats(db: IDBDatabase): Promise<void> {
+    await ensureAuthSessionLoaded();
+
     // Clear chat history from localStorage
     localStorage.removeItem('bolt_chat_history');
 
-    // Clear chats from IndexedDB
-    if (!db) {
+    // Clear chats from active persistence store (PostgreSQL or IndexedDB)
+    if (!db && !isServerPersistenceActive()) {
       throw new Error('Database not initialized');
     }
 

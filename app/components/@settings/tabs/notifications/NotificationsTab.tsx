@@ -131,9 +131,9 @@ const NotificationsTab = () => {
         <div className="flex flex-col gap-2">
           <p className="text-sm text-gray-600 dark:text-gray-400">{details.message}</p>
           <div className="flex flex-col gap-1 text-xs text-gray-500 dark:text-gray-500">
-            <p>Current Version: {details.currentVersion}</p>
-            <p>Latest Version: {details.latestVersion}</p>
-            <p>Branch: {details.branch}</p>
+            <p>نسخه فعلی: {details.currentVersion}</p>
+            <p>جدیدترین نسخه: {details.latestVersion}</p>
+            <p>شاخه: {details.branch}</p>
           </div>
           <button
             onClick={() => details.updateUrl && handleUpdateAction(details.updateUrl)}
@@ -149,7 +149,7 @@ const NotificationsTab = () => {
             )}
           >
             <span className="i-ph:git-branch text-lg" />
-            View Changes
+            مشاهده تغییرات
           </button>
         </div>
       );
@@ -159,14 +159,14 @@ const NotificationsTab = () => {
   };
 
   const filterOptions: { id: FilterType; label: string; icon: string; color: string }[] = [
-    { id: 'all', label: 'All Notifications', icon: 'i-ph:bell', color: '#9333ea' },
-    { id: 'system', label: 'System', icon: 'i-ph:gear', color: '#6b7280' },
-    { id: 'update', label: 'Updates', icon: 'i-ph:arrow-circle-up', color: '#9333ea' },
-    { id: 'error', label: 'Errors', icon: 'i-ph:warning-circle', color: '#ef4444' },
-    { id: 'warning', label: 'Warnings', icon: 'i-ph:warning', color: '#f59e0b' },
-    { id: 'info', label: 'Information', icon: 'i-ph:info', color: '#3b82f6' },
-    { id: 'provider', label: 'Providers', icon: 'i-ph:robot', color: '#10b981' },
-    { id: 'network', label: 'Network', icon: 'i-ph:wifi-high', color: '#6366f1' },
+    { id: 'all', label: 'همه اعلان‌ها', icon: 'i-ph:bell', color: '#9333ea' },
+    { id: 'system', label: 'سیستمی', icon: 'i-ph:gear', color: '#6b7280' },
+    { id: 'update', label: 'به‌روزرسانی‌ها', icon: 'i-ph:arrow-circle-up', color: '#9333ea' },
+    { id: 'error', label: 'خطاها', icon: 'i-ph:warning-circle', color: '#ef4444' },
+    { id: 'warning', label: 'هشدارها', icon: 'i-ph:warning', color: '#f59e0b' },
+    { id: 'info', label: 'اطلاعات', icon: 'i-ph:info', color: '#3b82f6' },
+    { id: 'provider', label: 'ارائه‌دهندگان', icon: 'i-ph:robot', color: '#10b981' },
+    { id: 'network', label: 'شبکه', icon: 'i-ph:wifi-high', color: '#6366f1' },
   ];
 
   return (
@@ -189,7 +189,7 @@ const NotificationsTab = () => {
                 className={classNames('text-lg', filterOptions.find((opt) => opt.id === filter)?.icon || 'i-ph:funnel')}
                 style={{ color: filterOptions.find((opt) => opt.id === filter)?.color }}
               />
-              {filterOptions.find((opt) => opt.id === filter)?.label || 'Filter Notifications'}
+              {filterOptions.find((opt) => opt.id === filter)?.label || 'فیلتر اعلان‌ها'}
               <span className="i-ph:caret-down text-lg text-gray-500 dark:text-gray-400" />
             </button>
           </DropdownMenu.Trigger>
@@ -207,7 +207,7 @@ const NotificationsTab = () => {
                   className="group flex items-center px-4 py-2.5 text-sm text-gray-700 dark:text-gray-200 hover:bg-purple-500/10 dark:hover:bg-purple-500/20 cursor-pointer transition-colors"
                   onClick={() => handleFilterChange(option.id)}
                 >
-                  <div className="mr-3 flex h-5 w-5 items-center justify-center">
+                  <div className="me-3 flex h-5 w-5 items-center justify-center">
                     <div
                       className={classNames(option.icon, 'text-lg group-hover:text-purple-500 transition-colors')}
                       style={{ color: option.color }}
@@ -233,7 +233,7 @@ const NotificationsTab = () => {
           )}
         >
           <span className="i-ph:trash text-lg text-gray-500 dark:text-gray-400 group-hover:text-purple-500 transition-colors" />
-          Clear All
+          پاک کردن همه
         </button>
       </div>
 
@@ -251,8 +251,8 @@ const NotificationsTab = () => {
           >
             <span className="i-ph:bell-slash text-4xl text-gray-400 dark:text-gray-600" />
             <div className="flex flex-col gap-1">
-              <h3 className="text-sm font-medium text-bolt-elements-textPrimary">No Notifications</h3>
-              <p className="text-sm text-gray-500 dark:text-gray-400">You're all caught up!</p>
+              <h3 className="text-sm font-medium text-bolt-elements-textPrimary">اعلانی وجود ندارد</h3>
+              <p className="text-sm text-gray-500 dark:text-gray-400">همه اعلان‌ها بررسی شده‌اند!</p>
             </div>
           </motion.div>
         ) : (
@@ -279,12 +279,12 @@ const NotificationsTab = () => {
                       <h3 className="text-sm font-medium text-bolt-elements-textPrimary">{log.message}</h3>
                       {log.details && renderNotificationDetails(log.details as NotificationDetails)}
                       <p className="text-xs text-gray-500 dark:text-gray-400">
-                        Category: {log.category}
+                        دسته: {log.category}
                         {log.subCategory ? ` > ${log.subCategory}` : ''}
                       </p>
                     </div>
                   </div>
-                  <time className="shrink-0 text-xs text-gray-500 dark:text-gray-400">
+                  <time className="shrink-0 text-xs text-gray-500 dark:text-gray-400" dir="ltr">
                     {formatDistanceToNow(new Date(log.timestamp), { addSuffix: true })}
                   </time>
                 </div>

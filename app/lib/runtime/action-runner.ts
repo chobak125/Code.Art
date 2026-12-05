@@ -549,16 +549,14 @@ export class ActionRunner {
           throw new Error('Migration requires a filePath');
         }
 
-        // Show alert for migration action
         this.onSupabaseAlert?.({
           type: 'info',
-          title: 'Supabase Migration',
-          description: `Create migration file: ${filePath}`,
+          title: 'مهاجرت دیتابیس داخلی (Migration)',
+          description: `ایجاد فایل SQL: ${filePath}`,
           content,
           source: 'supabase',
         });
 
-        // Only create the migration file
         await this.#runFileAction({
           type: 'file',
           filePath,
@@ -568,16 +566,14 @@ export class ActionRunner {
         return { success: true };
 
       case 'query': {
-        // Always show the alert and let the SupabaseAlert component handle connection state
         this.onSupabaseAlert?.({
           type: 'info',
-          title: 'Supabase Query',
-          description: 'Execute database query',
+          title: 'اجرای کوئری دیتابیس داخلی',
+          description: 'اجرای دستور SQL روی دیتابیس اختصاصی پروژه',
           content,
           source: 'supabase',
         });
 
-        // The actual execution will be triggered from SupabaseChatAlert
         return { pending: true };
       }
 

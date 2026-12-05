@@ -1,3 +1,4 @@
+import vazirmatnStyles from '@fontsource-variable/vazirmatn/index.css?url';
 import { useStore } from '@nanostores/react';
 import tailwindReset from '@unocss/reset/tailwind-compat.css?url';
 import xtermStyles from '@xterm/xterm/css/xterm.css?url';
@@ -23,31 +24,11 @@ export const links: LinksFunction = () => [
     href: '/favicon.svg',
     type: 'image/svg+xml',
   },
+  { rel: 'stylesheet', href: vazirmatnStyles },
   { rel: 'stylesheet', href: reactToastifyStyles },
   { rel: 'stylesheet', href: tailwindReset },
   { rel: 'stylesheet', href: globalStyles },
   { rel: 'stylesheet', href: xtermStyles },
-  {
-    rel: 'preconnect',
-    href: 'https://fonts.googleapis.com',
-  },
-  {
-    rel: 'preconnect',
-    href: 'https://fonts.gstatic.com',
-    crossOrigin: 'anonymous',
-  },
-  {
-    rel: 'stylesheet',
-    href: 'https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap',
-  },
-  {
-    rel: 'preconnect',
-    href: 'https://unpkg.com',
-  },
-  {
-    rel: 'dns-prefetch',
-    href: 'https://unpkg.com',
-  },
 ];
 
 const inlineThemeCode = stripIndents`
@@ -87,7 +68,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
   // The theme script applies saved browser preferences before hydration.
   return (
     <html
-      lang="en"
+      lang="fa"
+      dir="rtl"
       suppressHydrationWarning
       data-theme={theme === 'dark' || theme.startsWith('dark-') ? 'dark' : 'light'}
       data-color-theme={theme === 'dark' ? 'dark-dracula' : theme}
@@ -130,7 +112,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
             return undefined;
           }}
-          position="bottom-right"
+          position="bottom-left"
+          rtl
           pauseOnFocusLoss
           transition={toastAnimation}
           autoClose={3000}

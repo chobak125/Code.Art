@@ -89,7 +89,7 @@ export const EditorPanel = memo(
                         'h-full bg-transparent hover:bg-bolt-elements-background-depth-3 py-0.5 px-2 rounded-lg text-sm font-medium text-bolt-elements-textTertiary hover:text-bolt-elements-textPrimary data-[state=active]:text-bolt-elements-textPrimary',
                       )}
                     >
-                      Files
+                      فایل‌ها
                     </Tabs.Trigger>
                     <Tabs.Trigger
                       value="search"
@@ -97,7 +97,7 @@ export const EditorPanel = memo(
                         'h-full bg-transparent hover:bg-bolt-elements-background-depth-3 py-0.5 px-2 rounded-lg text-sm font-medium text-bolt-elements-textTertiary hover:text-bolt-elements-textPrimary data-[state=active]:text-bolt-elements-textPrimary',
                       )}
                     >
-                      Search
+                      جستجو
                     </Tabs.Trigger>
                     <Tabs.Trigger
                       value="locks"
@@ -105,13 +105,13 @@ export const EditorPanel = memo(
                         'h-full bg-transparent hover:bg-bolt-elements-background-depth-3 py-0.5 px-2 rounded-lg text-sm font-medium text-bolt-elements-textTertiary hover:text-bolt-elements-textPrimary data-[state=active]:text-bolt-elements-textPrimary',
                       )}
                     >
-                      Locks
+                      قفل‌ها
                     </Tabs.Trigger>
                   </Tabs.List>
                 </div>
               </PanelHeader>
 
-              <Tabs.Content value="files" className="flex-grow overflow-auto focus-visible:outline-none">
+              <Tabs.Content value="files" dir="ltr" className="flex-grow overflow-auto focus-visible:outline-none">
                 <FileTree
                   className="h-full"
                   files={files}
@@ -137,7 +137,7 @@ export const EditorPanel = memo(
 
         <Separator />
         <Panel className="flex flex-col" defaultSize={80} minSize={20}>
-          <PanelHeader className="overflow-x-auto">
+          <PanelHeader dir="ltr" className="overflow-x-auto">
             {activeFileSegments?.length && (
               <div className="flex items-center flex-1 text-sm">
                 <FileBreadcrumb pathSegments={activeFileSegments} files={files} onFileSelect={onFileSelect} />
@@ -145,18 +145,18 @@ export const EditorPanel = memo(
                   <div className="flex gap-1 ml-auto -mr-1.5">
                     <PanelHeaderButton onClick={onFileSave}>
                       <div className="i-ph:floppy-disk-duotone" />
-                      Save
+                      ذخیره
                     </PanelHeaderButton>
                     <PanelHeaderButton onClick={onFileReset}>
                       <div className="i-ph:clock-counter-clockwise-duotone" />
-                      Reset
+                      بازنشانی
                     </PanelHeaderButton>
                   </div>
                 )}
               </div>
             )}
           </PanelHeader>
-          <div className="h-full flex-1 overflow-hidden modern-scrollbar">
+          <div dir="ltr" className="h-full flex-1 overflow-hidden modern-scrollbar">
             <CodeMirrorEditor
               theme={theme}
               editable={!isStreaming && editorDocument !== undefined}

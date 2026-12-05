@@ -48,7 +48,7 @@ export default function SettingsTab() {
       ? JSON.parse(saved)
       : {
           notifications: true,
-          language: 'en',
+          language: 'fa',
           timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         };
   });
@@ -121,10 +121,10 @@ export default function SettingsTab() {
       };
 
       localStorage.setItem('bolt_user_profile', JSON.stringify(updatedProfile));
-      toast.success('Settings updated');
+      toast.success('تنظیمات ذخیره شد');
     } catch (error) {
       console.error('Error saving settings:', error);
-      toast.error('Failed to update settings');
+      toast.error('ذخیره تنظیمات با خطا مواجه شد');
     }
   }, [settings]);
 
@@ -133,14 +133,14 @@ export default function SettingsTab() {
       {/* Chat usage summary */}
       <section aria-labelledby="chat-usage-heading">
         <h2 id="chat-usage-heading" className="mb-3 text-sm font-medium text-bolt-elements-textPrimary">
-          Chat Usage
+          آمار استفاده از گفتگوها
         </h2>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
           <Card className="bg-bolt-elements-background-depth-2">
             <CardContent className="flex items-center gap-3 !p-4">
               <div className="i-ph-chats-duotone h-6 w-6 shrink-0 text-indigo-500 dark:text-indigo-400" />
               <div>
-                <p className="text-sm text-bolt-elements-textSecondary">Total Chats</p>
+                <p className="text-sm text-bolt-elements-textSecondary">تعداد کل گفتگوها</p>
                 <p className="text-2xl font-semibold text-bolt-elements-textPrimary">{chatStats.totalChats}</p>
               </div>
             </CardContent>
@@ -149,7 +149,7 @@ export default function SettingsTab() {
             <CardContent className="flex items-center gap-3 !p-4">
               <div className="i-ph-chat-text-duotone h-6 w-6 shrink-0 text-pink-500 dark:text-pink-400" />
               <div>
-                <p className="text-sm text-bolt-elements-textSecondary">Total Messages</p>
+                <p className="text-sm text-bolt-elements-textSecondary">تعداد کل پیام‌ها</p>
                 <p className="text-2xl font-semibold text-bolt-elements-textPrimary">{chatStats.totalMessages}</p>
               </div>
             </CardContent>
@@ -158,7 +158,7 @@ export default function SettingsTab() {
             <CardContent className="flex items-center gap-3 !p-4">
               <div className="i-ph-chart-bar-duotone h-6 w-6 shrink-0 text-green-500 dark:text-green-400" />
               <div>
-                <p className="text-sm text-bolt-elements-textSecondary">Avg. Messages / Chat</p>
+                <p className="text-sm text-bolt-elements-textSecondary">میانگین پیام در هر گفتگو</p>
                 <p className="text-2xl font-semibold text-bolt-elements-textPrimary">
                   {chatStats.averageMessagesPerChat.toFixed(1)}
                 </p>
@@ -177,47 +177,43 @@ export default function SettingsTab() {
       >
         <div className="flex items-center gap-2 mb-4">
           <div className="i-ph:palette-fill w-4 h-4 text-purple-500" />
-          <span className="text-sm font-medium text-bolt-elements-textPrimary">Preferences</span>
+          <span className="text-sm font-medium text-bolt-elements-textPrimary">ترجیحات</span>
         </div>
 
         <div>
           <div className="flex items-center gap-2 mb-2">
             <div className="i-ph:translate-fill w-4 h-4 text-bolt-elements-textSecondary" />
-            <label className="block text-sm text-bolt-elements-textSecondary">Language</label>
+            <label className="block text-sm text-bolt-elements-textSecondary">زبان رابط کاربری</label>
           </div>
           <select
             value={settings.language}
             onChange={(e) => setSettings((prev) => ({ ...prev, language: e.target.value }))}
+            disabled
             className={classNames(
               'w-full px-3 py-2 rounded-lg text-sm',
               'bg-bolt-elements-background-depth-2',
               'border border-bolt-elements-borderColor',
               'text-bolt-elements-textPrimary',
               'focus:outline-none focus:ring-2 focus:ring-purple-500/30',
-              'transition-all duration-200',
+              'transition-all duration-200 disabled:opacity-75',
             )}
           >
-            <option value="en">English</option>
-            <option value="es">Español</option>
-            <option value="fr">Français</option>
-            <option value="de">Deutsch</option>
-            <option value="it">Italiano</option>
-            <option value="pt">Português</option>
-            <option value="ru">Русский</option>
-            <option value="zh">中文</option>
-            <option value="ja">日本語</option>
-            <option value="ko">한국어</option>
+            <option value="fa">فارسی (زبان رسمی پلتفرم در نسخه ۱)</option>
           </select>
+          <p className="mt-1.5 text-xs text-bolt-elements-textTertiary">
+            رابط کاربری CodeArt در نسخه ۱ فارسی است؛ اما می‌توانید در چت بخواهید سایت یا اپ خروجی به انگلیسی یا هر زبان
+            دیگری ساخته شود.
+          </p>
         </div>
 
         <div>
           <div className="flex items-center gap-2 mb-2">
             <div className="i-ph:bell-fill w-4 h-4 text-bolt-elements-textSecondary" />
-            <label className="block text-sm text-bolt-elements-textSecondary">Notifications</label>
+            <label className="block text-sm text-bolt-elements-textSecondary">اعلان‌ها</label>
           </div>
           <div className="flex items-center justify-between">
             <span className="text-sm text-bolt-elements-textSecondary">
-              {settings.notifications ? 'Notifications are enabled' : 'Notifications are disabled'}
+              {settings.notifications ? 'اعلان‌ها فعال هستند' : 'اعلان‌ها غیرفعال هستند'}
             </span>
             <Switch
               checked={settings.notifications}
@@ -242,7 +238,7 @@ export default function SettingsTab() {
                   }),
                 );
 
-                toast.success(`Notifications ${checked ? 'enabled' : 'disabled'}`);
+                toast.success(`اعلان‌ها ${checked ? 'فعال' : 'غیرفعال'} شدند`);
               }}
             />
           </div>
@@ -258,17 +254,18 @@ export default function SettingsTab() {
       >
         <div className="flex items-center gap-2 mb-4">
           <div className="i-ph:clock-fill w-4 h-4 text-purple-500" />
-          <span className="text-sm font-medium text-bolt-elements-textPrimary">Time Settings</span>
+          <span className="text-sm font-medium text-bolt-elements-textPrimary">تنظیمات زمان</span>
         </div>
 
         <div>
           <div className="flex items-center gap-2 mb-2">
             <div className="i-ph:globe-fill w-4 h-4 text-bolt-elements-textSecondary" />
-            <label className="block text-sm text-bolt-elements-textSecondary">Timezone</label>
+            <label className="block text-sm text-bolt-elements-textSecondary">منطقه زمانی (Timezone)</label>
           </div>
           <select
             value={settings.timezone}
             onChange={(e) => setSettings((prev) => ({ ...prev, timezone: e.target.value }))}
+            dir="ltr"
             className={classNames(
               'w-full px-3 py-2 rounded-lg text-sm',
               'bg-bolt-elements-background-depth-2',
@@ -292,16 +289,16 @@ export default function SettingsTab() {
       >
         <div className="flex items-center gap-2 mb-4">
           <div className="i-ph:keyboard-fill w-4 h-4 text-purple-500" />
-          <span className="text-sm font-medium text-bolt-elements-textPrimary">Keyboard Shortcuts</span>
+          <span className="text-sm font-medium text-bolt-elements-textPrimary">میانبرهای صفحه‌کلید</span>
         </div>
 
         <div className="space-y-2">
           <div className="flex items-center justify-between p-2 rounded-lg bg-bolt-elements-background-depth-2">
             <div className="flex flex-col">
-              <span className="text-sm text-bolt-elements-textPrimary">Toggle Theme</span>
-              <span className="text-xs text-bolt-elements-textSecondary">Switch between light and dark mode</span>
+              <span className="text-sm text-bolt-elements-textPrimary">تغییر پوسته (روشن/تیره)</span>
+              <span className="text-xs text-bolt-elements-textSecondary">جابه‌جایی سریع بین حالت روز و شب</span>
             </div>
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-1" dir="ltr">
               <kbd className="px-2 py-1 text-xs font-semibold text-bolt-elements-textSecondary bg-bolt-elements-background-depth-1 border border-bolt-elements-borderColor rounded shadow-sm">
                 {getModifierSymbol('meta')}
               </kbd>
@@ -325,15 +322,17 @@ export default function SettingsTab() {
       >
         <div className="mb-4">
           <h2 id="appearance-heading" className="text-sm font-medium text-bolt-elements-textPrimary">
-            Appearance
+            ظاهر و پوسته
           </h2>
           <p className="mt-1 text-xs text-bolt-elements-textSecondary">
-            Choose a light or dark color palette. Your choice is saved on this device.
+            پالت رنگی روشن یا تیره را انتخاب کنید. انتخاب شما در این دستگاه ذخیره می‌شود.
           </p>
         </div>
         {(['light', 'dark'] as const).map((mode) => (
           <div key={mode} className="mb-4 last:mb-0">
-            <h3 className="mb-2 text-xs font-medium capitalize text-bolt-elements-textSecondary">{mode} themes</h3>
+            <h3 className="mb-2 text-xs font-medium text-bolt-elements-textSecondary">
+              {mode === 'light' ? 'پوسته‌های روشن' : 'پوسته‌های تیره'}
+            </h3>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
               {THEMES.filter((theme) => theme.mode === mode).map((theme) => {
                 const selected = activeTheme === theme.id || (activeTheme === 'dark' && theme.id === 'dark-dracula');
@@ -344,7 +343,7 @@ export default function SettingsTab() {
                     type="button"
                     aria-pressed={selected}
                     onClick={() => setTheme(theme.id)}
-                    className={`flex min-h-16 items-center gap-3 rounded-lg border p-3 text-left transition-colors ${
+                    className={`flex min-h-16 items-center gap-3 rounded-lg border p-3 text-start transition-colors ${
                       selected
                         ? 'border-bolt-elements-borderColorActive bg-bolt-elements-background-depth-2 ring-1 ring-bolt-elements-borderColorActive'
                         : 'border-bolt-elements-borderColor bg-bolt-elements-background-depth-1 hover:bg-bolt-elements-background-depth-2'
@@ -358,13 +357,13 @@ export default function SettingsTab() {
                     <span className="min-w-0">
                       <span className="block text-sm font-medium text-bolt-elements-textPrimary">{theme.name}</span>
                       <span className="block text-xs text-bolt-elements-textSecondary">
-                        {selected ? 'Selected' : 'Select theme'}
+                        {selected ? 'انتخاب‌شده' : 'انتخاب پوسته'}
                       </span>
                     </span>
                     {selected && (
                       <span
                         aria-hidden="true"
-                        className="i-ph-check-circle-fill ml-auto text-lg text-bolt-elements-borderColorActive"
+                        className="i-ph-check-circle-fill ms-auto text-lg text-bolt-elements-borderColorActive"
                       />
                     )}
                   </button>
@@ -381,22 +380,22 @@ export default function SettingsTab() {
         <div className="mb-3 flex items-center gap-2">
           <span className="i-ph:palette text-bolt-elements-borderColorActive" aria-hidden="true" />
           <h2 id="interface-heading" className="text-sm font-medium text-bolt-elements-textPrimary">
-            Interface
+            رابط کاربری
           </h2>
           <span className="rounded-full bg-purple-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-purple-500">
-            NEW
+            جدید
           </span>
         </div>
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           <label className="rounded-lg bg-bolt-elements-background-depth-2 p-3">
             <span className="flex justify-between text-xs font-medium text-bolt-elements-textPrimary">
-              <span>Accent intensity</span>
+              <span>شدت رنگ تاکیدی</span>
               <span>{interfaceOptions.accentIntensity}%</span>
             </span>
             <span className="mt-1 flex items-center gap-3">
-              <span className="text-[11px] text-bolt-elements-textSecondary">Low</span>
+              <span className="text-[11px] text-bolt-elements-textSecondary">کم</span>
               <input
-                aria-label="Accent intensity"
+                aria-label="شدت رنگ تاکیدی"
                 type="range"
                 min="0"
                 max="100"
@@ -406,36 +405,42 @@ export default function SettingsTab() {
                 }
                 className="w-full accent-bolt-elements-borderColorActive"
               />
-              <span className="text-[11px] text-bolt-elements-textSecondary">High</span>
+              <span className="text-[11px] text-bolt-elements-textSecondary">زیاد</span>
             </span>
           </label>
           <div className="flex items-center justify-between rounded-lg bg-bolt-elements-background-depth-2 p-3">
             <div>
-              <div className="text-xs font-medium text-bolt-elements-textPrimary">Corner radius</div>
-              <div className="text-[11px] text-bolt-elements-textSecondary">Sharp, soft or round</div>
+              <div className="text-xs font-medium text-bolt-elements-textPrimary">گردی گوشه‌ها</div>
+              <div className="text-[11px] text-bolt-elements-textSecondary">تیز، ملایم یا گرد</div>
             </div>
             <div
               className="flex rounded-md bg-bolt-elements-background-depth-1 p-0.5"
               role="group"
-              aria-label="Corner radius"
+              aria-label="گردی گوشه‌ها"
             >
-              {(['sharp', 'soft', 'round'] as const).map((radius) => (
+              {(
+                [
+                  ['sharp', 'تیز'],
+                  ['soft', 'ملایم'],
+                  ['round', 'گرد'],
+                ] as const
+              ).map(([radius, label]) => (
                 <button
                   key={radius}
                   type="button"
                   aria-pressed={interfaceOptions.cornerRadius === radius}
                   onClick={() => setInterfaceOptions({ ...interfaceOptions, cornerRadius: radius })}
-                  className={`appearance-none rounded border-0 px-2 py-1 text-[11px] capitalize transition-colors ${interfaceOptions.cornerRadius === radius ? 'bg-purple-500/20 text-purple-500' : 'bg-transparent text-bolt-elements-textSecondary hover:bg-bolt-elements-background-depth-2'}`}
+                  className={`appearance-none rounded border-0 px-2 py-1 text-[11px] transition-colors ${interfaceOptions.cornerRadius === radius ? 'bg-purple-500/20 text-purple-500' : 'bg-transparent text-bolt-elements-textSecondary hover:bg-bolt-elements-background-depth-2'}`}
                 >
-                  {radius}
+                  {label}
                 </button>
               ))}
             </div>
           </div>
           {(
             [
-              ['compactMode', 'Compact mode', 'Tighter spacing in lists'],
-              ['animatedTransitions', 'Animated transitions', 'Smooth theme switching'],
+              ['compactMode', 'حالت فشرده', 'فاصله‌گذاری کمتر در فهرست‌ها'],
+              ['animatedTransitions', 'گذارهای انیمیشنی', 'تغییر نرم و روان پوسته'],
             ] as const
           ).map(([key, title, description]) => (
             <div

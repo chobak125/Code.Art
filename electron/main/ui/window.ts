@@ -1,31 +1,42 @@
-import { app, BrowserWindow } from 'electron';
+import { app, BrowserWindow, shell } from 'electron';
 import path from 'node:path';
 import { isDev } from '../utils/constants';
 import { store } from '../utils/store';
 
 export function createWindow(rendererURL: string) {
-  console.log('Creating window with URL:', rendererURL);
+  console.log('Creating CodeArt Desktop window with URL:', rendererURL);
 
   const bounds = store.get('bounds');
-  console.log('restored bounds:', bounds);
 
-  // preload path
   const preloadPath = path.join(isDev ? process.cwd() : app.getAppPath(), 'build', 'electron', 'preload', 'index.cjs');
 
   const win = new BrowserWindow({
-    ...{
-      width: 1200,
-      height: 800,
-      ...bounds,
-    },
+    width: 1280,
+    height: 840,
+    minWidth: 960,
+    minHeight: 640,
+    title: 'CodeArt — دستیار هوشمند کدنویسی',
+    ...bounds,
     vibrancy: 'under-window',
     visualEffectState: 'active',
     webPreferences: {
       preload: preloadPath,
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
     },
   });
 
-  console.log('Window created, loading URL...');
+  // Open external links safely in OS browser rather than spawning unmanaged Electron child windows
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url) && !url.startsWith('http://localhost') && !url.startsWith('http://127.0.0.1')) {
+      void shell.openExternal(url);
+      return { action: 'deny' };
+    }
+
+    return { action: 'allow' };
+  });
+
   win.loadURL(rendererURL).catch((err) => {
     console.log('Failed to load URL:', err);
   });
@@ -35,17 +46,15 @@ export function createWindow(rendererURL: string) {
   });
 
   win.webContents.on('did-finish-load', () => {
-    console.log('Window finished loading');
+    win.setTitle('CodeArt — دستیار هوشمند کدنویسی');
   });
 
-  // Open devtools in development
   if (isDev) {
     win.webContents.openDevTools();
   }
 
   const boundsListener = () => {
-    const bounds = win.getBounds();
-    store.set('bounds', bounds);
+    store.set('bounds', win.getBounds());
   };
   win.on('moved', boundsListener);
   win.on('resized', boundsListener);

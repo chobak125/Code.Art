@@ -7,7 +7,7 @@ describe('WorkbenchReopenButton', () => {
     const onClick = vi.fn();
 
     render(<WorkbenchReopenButton onClick={onClick} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Open workbench' }));
+    fireEvent.click(screen.getByRole('button', { name: 'باز کردن میز کار' }));
 
     expect(onClick).toHaveBeenCalledOnce();
   });

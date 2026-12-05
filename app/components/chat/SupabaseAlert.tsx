@@ -1,7 +1,9 @@
 import { useStore } from '@nanostores/react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useState } from 'react';
-import { supabaseConnection } from '~/lib/stores/supabase';
+import { toast } from 'react-toastify';
+import { chatId } from '~/lib/persistence/useChatHistory';
+import { projectDbStore, provisionProjectDb } from '~/lib/stores/projectDb';
 import type { SupabaseAlert } from '~/types/actions';
 import { classNames } from '~/utils/classNames';
 
@@ -12,85 +14,83 @@ interface Props {
 }
 
 export function SupabaseChatAlert({ alert, clearAlert, postMessage }: Props) {
-  const { content } = alert;
-  const connection = useStore(supabaseConnection);
+  const { content, description } = alert;
+  const projectDb = useStore(projectDbStore);
+  const currentChatId = useStore(chatId);
   const [isExecuting, setIsExecuting] = useState(false);
   const [isCollapsed, setIsCollapsed] = useState(true);
 
-  // Determine connection state
-  const isConnected = !!(connection.token && connection.selectedProjectId);
+  const activeWs = currentChatId || projectDb.workspaceId || 'default';
+  const isProvisioned = Boolean(projectDb.database);
 
-  // Set title and description based on connection state
-  const title = isConnected ? 'Supabase Query' : 'Supabase Connection Required';
-  const description = isConnected ? 'Execute database query' : 'Supabase connection required';
+  const title = isProvisioned ? 'اجرای کوئری دیتابیس داخلی' : 'نیاز به راه‌اندازی دیتابیس داخلی';
 
-  const message = isConnected
-    ? 'Please review the proposed changes and apply them to your database.'
-    : 'Please connect to Supabase to continue with this operation.';
+  const message = isProvisioned
+    ? 'تغییرات SQL پیشنهادی را بررسی کرده و روی دیتابیس اختصاصی این پروژه اعمال کنید.'
+    : 'دیتابیس داخلی (PostgreSQL) این پروژه هنوز فعال نیست. با یک کلیک آن را بسازید یا مدیریت کنید.';
 
-  const handleConnectClick = () => {
-    // Dispatch an event to open the Supabase connection dialog
-    document.dispatchEvent(new CustomEvent('open-supabase-connection'));
+  const handleProvisionAndApply = async () => {
+    setIsExecuting(true);
+
+    try {
+      await provisionProjectDb(activeWs);
+      toast.success('دیتابیس داخلی پروژه ایجاد و به فایل .env تزریق شد.');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'راه‌اندازی دیتابیس ناموفق بود.');
+    } finally {
+      setIsExecuting(false);
+    }
   };
 
-  // Determine if we should show the Connect button or Apply Changes button
-  const showConnectButton = !isConnected;
-
-  const executeSupabaseAction = async (sql: string) => {
-    if (!connection.token || !connection.selectedProjectId) {
-      console.error('No Supabase token or project selected');
+  const executeInternalSql = async (sql: string) => {
+    if (!sql.trim()) {
+      clearAlert();
       return;
     }
 
     setIsExecuting(true);
 
     try {
-      const response = await fetch('/api/supabase/query', {
+      const response = await fetch('/api/project-db/query', {
         method: 'POST',
+        credentials: 'same-origin',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${connection.token}`,
         },
         body: JSON.stringify({
-          projectId: connection.selectedProjectId,
-          query: sql,
+          workspaceId: activeWs,
+          sql,
         }),
       });
 
-      if (!response.ok) {
-        const errorData = (await response.json()) as any;
-        throw new Error(`Supabase query failed: ${errorData.error?.message || response.statusText}`);
+      const data = (await response.json()) as { ok?: boolean; message?: string };
+
+      if (!response.ok || !data.ok) {
+        throw new Error(data.message || response.statusText);
       }
 
-      const result = await response.json();
-      console.log('Supabase query executed successfully:', result);
+      toast.success('دستور SQL با موفقیت روی دیتابیس داخلی اجرا شد.');
       clearAlert();
     } catch (error) {
-      console.error('Failed to execute Supabase action:', error);
-      postMessage(
-        `*Error executing Supabase query please fix and return the query again*\n\`\`\`\n${error instanceof Error ? error.message : String(error)}\n\`\`\`\n`,
-      );
+      const errMsg = error instanceof Error ? error.message : String(error);
+      postMessage(`*خطا در اجرای دستور SQL روی دیتابیس داخلی — لطفاً اصلاح کنید:*\n\`\`\`\n${errMsg}\n\`\`\`\n`);
     } finally {
       setIsExecuting(false);
     }
   };
 
-  const cleanSqlContent = (content: string) => {
-    if (!content) {
+  const cleanSqlContent = (sql: string) => {
+    if (!sql) {
       return '';
     }
 
-    let cleaned = content.replace(/\/\*[\s\S]*?\*\//g, '');
-
-    cleaned = cleaned.replace(/(--).*$/gm, '').replace(/(#).*$/gm, '');
-
-    const statements = cleaned
+    return sql
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/(--).*$/gm, '')
       .split(';')
       .map((stmt) => stmt.trim())
       .filter((stmt) => stmt.length > 0)
       .join(';\n\n');
-
-    return statements;
   };
 
   return (
@@ -99,24 +99,27 @@ export function SupabaseChatAlert({ alert, clearAlert, postMessage }: Props) {
         initial={{ opacity: 0, y: -20 }}
         animate={{ opacity: 1, y: 0 }}
         exit={{ opacity: 0, y: -20 }}
-        transition={{ duration: 0.3 }}
-        className="max-w-chat rounded-lg border-l-2 border-l-[#098F5F] border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2"
+        transition={{ duration: 0.25 }}
+        className="max-w-chat rounded-lg border-s-2 border-s-emerald-500 border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2"
       >
-        {/* Header */}
-        <div className="p-4 pb-2">
+        <div className="p-4 pb-2 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <img height="10" width="18" crossOrigin="anonymous" src="https://cdn.simpleicons.org/supabase" />
-            <h3 className="text-sm font-medium text-[#3DCB8F]">{title}</h3>
+            <div className="i-ph:database text-emerald-500 text-lg" />
+            <h3 className="text-sm font-medium text-emerald-500">{title}</h3>
           </div>
+          <button
+            type="button"
+            onClick={() => document.dispatchEvent(new CustomEvent('open-project-db-modal'))}
+            className="text-xs text-bolt-elements-textSecondary hover:text-bolt-elements-textPrimary underline"
+          >
+            مدیریت دیتابیس
+          </button>
         </div>
 
-        {/* SQL Content */}
         <div className="px-4">
-          {!isConnected ? (
-            <div className="p-3 rounded-md bg-bolt-elements-background-depth-3">
-              <span className="text-sm text-bolt-elements-textPrimary">
-                You must first connect to Supabase and select a project.
-              </span>
+          {!isProvisioned ? (
+            <div className="p-3 rounded-md bg-bolt-elements-background-depth-3 text-sm text-bolt-elements-textPrimary">
+              برای اجرای این دستور SQL، ابتدا دیتابیس داخلی اختصاصی این پروژه را فعال کنید.
             </div>
           ) : (
             <>
@@ -124,17 +127,20 @@ export function SupabaseChatAlert({ alert, clearAlert, postMessage }: Props) {
                 className="flex items-center p-2 rounded-md bg-bolt-elements-background-depth-3 cursor-pointer"
                 onClick={() => setIsCollapsed(!isCollapsed)}
               >
-                <div className="i-ph:database text-bolt-elements-textPrimary mr-2"></div>
+                <div className="i-ph:database text-bolt-elements-textPrimary me-2" />
                 <span className="text-sm text-bolt-elements-textPrimary flex-grow">
-                  {description || 'Create table and setup auth'}
+                  {description || 'اجرای تغییرات ساختار دیتابیس'}
                 </span>
                 <div
                   className={`i-ph:caret-up text-bolt-elements-textPrimary transition-transform ${isCollapsed ? 'rotate-180' : ''}`}
-                ></div>
+                />
               </div>
 
               {!isCollapsed && content && (
-                <div className="mt-2 p-3 bg-bolt-elements-background-depth-4 rounded-md overflow-auto max-h-60 font-mono text-xs text-bolt-elements-textSecondary">
+                <div
+                  dir="ltr"
+                  className="mt-2 p-3 bg-bolt-elements-background-depth-4 rounded-md overflow-auto max-h-60 font-mono text-xs text-bolt-elements-textSecondary"
+                >
                   <pre>{cleanSqlContent(content)}</pre>
                 </div>
               )}
@@ -142,55 +148,45 @@ export function SupabaseChatAlert({ alert, clearAlert, postMessage }: Props) {
           )}
         </div>
 
-        {/* Message and Actions */}
         <div className="p-4">
           <p className="text-sm text-bolt-elements-textSecondary mb-4">{message}</p>
 
           <div className="flex gap-2">
-            {showConnectButton ? (
+            {!isProvisioned ? (
               <button
-                onClick={handleConnectClick}
+                type="button"
+                onClick={handleProvisionAndApply}
+                disabled={isExecuting}
                 className={classNames(
-                  `px-3 py-2 rounded-md text-sm font-medium`,
-                  'bg-[#098F5F]',
-                  'hover:bg-[#0aa06c]',
-                  'focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-green-500',
-                  'text-white',
-                  'flex items-center gap-1.5',
+                  'px-3 py-2 rounded-md text-sm font-medium bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-1.5',
+                  isExecuting && 'opacity-70 cursor-not-allowed',
                 )}
               >
-                Connect to Supabase
+                {isExecuting ? 'در حال راه‌اندازی...' : 'راه‌اندازی دیتابیس داخلی'}
               </button>
             ) : (
               <button
-                onClick={() => executeSupabaseAction(content)}
+                type="button"
+                onClick={() => executeInternalSql(content)}
                 disabled={isExecuting}
                 className={classNames(
-                  `px-3 py-2 rounded-md text-sm font-medium`,
-                  'bg-[#098F5F]',
-                  'hover:bg-[#0aa06c]',
-                  'focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-green-500',
-                  'text-white',
-                  'flex items-center gap-1.5',
-                  isExecuting ? 'opacity-70 cursor-not-allowed' : '',
+                  'px-3 py-2 rounded-md text-sm font-medium bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-1.5',
+                  isExecuting && 'opacity-70 cursor-not-allowed',
                 )}
               >
-                {isExecuting ? 'Applying...' : 'Apply Changes'}
+                {isExecuting ? 'در حال اجرا...' : 'اعمال روی دیتابیس'}
               </button>
             )}
             <button
+              type="button"
               onClick={clearAlert}
               disabled={isExecuting}
               className={classNames(
-                `px-3 py-2 rounded-md text-sm font-medium`,
-                'bg-[#503B26]',
-                'hover:bg-[#774f28]',
-                'focus:outline-none',
-                'text-[#F79007]',
-                isExecuting ? 'opacity-70 cursor-not-allowed' : '',
+                'px-3 py-2 rounded-md text-sm font-medium bg-bolt-elements-background-depth-3 hover:bg-bolt-elements-background-depth-4 text-bolt-elements-textSecondary',
+                isExecuting && 'opacity-70 cursor-not-allowed',
               )}
             >
-              Dismiss
+              بستن
             </button>
           </div>
         </div>

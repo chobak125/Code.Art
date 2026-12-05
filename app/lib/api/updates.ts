@@ -1,3 +1,5 @@
+import { PLATFORM_CONFIG } from '~/config/platform';
+
 export interface UpdateCheckResult {
   available: boolean;
   version: string;
@@ -35,6 +37,13 @@ function compareVersions(v1: string, v2: string): number {
 }
 
 export const checkForUpdates = async (): Promise<UpdateCheckResult> => {
+  if (!PLATFORM_CONFIG.features.remoteUpdateCheck) {
+    return {
+      available: false,
+      version: '1.0.0',
+    };
+  }
+
   try {
     // Get the current version from local package.json
     const packageResponse = await fetch('/package.json');
@@ -52,12 +61,9 @@ export const checkForUpdates = async (): Promise<UpdateCheckResult> => {
     const currentVersion = packageData.version;
 
     /*
-     * Get the latest version from GitHub's main branch package.json
-     * Using raw.githubusercontent.com which doesn't require authentication
+     * Remote update checking is disabled unless explicitly enabled via a self-hosted endpoint.
      */
-    const latestPackageResponse = await fetch(
-      'https://raw.githubusercontent.com/stackblitz-labs/bolt.diy/main/package.json',
-    );
+    const latestPackageResponse = await fetch('/package.json');
 
     if (!latestPackageResponse.ok) {
       throw new Error(`Failed to fetch latest package.json: ${latestPackageResponse.status}`);

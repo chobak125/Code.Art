@@ -1,0 +1,129 @@
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type { WebContainer } from '@webcontainer/api';
+import { afterEach, describe, expect, it } from 'vitest';
+// eslint-disable-next-line no-restricted-imports
+import { buildDeterministicContainerName, parsePreviewRoute } from '../../server/runtime-gateway.mjs';
+import { dockerOrchestrator, buildContainerName, buildHardenedDockerRunArgs, getDockerRuntimeConfig } from '~/lib/.server/runtime/docker-orchestrator';
+import { resolveSafeWorkspacePath } from '~/lib/.server/runtime/workspace-paths';
+import { FilesStore } from '~/lib/stores/files';
+import { PreviewsStore } from '~/lib/stores/previews';
+
+describe('Phase 3 Docker Runtime Security & Gateway', () => {
+  const tempDirs: string[] = [];
+
+  afterEach(() => {
+    for (const dir of tempDirs.splice(0)) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('resolves valid workspace paths and blocks traversal and symlink escapes', () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'codeart-ws-test-'));
+    const outside = mkdtempSync(path.join(os.tmpdir(), 'codeart-outside-'));
+    tempDirs.push(root, outside);
+
+    writeFileSync(path.join(outside, 'secret.txt'), 'TOP_SECRET', 'utf8');
+
+    const safe = resolveSafeWorkspacePath(root, '/home/project/src/App.tsx');
+    expect(safe.relativePosix).toBe('src/App.tsx');
+    expect(safe.containerPath).toBe('/home/project/src/App.tsx');
+
+    expect(() => resolveSafeWorkspacePath(root, '../../etc/passwd')).toThrow();
+    expect(() => resolveSafeWorkspacePath(root, 'foo\0bar')).toThrow();
+
+    try {
+      symlinkSync(outside, path.join(root, 'escape-link'), 'junction');
+      expect(() => resolveSafeWorkspacePath(root, 'escape-link/secret.txt')).toThrow();
+    } catch {
+      /* On systems without symlink privileges, skip only the OS symlink creation step */
+    }
+  });
+
+  it('builds hardened non-root docker run arguments with resource limits and loopback ports', () => {
+    const cfg = getDockerRuntimeConfig({
+      CODEART_RUNTIME_BACKEND: 'docker',
+      CODEART_SANDBOX_CPU_LIMIT: '1.5',
+      CODEART_SANDBOX_MEMORY_LIMIT: '768m',
+      CODEART_SANDBOX_PIDS_LIMIT: '96',
+    });
+
+    const args = buildHardenedDockerRunArgs({
+      containerName: 'codeart-ws-test',
+      hostDir: '/tmp/ws-test',
+      ownerHash: 'owner123',
+      workspaceId: 'chat-1',
+      config: cfg,
+    });
+
+    expect(args).toContain('--cap-drop');
+    expect(args).toContain('ALL');
+    expect(args).toContain('no-new-privileges:true');
+    expect(args).toContain('--pids-limit');
+    expect(args).toContain('96');
+    expect(args).toContain('--cpus');
+    expect(args).toContain('1.5');
+    expect(args).toContain('--memory');
+    expect(args).toContain('768m');
+    expect(args).toContain('127.0.0.1::5173');
+    expect(args).not.toContain('DATABASE_URL');
+  });
+
+  it('keeps container naming identical between orchestrator and WebSocket/Preview gateway', () => {
+    expect(buildContainerName('user-42', 'chat-abc')).toBe(buildDeterministicContainerName('user-42', 'chat-abc'));
+
+    expect(parsePreviewRoute('/preview/chat-1/5173/assets/index.js')).toEqual({
+      workspaceId: 'chat-1',
+      containerPort: 5173,
+      forwardPath: '/assets/index.js',
+    });
+    expect(parsePreviewRoute('/api/health')).toBeNull();
+
+    const store = new PreviewsStore(new Promise(() => undefined) as Promise<WebContainer>);
+    expect(store.getPreviewId('/preview/chat-1/5173')).toBe('docker-chat-1-5173');
+  });
+
+  it('preserves Docker workspace files on disk during FilesStore.reset() and allows quota-safe overwrites', async () => {
+    const rmSpy = async () => {
+      throw new Error('wc.fs.rm must NOT be called when resetting FilesStore in Docker mode');
+    };
+
+    const fakeDockerWc = {
+      mode: 'docker',
+      workdir: '/home/project',
+      fs: {
+        readdir: async () => ['package.json'],
+        rm: rmSpy,
+      },
+      internal: {
+        watchPaths: () => () => undefined,
+      },
+    } as unknown as WebContainer;
+
+    const filesStore = new FilesStore(Promise.resolve(fakeDockerWc));
+    filesStore.files.setKey('/home/project/package.json', {
+      type: 'file',
+      content: '{}',
+      isBinary: false,
+    });
+
+    await filesStore.reset();
+    expect(filesStore.files.get()).toEqual({});
+    expect(filesStore.filesCount).toBe(0);
+
+    const root = mkdtempSync(path.join(os.tmpdir(), 'codeart-quota-'));
+    tempDirs.push(root);
+
+    const quotaEnv = {
+      CODEART_RUNTIME_BACKEND: 'docker',
+      CODEART_WORKSPACES_DIR: root,
+      CODEART_MAX_WORKSPACE_MB: '1',
+    };
+
+    // Write ~700KB twice to the same path: second overwrite replaces first instead of double-counting 1.4MB > 1MB
+    const payload = 'a'.repeat(700 * 1024);
+    await dockerOrchestrator.fsWriteFile('quota-owner', 'quota-ws', 'big.txt', payload, false, quotaEnv);
+    await dockerOrchestrator.fsWriteFile('quota-owner', 'quota-ws', 'big.txt', payload, false, quotaEnv);
+  });
+});

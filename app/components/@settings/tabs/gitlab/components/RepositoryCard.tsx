@@ -24,11 +24,11 @@ export function RepositoryCard({ repo, onClone }: RepositoryCardProps) {
             </h5>
           </div>
           <div className="flex items-center gap-3 text-xs text-bolt-elements-textSecondary">
-            <span className="flex items-center gap-1" title="Stars">
+            <span className="flex items-center gap-1" title="ستاره‌ها">
               <div className="i-ph:star w-3.5 h-3.5 text-bolt-elements-icon-warning" />
               {repo.star_count.toLocaleString()}
             </span>
-            <span className="flex items-center gap-1" title="Forks">
+            <span className="flex items-center gap-1" title="انشعاب‌ها (Forks)">
               <div className="i-ph:git-fork w-3.5 h-3.5 text-bolt-elements-icon-info" />
               {repo.forks_count.toLocaleString()}
             </span>
@@ -40,19 +40,19 @@ export function RepositoryCard({ repo, onClone }: RepositoryCardProps) {
         )}
 
         <div className="flex items-center gap-3 text-xs text-bolt-elements-textSecondary">
-          <span className="flex items-center gap-1" title="Default Branch">
+          <span className="flex items-center gap-1" title="شاخه پیش‌فرض">
             <div className="i-ph:git-branch w-3.5 h-3.5" />
             {repo.default_branch}
           </span>
-          <span className="flex items-center gap-1" title="Last Updated">
+          <span className="flex items-center gap-1" title="آخرین بروزرسانی">
             <div className="i-ph:clock w-3.5 h-3.5" />
-            {new Date(repo.updated_at).toLocaleDateString(undefined, {
+            {new Date(repo.updated_at).toLocaleDateString('fa-IR', {
               year: 'numeric',
               month: 'short',
               day: 'numeric',
             })}
           </span>
-          <div className="flex items-center gap-2 ml-auto">
+          <div className="flex items-center gap-2 ms-auto">
             {onClone && (
               <button
                 onClick={(e) => {
@@ -61,15 +61,15 @@ export function RepositoryCard({ repo, onClone }: RepositoryCardProps) {
                   onClone(repo);
                 }}
                 className="flex items-center gap-1 px-2 py-1 rounded text-xs bg-bolt-elements-background-depth-2 hover:bg-bolt-elements-background-depth-3 text-bolt-elements-textSecondary hover:text-bolt-elements-textPrimary transition-colors"
-                title="Clone repository"
+                title="کلون مخزن"
               >
                 <div className="i-ph:git-branch w-3.5 h-3.5" />
-                Clone
+                کلون
               </button>
             )}
             <span className="flex items-center gap-1 group-hover:text-bolt-elements-item-contentAccent transition-colors">
               <div className="i-ph:arrow-square-out w-3.5 h-3.5" />
-              View
+              مشاهده
             </span>
           </div>
         </div>

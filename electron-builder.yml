@@ -1,5 +1,5 @@
-appId: com.stackblitz.bolt.diy
-productName: Bolt Local
+appId: ai.codeart.desktop
+productName: CodeArt
 directories:
   buildResources: build
   output: dist
@@ -54,11 +54,8 @@ nsis:
 npmRebuild: false
 
 publish:
-  provider: github
-  owner: Derek-X-Wang
-  repo: bolt.local
-  private: true
-  releaseType: release
+  provider: generic
+  url: https://updates.codeart.local/releases
 
 electronDownload:
   mirror: https://github.com/electron/electron/releases/download/

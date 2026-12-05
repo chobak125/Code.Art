@@ -147,7 +147,7 @@ export function Search() {
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search"
+            placeholder="جستجو در کد..."
             className="w-full px-2 py-1 rounded-md bg-bolt-elements-background-depth-3 text-bolt-elements-textPrimary placeholder-bolt-elements-textTertiary focus:outline-none transition-all"
           />
         </div>
@@ -157,12 +157,12 @@ export function Search() {
       <div className="flex-1 overflow-auto py-2">
         {isSearching && (
           <div className="flex items-center justify-center h-32 text-bolt-elements-textTertiary">
-            <div className="i-ph:circle-notch animate-spin mr-2" /> Searching...
+            <div className="i-ph:circle-notch animate-spin me-2" /> در حال جستجو...
           </div>
         )}
         {!isSearching && hasSearched && searchResults.length === 0 && searchQuery.trim() !== '' && (
           <div className="flex items-center justify-center h-32 text-gray-500">
-            {searchError ? `Search failed: ${searchError}` : 'No results found.'}
+            {searchError ? `خطا در جستجو: ${searchError}` : 'نتیجه‌ای پیدا نشد.'}
           </div>
         )}
         {!isSearching &&

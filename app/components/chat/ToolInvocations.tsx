@@ -291,23 +291,28 @@ const ToolResultsList = memo(({ toolInvocations, toolCallAnnotations, theme }: T
                     <div className="i-ph:check"></div>
                   </div>
                 )}
-                <div className="text-bolt-elements-textSecondary text-xs">Server:</div>
-                <div className="text-bolt-elements-textPrimary font-semibold">{annotation?.serverName}</div>
+                <div className="text-bolt-elements-textSecondary text-xs">سرور:</div>
+                <div className="text-bolt-elements-textPrimary font-semibold" dir="ltr">
+                  {annotation?.serverName}
+                </div>
               </div>
 
-              <div className="ml-6 mb-2">
+              <div className="ms-6 mb-2">
                 <div className="text-bolt-elements-textSecondary text-xs mb-1">
-                  Tool: <span className="text-bolt-elements-textPrimary font-semibold">{toolName}</span>
+                  ابزار:{' '}
+                  <span className="text-bolt-elements-textPrimary font-semibold" dir="ltr">
+                    {toolName}
+                  </span>
                 </div>
                 <div className="text-bolt-elements-textSecondary text-xs mb-1">
-                  Description:{' '}
+                  توضیحات:{' '}
                   <span className="text-bolt-elements-textPrimary font-semibold">{annotation?.toolDescription}</span>
                 </div>
-                <div className="text-bolt-elements-textSecondary text-xs mb-1">Parameters:</div>
+                <div className="text-bolt-elements-textSecondary text-xs mb-1">پارامترها:</div>
                 <div className="bg-[#FAFAFA] dark:bg-[#0A0A0A] p-3 rounded-md">
                   <JsonCodeBlock className="mb-0" code={JSON.stringify(getToolInput(tool))} theme={theme} />
                 </div>
-                <div className="text-bolt-elements-textSecondary text-xs mt-3 mb-1">Result:</div>
+                <div className="text-bolt-elements-textSecondary text-xs mt-3 mb-1">خروجی:</div>
                 <div className="bg-[#FAFAFA] dark:bg-[#0A0A0A] p-3 rounded-md">
                   <JsonCodeBlock className="mb-0" code={JSON.stringify(getToolOutput(tool))} theme={theme} />
                 </div>
@@ -482,10 +487,14 @@ const ToolCallsList = memo(
                       {activityLabel(toolName, getToolInput(tool), getToolOutput(tool), displayState)}
                     </span>
                     {state === 'input-available' && !fullAccess && !isServerAgentTool(toolName) && (
-                      <span className="shrink-0 text-xs text-bolt-elements-textTertiary">Awaiting approval</span>
+                      <span className="shrink-0 text-xs text-bolt-elements-textTertiary">در انتظار تایید</span>
                     )}
                   </div>
-                  {error && <p className="ml-7 mt-1 break-words text-xs text-red-500">{error}</p>}
+                  {error && (
+                    <p className="ms-7 mt-1 break-words text-xs text-red-500" dir="ltr">
+                      {error}
+                    </p>
+                  )}
                   <AgentPlanDetails tool={tool} />
                 </div>
               </motion.li>
@@ -505,10 +514,10 @@ function activityLabel(toolName: string, rawInput: unknown, rawOutput?: unknown,
 
   if (state === 'output-error') {
     if (toolName === 'agent_complete') {
-      return output.blocked === true ? 'Task blocked' : 'Completion criteria not met';
+      return output.blocked === true ? 'اجرای کار متوقف شد' : 'معیارهای تکمیل برآورده نشد';
     }
 
-    return `Failed: ${typeof input.command === 'string' ? input.command : shortPath || toolName}`;
+    return `خطا در: ${typeof input.command === 'string' ? input.command : shortPath || toolName}`;
   }
 
   if (
@@ -516,50 +525,50 @@ function activityLabel(toolName: string, rawInput: unknown, rawOutput?: unknown,
     output.changed === false &&
     ['project_write_file', 'project_patch_file'].includes(toolName)
   ) {
-    return `Unchanged ${shortPath || 'project file'}`;
+    return `بدون تغییر: ${shortPath || 'فایل پروژه'}`;
   }
 
   switch (toolName) {
     case 'agent_plan':
-      return 'Plan and completion criteria recorded';
+      return 'برنامه اجرا و معیارهای تکمیل ثبت شد';
     case 'agent_complete':
       return output.blocked === true
-        ? 'Task blocked'
+        ? 'اجرای کار متوقف شد'
         : output.completed === true
-          ? 'Completion criteria checked'
-          : 'Checking completion criteria';
+          ? 'معیارهای تکمیل بررسی و تایید شد'
+          : 'در حال بررسی معیارهای تکمیل';
     case 'project_read_file':
-      return `Read ${shortPath || 'project file'}`;
+      return `خواندن ${shortPath || 'فایل پروژه'}`;
     case 'project_list_paths':
-      return 'Listed project files';
+      return 'فهرست فایل‌های پروژه بررسی شد';
     case 'project_search_content':
-      return 'Searched project files';
+      return 'جستجو در فایل‌های پروژه';
     case 'project_find_related_files':
-      return `Found related files${shortPath ? ` for ${shortPath}` : ''}`;
+      return `پیدا کردن فایل‌های مرتبط${shortPath ? ` برای ${shortPath}` : ''}`;
     case 'project_write_file':
-      return `${output.created === true ? 'Created' : output.created === false ? 'Edited' : state === 'output-available' ? 'Wrote' : 'Writing'} ${shortPath || 'project file'}`;
+      return `${output.created === true ? 'ایجاد' : output.created === false ? 'ویرایش' : state === 'output-available' ? 'نوشتن' : 'در حال نوشتن'} ${shortPath || 'فایل پروژه'}`;
     case 'project_patch_file':
-      return `${state === 'output-available' ? 'Edited' : 'Editing'} ${shortPath || 'project file'}`;
+      return `${state === 'output-available' ? 'اصلاح' : 'در حال اصلاح'} ${shortPath || 'فایل پروژه'}`;
     case 'project_create_directory':
-      return `${state === 'output-available' ? 'Created' : 'Creating'} ${shortPath || 'project directory'}`;
+      return `${state === 'output-available' ? 'ایجاد پوشه' : 'در حال ایجاد پوشه'} ${shortPath || 'پروژه'}`;
     case 'project_delete_path':
-      return `${state === 'output-available' ? 'Deleted' : 'Deleting'} ${shortPath || 'project path'}`;
+      return `${state === 'output-available' ? 'حذف' : 'در حال حذف'} ${shortPath || 'مسیر پروژه'}`;
     case 'project_run_command':
-      return `${state === 'process-running' ? 'Started' : state === 'output-available' ? 'Finished' : 'Running'} ${typeof input.command === 'string' ? input.command : 'project command'}`;
+      return `${state === 'process-running' ? 'شروع' : state === 'output-available' ? 'پایان' : 'در حال اجرا'}: ${typeof input.command === 'string' ? input.command : 'دستور پروژه'}`;
     case 'project_get_process_output':
       return state === 'process-running'
-        ? 'Command is still running'
+        ? 'دستور همچنان در حال اجراست'
         : state === 'output-available'
-          ? 'Command finished'
-          : 'Checking command output';
+          ? 'اجرای دستور به پایان رسید'
+          : 'بررسی خروجی دستور';
     case 'project_stop_process':
-      return 'Stopping command';
+      return 'توقف دستور';
     case 'web_search':
-      return 'Searching the web';
+      return 'جستجو در وب';
     case 'web_fetch':
-      return 'Opening a web page';
+      return 'دریافت صفحه وب';
     default:
-      return `Using ${toolName}`;
+      return `استفاده از ${toolName}`;
   }
 }
 
@@ -583,16 +592,16 @@ function AgentPlanDetails({ tool }: { tool: AnyPart }) {
   const plan = output.plan;
 
   return (
-    <details className="ml-7 mt-1 text-xs text-bolt-elements-textSecondary">
-      <summary className="cursor-pointer">View plan and completion criteria</summary>
+    <details className="ms-7 mt-1 text-xs text-bolt-elements-textSecondary">
+      <summary className="cursor-pointer">مشاهده برنامه اجرا و معیارهای تکمیل</summary>
       <p className="mt-2">{plan.goal}</p>
-      <ol className="mt-2 list-decimal space-y-1 pl-4">
+      <ol className="mt-2 list-decimal space-y-1 ps-4">
         {plan.steps.map((step, index) => (
           <li key={index}>{step}</li>
         ))}
       </ol>
-      <p className="mt-2 font-medium">Completion criteria</p>
-      <ul className="mt-1 list-disc space-y-1 pl-4">
+      <p className="mt-2 font-medium">معیارهای تکمیل</p>
+      <ul className="mt-1 list-disc space-y-1 ps-4">
         {plan.criteria.map((criterion) => (
           <li key={criterion.id}>{criterion.description}</li>
         ))}
@@ -611,12 +620,12 @@ function summarizeExploration(parts: AnyPart[]): string {
   ).length;
 
   const counts = [
-    reads ? `${reads} read${reads === 1 ? '' : 's'}` : '',
-    lists ? `${lists} list${lists === 1 ? '' : 's'}` : '',
-    searches ? `${searches} search${searches === 1 ? '' : 'es'}` : '',
+    reads ? `${reads} خواندن فایل` : '',
+    lists ? `${lists} بررسی فهرست` : '',
+    searches ? `${searches} جستجو` : '',
   ].filter(Boolean);
 
-  return `Explored ${counts.join(', ')}`;
+  return `بررسی پروژه (${counts.join('، ')})`;
 }
 
 function cleanTimelineText(text: string): string {

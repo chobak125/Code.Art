@@ -1,3 +1,4 @@
+import { useStore } from '@nanostores/react';
 import { motion } from 'framer-motion';
 import Cookies from 'js-cookie';
 import { useState, useRef, useCallback, useEffect } from 'react';
@@ -8,6 +9,7 @@ import { ConfirmationDialog, SelectionDialog } from '~/components/ui/Dialog';
 import { useDataOperations } from '~/lib/hooks/useDataOperations';
 import { getAllChats, type Chat } from '~/lib/persistence/chats';
 import { openDatabase } from '~/lib/persistence/db';
+import { ensureAuthSessionLoaded, isServerPersistenceActive, authStore, refreshAuthSession } from '~/lib/stores/auth';
 import { classNames } from '~/utils/classNames';
 
 // Create a custom hook to connect to the boltHistory database
@@ -57,7 +59,7 @@ function createChatItem(chat: Chat): ChatItem {
     label: (chat as ExtendedChat).title || chat.description || `Chat ${chat.id.slice(0, 8)}`,
 
     // Format the description with message count and timestamp
-    description: `${chat.messages.length} messages - Last updated: ${new Date((chat as ExtendedChat).updatedAt || Date.parse(chat.timestamp)).toLocaleString()}`,
+    description: `${chat.messages.length} پیام - آخرین بروزرسانی: ${new Date((chat as ExtendedChat).updatedAt || Date.parse(chat.timestamp)).toLocaleString('fa-IR')}`,
   };
 }
 
@@ -74,8 +76,15 @@ interface ChatItem {
 }
 
 export function DataTab() {
+  const auth = useStore(authStore);
+
   // Use our custom hook for the boltHistory database
   const { db, isLoading: dbLoading } = useBoltHistoryDB();
+
+  useEffect(() => {
+    void refreshAuthSession();
+  }, []);
+
   const fileInputRef = useRef<HTMLInputElement>(null);
   const apiKeyFileInputRef = useRef<HTMLInputElement>(null);
   const chatFileInputRef = useRef<HTMLInputElement>(null);
@@ -89,13 +98,13 @@ export function DataTab() {
 
   // State for settings categories and available chats
   const [settingsCategories] = useState<SettingsCategory[]>([
-    { id: 'core', label: 'Core Settings', description: 'User profile and main settings' },
-    { id: 'providers', label: 'Providers', description: 'API keys and provider configurations' },
-    { id: 'features', label: 'Features', description: 'Feature flags and settings' },
-    { id: 'ui', label: 'UI', description: 'UI configuration and preferences' },
-    { id: 'connections', label: 'Connections', description: 'External service connections' },
-    { id: 'debug', label: 'Debug', description: 'Debug settings and logs' },
-    { id: 'updates', label: 'Updates', description: 'Update settings and notifications' },
+    { id: 'core', label: 'تنظیمات اصلی', description: 'پروفایل کاربر و تنظیمات عمومی' },
+    { id: 'providers', label: 'ارائه‌دهندگان', description: 'کلیدهای API و تنظیمات مدل‌ها' },
+    { id: 'features', label: 'قابلیت‌ها', description: 'پرچم‌های قابلیت و امکانات سیستم' },
+    { id: 'ui', label: 'رابط کاربری', description: 'تنظیمات ظاهری و چیدمان' },
+    { id: 'connections', label: 'اتصال‌ها', description: 'سرویس‌های متصل خارجی' },
+    { id: 'debug', label: 'خطایابی', description: 'تنظیمات دیباگ و گزارش‌ها' },
+    { id: 'updates', label: 'به‌روزرسانی‌ها', description: 'تنظیمات و اعلان‌های به‌روزرسانی' },
   ]);
 
   const [availableChats, setAvailableChats] = useState<ExtendedChat[]>([]);
@@ -122,14 +131,15 @@ export function DataTab() {
     onReloadSettings: () => window.location.reload(),
     onReloadChats: () => {
       // Reload chats after reset
-      if (db) {
-        getAllChats(db).then((chats) => {
-          // Cast to ExtendedChat to handle additional properties
-          const extendedChats = chats as ExtendedChat[];
-          setAvailableChats(extendedChats);
-          setChatItems(extendedChats.map((chat) => createChatItem(chat)));
-        });
-      }
+      void ensureAuthSessionLoaded().then(() => {
+        if (db || isServerPersistenceActive()) {
+          void getAllChats(db as IDBDatabase).then((chats) => {
+            const extendedChats = chats as ExtendedChat[];
+            setAvailableChats(extendedChats);
+            setChatItems(extendedChats.map((chat) => createChatItem(chat)));
+          });
+        }
+      });
     },
     onResetSettings: () => setShowResetInlineConfirm(false),
     onResetChats: () => setShowDeleteInlineConfirm(false),
@@ -141,29 +151,22 @@ export function DataTab() {
 
   // Load available chats
   useEffect(() => {
-    if (db) {
-      console.log('Loading chats from boltHistory database', {
-        name: db.name,
-        version: db.version,
-        objectStoreNames: Array.from(db.objectStoreNames),
-      });
+    void ensureAuthSessionLoaded().then(() => {
+      if (db || isServerPersistenceActive()) {
+        getAllChats(db as IDBDatabase)
+          .then((chats) => {
+            console.log('Found chats:', chats.length);
 
-      getAllChats(db)
-        .then((chats) => {
-          console.log('Found chats:', chats.length);
-
-          // Cast to ExtendedChat to handle additional properties
-          const extendedChats = chats as ExtendedChat[];
-          setAvailableChats(extendedChats);
-
-          // Create ChatItems for selection dialog
-          setChatItems(extendedChats.map((chat) => createChatItem(chat)));
-        })
-        .catch((error) => {
-          console.error('Error loading chats:', error);
-          toast.error('Failed to load chats: ' + (error instanceof Error ? error.message : 'Unknown error'));
-        });
-    }
+            const extendedChats = chats as ExtendedChat[];
+            setAvailableChats(extendedChats);
+            setChatItems(extendedChats.map((chat) => createChatItem(chat)));
+          })
+          .catch((error) => {
+            console.error('Error loading chats:', error);
+            toast.error('بارگذاری گفتگوها ناموفق بود: ' + (error instanceof Error ? error.message : 'خطای ناشناخته'));
+          });
+      }
+    });
   }, [db]);
 
   // Handle file input changes
@@ -210,7 +213,7 @@ export function DataTab() {
   const handleDeleteAllAPIKeys = useCallback(() => {
     Cookies.remove('apiKeys', { path: '/' });
     setShowDeleteAPIKeysConfirm(false);
-    toast.success('All saved API keys were deleted');
+    toast.success('تمام کلیدهای API ذخیره‌شده حذف شدند');
     window.location.reload();
   }, []);
 
@@ -237,10 +240,10 @@ export function DataTab() {
       <ConfirmationDialog
         isOpen={showResetInlineConfirm}
         onClose={() => setShowResetInlineConfirm(false)}
-        title="Reset All Settings?"
-        description="This will reset all your settings to their default values. This action cannot be undone."
-        confirmLabel="Reset Settings"
-        cancelLabel="Cancel"
+        title="بازنشانی همه تنظیمات؟"
+        description="با این کار تمام تنظیمات شما به حالت پیش‌فرض بازمی‌گردد. این عملیات قابل بازگشت نیست."
+        confirmLabel="بازنشانی تنظیمات"
+        cancelLabel="انصراف"
         variant="destructive"
         isLoading={isResetting}
         onConfirm={handleResetSettings}
@@ -250,10 +253,10 @@ export function DataTab() {
       <ConfirmationDialog
         isOpen={showDeleteInlineConfirm}
         onClose={() => setShowDeleteInlineConfirm(false)}
-        title="Delete All Chats?"
-        description="This will permanently delete all your chat history. This action cannot be undone."
-        confirmLabel="Delete All"
-        cancelLabel="Cancel"
+        title="حذف همه گفتگوها؟"
+        description="با این کار تمام تاریخچه گفتگوهای شما برای همیشه حذف می‌شود. این عملیات قابل بازگشت نیست."
+        confirmLabel="حذف همه"
+        cancelLabel="انصراف"
         variant="destructive"
         isLoading={isDeleting}
         onConfirm={handleResetChatsWithState}
@@ -262,10 +265,10 @@ export function DataTab() {
       <ConfirmationDialog
         isOpen={showDeleteAPIKeysConfirm}
         onClose={() => setShowDeleteAPIKeysConfirm(false)}
-        title="Delete All API Keys?"
-        description="This permanently removes API keys saved in this browser. Keys provided through environment variables are not affected."
-        confirmLabel="Delete All API Keys"
-        cancelLabel="Cancel"
+        title="حذف همه کلیدهای API؟"
+        description="این کار کلیدهای API ذخیره‌شده در این مرورگر را برای همیشه پاک می‌کند. کلیدهای تنظیم‌شده در متغیرهای محیطی سرور تحت تاثیر قرار نمی‌گیرند."
+        confirmLabel="حذف همه کلیدهای API"
+        cancelLabel="انصراف"
         variant="destructive"
         onConfirm={handleDeleteAllAPIKeys}
       />
@@ -274,49 +277,49 @@ export function DataTab() {
       <SelectionDialog
         isOpen={showSettingsSelection}
         onClose={() => setShowSettingsSelection(false)}
-        title="Select Settings to Export"
+        title="انتخاب تنظیمات برای خروجی"
         items={settingsCategories}
         onConfirm={(selectedIds) => {
           handleExportSelectedSettings(selectedIds);
           setShowSettingsSelection(false);
         }}
-        confirmLabel="Export Selected"
+        confirmLabel="خروجی موارد انتخابی"
       />
 
       {/* Chats Selection Dialog */}
       <SelectionDialog
         isOpen={showChatsSelection}
         onClose={() => setShowChatsSelection(false)}
-        title="Select Chats to Export"
+        title="انتخاب گفتگوها برای خروجی"
         items={chatItems}
         onConfirm={(selectedIds) => {
           handleExportSelectedChats(selectedIds);
           setShowChatsSelection(false);
         }}
-        confirmLabel="Export Selected"
+        confirmLabel="خروجی موارد انتخابی"
       />
 
       {/* Chats Section */}
       <div>
-        <h2 className="text-xl font-semibold mb-4 text-bolt-elements-textPrimary">Chats</h2>
+        <h2 className="text-xl font-semibold mb-4 text-bolt-elements-textPrimary">گفتگوها</h2>
         {dbLoading ? (
           <div className="flex items-center justify-center p-4">
-            <div className="i-ph-spinner-gap-bold animate-spin w-6 h-6 mr-2" />
-            <span>Loading chats database...</span>
+            <div className="i-ph-spinner-gap-bold animate-spin w-6 h-6 me-2" />
+            <span>در حال بارگذاری دیتابیس گفتگوها...</span>
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             <Card className="bg-bolt-elements-background-depth-2 transition-colors hover:bg-bolt-elements-background-depth-3">
               <CardHeader>
                 <div className="flex items-center mb-2">
-                  <motion.div className="text-accent-500 mr-2" whileHover={{ scale: 1.1 }} whileTap={{ scale: 0.9 }}>
+                  <motion.div className="text-accent-500 me-2" whileHover={{ scale: 1.1 }} whileTap={{ scale: 0.9 }}>
                     <div className="i-ph-download-duotone w-5 h-5" />
                   </motion.div>
                   <CardTitle className="text-lg group-hover:text-bolt-elements-item-contentAccent transition-colors">
-                    Export All Chats
+                    خروجی همه گفتگوها
                   </CardTitle>
                 </div>
-                <CardDescription>Export all your chats to a JSON file.</CardDescription>
+                <CardDescription>خروجی گرفتن از تمام گفتگوها در قالب فایل JSON.</CardDescription>
               </CardHeader>
               <CardFooter>
                 <motion.div whileHover={{ scale: 1.03 }} whileTap={{ scale: 0.97 }} className="w-full">
@@ -324,7 +327,7 @@ export function DataTab() {
                     onClick={async () => {
                       try {
                         if (!db) {
-                          toast.error('Database not available');
+                          toast.error('دیتابیس در دسترس نیست');
                           return;
                         }
 
@@ -335,7 +338,7 @@ export function DataTab() {
                         });
 
                         if (availableChats.length === 0) {
-                          toast.warning('No chats available to export');
+                          toast.warning('هیچ گفتگویی برای خروجی گرفتن وجود ندارد');
                           return;
                         }
 
@@ -343,7 +346,7 @@ export function DataTab() {
                       } catch (error) {
                         console.error('Error exporting chats:', error);
                         toast.error(
-                          `Failed to export chats: ${error instanceof Error ? error.message : 'Unknown error'}`,
+                          `خروجی گرفتن از گفتگوها ناموفق بود: ${error instanceof Error ? error.message : 'خطای ناشناخته'}`,
                         );
                       }
                     }}
@@ -357,13 +360,13 @@ export function DataTab() {
                   >
                     {isExporting ? (
                       <>
-                        <div className="i-ph-spinner-gap-bold animate-spin w-4 h-4 mr-2" />
-                        Exporting...
+                        <div className="i-ph-spinner-gap-bold animate-spin w-4 h-4 me-2" />
+                        در حال خروجی گرفتن...
                       </>
                     ) : availableChats.length === 0 ? (
-                      'No Chats to Export'
+                      'گفتگویی وجود ندارد'
                     ) : (
-                      'Export All'
+                      'خروجی همه'
                     )}
                   </Button>
                 </motion.div>
@@ -373,14 +376,14 @@ export function DataTab() {
             <Card className="bg-bolt-elements-background-depth-2 transition-colors hover:bg-bolt-elements-background-depth-3">
               <CardHeader>
                 <div className="flex items-center mb-2">
-                  <motion.div className="text-accent-500 mr-2" whileHover={{ scale: 1.1 }} whileTap={{ scale: 0.9 }}>
+                  <motion.div className="text-accent-500 me-2" whileHover={{ scale: 1.1 }} whileTap={{ scale: 0.9 }}>
                     <div className="i-ph:list-checks w-5 h-5" />
                   </motion.div>
                   <CardTitle className="text-lg group-hover:text-bolt-elements-item-contentAccent transition-colors">
-                    Export Selected Chats
+                    خروجی گفتگوهای انتخابی
                   </CardTitle>
                 </div>
-                <CardDescription>Choose specific chats to export.</CardDescription>
+                <CardDescription>گفتگوهای مورد نظر را برای خروجی انتخاب کنید.</CardDescription>
               </CardHeader>
               <CardFooter>
                 <motion.div whileHover={{ scale: 1.03 }} whileTap={{ scale: 0.97 }} className="w-full">
@@ -396,11 +399,11 @@ export function DataTab() {
                   >
                     {isExporting ? (
                       <>
-                        <div className="i-ph-spinner-gap-bold animate-spin w-4 h-4 mr-2" />
-                        Exporting...
+                        <div className="i-ph-spinner-gap-bold animate-spin w-4 h-4 me-2" />
+                        در حال خروجی گرفتن...
                       </>
                     ) : (
-                      'Select Chats'
+                      'انتخاب گفتگوها'
                     )}
                   </Button>
                 </motion.div>
@@ -410,14 +413,14 @@ export function DataTab() {
             <Card className="bg-bolt-elements-background-depth-2 transition-colors hover:bg-bolt-elements-background-depth-3">
               <CardHeader>
                 <div className="flex items-center mb-2">
-                  <motion.div className="text-accent-500 mr-2" whileHover={{ scale: 1.1 }} whileTap={{ scale: 0.9 }}>
+                  <motion.div className="text-accent-500 me-2" whileHover={{ scale: 1.1 }} whileTap={{ scale: 0.9 }}>
                     <div className="i-ph-upload-duotone w-5 h-5" />
                   </motion.div>
                   <CardTitle className="text-lg group-hover:text-bolt-elements-item-contentAccent transition-colors">
-                    Import Chats
+                    ورود گفتگوها
                   </CardTitle>
                 </div>
-                <CardDescription>Import chats from a JSON file.</CardDescription>
+                <CardDescription>وارد کردن گفتگوها از فایل JSON.</CardDescription>
               </CardHeader>
               <CardFooter>
                 <motion.div whileHover={{ scale: 1.03 }} whileTap={{ scale: 0.97 }} className="w-full">
@@ -433,11 +436,11 @@ export function DataTab() {
                   >
                     {isImporting ? (
                       <>
-                        <div className="i-ph-spinner-gap-bold animate-spin w-4 h-4 mr-2" />
-                        Importing...
+                        <div className="i-ph-spinner-gap-bold animate-spin w-4 h-4 me-2" />
+                        در حال وارد کردن...
                       </>
                     ) : (
-                      'Import Chats'
+                      'ورود گفتگوها'
                     )}
                   </Button>
                 </motion.div>
@@ -449,19 +452,19 @@ export function DataTab() {
 
       {/* Settings Section */}
       <div>
-        <h2 className="text-xl font-semibold mb-4 text-bolt-elements-textPrimary">Settings</h2>
+        <h2 className="text-xl font-semibold mb-4 text-bolt-elements-textPrimary">تنظیمات</h2>
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           <Card className="bg-bolt-elements-background-depth-2 transition-colors hover:bg-bolt-elements-background-depth-3">
             <CardHeader>
               <div className="flex items-center mb-2">
-                <motion.div className="text-accent-500 mr-2" whileHover={{ scale: 1.1 }} whileTap={{ scale: 0.9 }}>
+                <motion.div className="text-accent-500 me-2" whileHover={{ scale: 1.1 }} whileTap={{ scale: 0.9 }}>
                   <div className="i-ph-download-duotone w-5 h-5" />
                 </motion.div>
                 <CardTitle className="text-lg group-hover:text-bolt-elements-item-contentAccent transition-colors">
-                  Export All Settings
+                  خروجی همه تنظیمات
                 </CardTitle>
               </div>
-              <CardDescription>Export all your settings to a JSON file.</CardDescription>
+              <CardDescription>خروجی گرفتن از تمام تنظیمات در قالب فایل JSON.</CardDescription>
             </CardHeader>
             <CardFooter>
               <motion.div whileHover={{ scale: 1.03 }} whileTap={{ scale: 0.97 }} className="w-full">
@@ -477,11 +480,11 @@ export function DataTab() {
                 >
                   {isExporting ? (
                     <>
-                      <div className="i-ph-spinner-gap-bold animate-spin w-4 h-4 mr-2" />
-                      Exporting...
+                      <div className="i-ph-spinner-gap-bold animate-spin w-4 h-4 me-2" />
+                      در حال خروجی گرفتن...
                     </>
                   ) : (
-                    'Export All'
+                    'خروجی همه'
                   )}
                 </Button>
               </motion.div>
@@ -491,14 +494,14 @@ export function DataTab() {
           <Card className="bg-bolt-elements-background-depth-2 transition-colors hover:bg-bolt-elements-background-depth-3">
             <CardHeader>
               <div className="flex items-center mb-2">
-                <motion.div className="text-accent-500 mr-2" whileHover={{ scale: 1.1 }} whileTap={{ scale: 0.9 }}>
+                <motion.div className="text-accent-500 me-2" whileHover={{ scale: 1.1 }} whileTap={{ scale: 0.9 }}>
                   <div className="i-ph:funnel-duotone w-5 h-5" />
                 </motion.div>
                 <CardTitle className="text-lg group-hover:text-bolt-elements-item-contentAccent transition-colors">
-                  Export Selected Settings
+                  خروجی تنظیمات انتخابی
                 </CardTitle>
               </div>
-              <CardDescription>Choose specific settings to export.</CardDescription>
+              <CardDescription>بخش‌های مشخصی از تنظیمات را برای خروجی انتخاب کنید.</CardDescription>
             </CardHeader>
             <CardFooter>
               <motion.div whileHover={{ scale: 1.03 }} whileTap={{ scale: 0.97 }} className="w-full">
@@ -514,11 +517,11 @@ export function DataTab() {
                 >
                   {isExporting ? (
                     <>
-                      <div className="i-ph-spinner-gap-bold animate-spin w-4 h-4 mr-2" />
-                      Exporting...
+                      <div className="i-ph-spinner-gap-bold animate-spin w-4 h-4 me-2" />
+                      در حال خروجی گرفتن...
                     </>
                   ) : (
-                    'Select Settings'
+                    'انتخاب تنظیمات'
                   )}
                 </Button>
               </motion.div>
@@ -528,14 +531,14 @@ export function DataTab() {
           <Card className="bg-bolt-elements-background-depth-2 transition-colors hover:bg-bolt-elements-background-depth-3">
             <CardHeader>
               <div className="flex items-center mb-2">
-                <motion.div className="text-accent-500 mr-2" whileHover={{ scale: 1.1 }} whileTap={{ scale: 0.9 }}>
+                <motion.div className="text-accent-500 me-2" whileHover={{ scale: 1.1 }} whileTap={{ scale: 0.9 }}>
                   <div className="i-ph-upload-duotone w-5 h-5" />
                 </motion.div>
                 <CardTitle className="text-lg group-hover:text-bolt-elements-item-contentAccent transition-colors">
-                  Import Settings
+                  ورود تنظیمات
                 </CardTitle>
               </div>
-              <CardDescription>Import settings from a JSON file.</CardDescription>
+              <CardDescription>وارد کردن تنظیمات از فایل JSON.</CardDescription>
             </CardHeader>
             <CardFooter>
               <motion.div whileHover={{ scale: 1.03 }} whileTap={{ scale: 0.97 }} className="w-full">
@@ -551,11 +554,11 @@ export function DataTab() {
                 >
                   {isImporting ? (
                     <>
-                      <div className="i-ph-spinner-gap-bold animate-spin w-4 h-4 mr-2" />
-                      Importing...
+                      <div className="i-ph-spinner-gap-bold animate-spin w-4 h-4 me-2" />
+                      در حال وارد کردن...
                     </>
                   ) : (
-                    'Import Settings'
+                    'ورود تنظیمات'
                   )}
                 </Button>
               </motion.div>
@@ -565,96 +568,98 @@ export function DataTab() {
       </div>
 
       {/* API Keys Section */}
-      <div>
-        <h2 className="text-xl font-semibold mb-4 text-bolt-elements-textPrimary">API Keys</h2>
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          <Card className="bg-bolt-elements-background-depth-2 transition-colors hover:bg-bolt-elements-background-depth-3">
-            <CardHeader>
-              <div className="flex items-center mb-2">
-                <motion.div className="text-accent-500 mr-2" whileHover={{ scale: 1.1 }} whileTap={{ scale: 0.9 }}>
-                  <div className="i-ph-file-text-duotone w-5 h-5" />
+      {auth.policy.canUsePersonalApiKeys && (
+        <div>
+          <h2 className="text-xl font-semibold mb-4 text-bolt-elements-textPrimary">کلیدهای API</h2>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            <Card className="bg-bolt-elements-background-depth-2 transition-colors hover:bg-bolt-elements-background-depth-3">
+              <CardHeader>
+                <div className="flex items-center mb-2">
+                  <motion.div className="text-accent-500 me-2" whileHover={{ scale: 1.1 }} whileTap={{ scale: 0.9 }}>
+                    <div className="i-ph-file-text-duotone w-5 h-5" />
+                  </motion.div>
+                  <CardTitle className="text-lg group-hover:text-bolt-elements-item-contentAccent transition-colors">
+                    دانلود فایل نمونه
+                  </CardTitle>
+                </div>
+                <CardDescription>دانلود فایل الگوی JSON برای کلیدهای API شما.</CardDescription>
+              </CardHeader>
+              <CardFooter>
+                <motion.div whileHover={{ scale: 1.03 }} whileTap={{ scale: 0.97 }} className="w-full">
+                  <Button
+                    onClick={handleDownloadTemplate}
+                    disabled={isDownloadingTemplate}
+                    variant="outline"
+                    size="sm"
+                    className={classNames(
+                      'hover:text-bolt-elements-item-contentAccent hover:border-bolt-elements-item-backgroundAccent hover:bg-bolt-elements-item-backgroundAccent transition-colors w-full justify-center',
+                      isDownloadingTemplate ? 'cursor-not-allowed' : '',
+                    )}
+                  >
+                    {isDownloadingTemplate ? (
+                      <>
+                        <div className="i-ph-spinner-gap-bold animate-spin w-4 h-4 me-2" />
+                        در حال دانلود...
+                      </>
+                    ) : (
+                      'دانلود الگو'
+                    )}
+                  </Button>
                 </motion.div>
-                <CardTitle className="text-lg group-hover:text-bolt-elements-item-contentAccent transition-colors">
-                  Download Template
-                </CardTitle>
-              </div>
-              <CardDescription>Download a template file for your API keys.</CardDescription>
-            </CardHeader>
-            <CardFooter>
-              <motion.div whileHover={{ scale: 1.03 }} whileTap={{ scale: 0.97 }} className="w-full">
-                <Button
-                  onClick={handleDownloadTemplate}
-                  disabled={isDownloadingTemplate}
-                  variant="outline"
-                  size="sm"
-                  className={classNames(
-                    'hover:text-bolt-elements-item-contentAccent hover:border-bolt-elements-item-backgroundAccent hover:bg-bolt-elements-item-backgroundAccent transition-colors w-full justify-center',
-                    isDownloadingTemplate ? 'cursor-not-allowed' : '',
-                  )}
-                >
-                  {isDownloadingTemplate ? (
-                    <>
-                      <div className="i-ph-spinner-gap-bold animate-spin w-4 h-4 mr-2" />
-                      Downloading...
-                    </>
-                  ) : (
-                    'Download'
-                  )}
-                </Button>
-              </motion.div>
-            </CardFooter>
-          </Card>
+              </CardFooter>
+            </Card>
 
-          <Card className="bg-bolt-elements-background-depth-2 transition-colors hover:bg-bolt-elements-background-depth-3">
-            <CardHeader>
-              <div className="flex items-center mb-2">
-                <motion.div className="text-accent-500 mr-2" whileHover={{ scale: 1.1 }} whileTap={{ scale: 0.9 }}>
-                  <div className="i-ph-upload-duotone w-5 h-5" />
+            <Card className="bg-bolt-elements-background-depth-2 transition-colors hover:bg-bolt-elements-background-depth-3">
+              <CardHeader>
+                <div className="flex items-center mb-2">
+                  <motion.div className="text-accent-500 me-2" whileHover={{ scale: 1.1 }} whileTap={{ scale: 0.9 }}>
+                    <div className="i-ph-upload-duotone w-5 h-5" />
+                  </motion.div>
+                  <CardTitle className="text-lg group-hover:text-bolt-elements-item-contentAccent transition-colors">
+                    ورود کلیدهای API
+                  </CardTitle>
+                </div>
+                <CardDescription>وارد کردن کلیدهای API از فایل JSON.</CardDescription>
+              </CardHeader>
+              <CardFooter>
+                <motion.div whileHover={{ scale: 1.03 }} whileTap={{ scale: 0.97 }} className="w-full">
+                  <Button
+                    onClick={() => apiKeyFileInputRef.current?.click()}
+                    disabled={isImportingKeys}
+                    variant="outline"
+                    size="sm"
+                    className={classNames(
+                      'hover:text-bolt-elements-item-contentAccent hover:border-bolt-elements-item-backgroundAccent hover:bg-bolt-elements-item-backgroundAccent transition-colors w-full justify-center',
+                      isImportingKeys ? 'cursor-not-allowed' : '',
+                    )}
+                  >
+                    {isImportingKeys ? (
+                      <>
+                        <div className="i-ph-spinner-gap-bold animate-spin w-4 h-4 me-2" />
+                        در حال وارد کردن...
+                      </>
+                    ) : (
+                      'ورود کلیدها'
+                    )}
+                  </Button>
                 </motion.div>
-                <CardTitle className="text-lg group-hover:text-bolt-elements-item-contentAccent transition-colors">
-                  Import API Keys
-                </CardTitle>
-              </div>
-              <CardDescription>Import API keys from a JSON file.</CardDescription>
-            </CardHeader>
-            <CardFooter>
-              <motion.div whileHover={{ scale: 1.03 }} whileTap={{ scale: 0.97 }} className="w-full">
-                <Button
-                  onClick={() => apiKeyFileInputRef.current?.click()}
-                  disabled={isImportingKeys}
-                  variant="outline"
-                  size="sm"
-                  className={classNames(
-                    'hover:text-bolt-elements-item-contentAccent hover:border-bolt-elements-item-backgroundAccent hover:bg-bolt-elements-item-backgroundAccent transition-colors w-full justify-center',
-                    isImportingKeys ? 'cursor-not-allowed' : '',
-                  )}
-                >
-                  {isImportingKeys ? (
-                    <>
-                      <div className="i-ph-spinner-gap-bold animate-spin w-4 h-4 mr-2" />
-                      Importing...
-                    </>
-                  ) : (
-                    'Import Keys'
-                  )}
-                </Button>
-              </motion.div>
-            </CardFooter>
-          </Card>
+              </CardFooter>
+            </Card>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Danger Section */}
       <div>
-        <h2 className="text-xl font-semibold mb-4 text-red-500 dark:text-red-400">Danger</h2>
+        <h2 className="text-xl font-semibold mb-4 text-red-500 dark:text-red-400">منطقه پرخطر</h2>
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           <Card className="border-red-500/30 bg-bolt-elements-background-depth-2">
             <CardHeader>
               <div className="flex items-center mb-2">
-                <div className="i-ph-trash-duotone w-5 h-5 text-red-500 dark:text-red-400 mr-2" />
-                <CardTitle className="text-lg">Delete All Chats</CardTitle>
+                <div className="i-ph-trash-duotone w-5 h-5 text-red-500 dark:text-red-400 me-2" />
+                <CardTitle className="text-lg">حذف همه گفتگوها</CardTitle>
               </div>
-              <CardDescription>Permanently delete all your chat history.</CardDescription>
+              <CardDescription>حذف دائمی تمام تاریخچه گفتگوهای شما.</CardDescription>
             </CardHeader>
             <CardFooter>
               <Button
@@ -664,7 +669,7 @@ export function DataTab() {
                 size="sm"
                 className="w-full justify-center"
               >
-                {isDeleting ? 'Deleting...' : 'Delete All Chats'}
+                {isDeleting ? 'در حال حذف...' : 'حذف همه گفتگوها'}
               </Button>
             </CardFooter>
           </Card>
@@ -672,10 +677,10 @@ export function DataTab() {
           <Card className="border-red-500/30 bg-bolt-elements-background-depth-2">
             <CardHeader>
               <div className="flex items-center mb-2">
-                <div className="i-ph-arrow-counter-clockwise-duotone w-5 h-5 text-red-500 dark:text-red-400 mr-2" />
-                <CardTitle className="text-lg">Reset All Settings</CardTitle>
+                <div className="i-ph-arrow-counter-clockwise-duotone w-5 h-5 text-red-500 dark:text-red-400 me-2" />
+                <CardTitle className="text-lg">بازنشانی همه تنظیمات</CardTitle>
               </div>
-              <CardDescription>Restore all settings to their default values.</CardDescription>
+              <CardDescription>بازگردانی همه تنظیمات به مقادیر پیش‌فرض.</CardDescription>
             </CardHeader>
             <CardFooter>
               <Button
@@ -685,32 +690,34 @@ export function DataTab() {
                 size="sm"
                 className="w-full justify-center"
               >
-                {isResetting ? 'Resetting...' : 'Reset All Settings'}
+                {isResetting ? 'در حال بازنشانی...' : 'بازنشانی همه تنظیمات'}
               </Button>
             </CardFooter>
           </Card>
 
-          <Card className="border-red-500/30 bg-bolt-elements-background-depth-2">
-            <CardHeader>
-              <div className="flex items-center mb-2">
-                <div className="i-ph-key-duotone w-5 h-5 text-red-500 dark:text-red-400 mr-2" />
-                <CardTitle className="text-lg">Delete All API Keys</CardTitle>
-              </div>
-              <CardDescription>
-                Remove API keys saved in this browser. Environment keys are not affected.
-              </CardDescription>
-            </CardHeader>
-            <CardFooter>
-              <Button
-                onClick={() => setShowDeleteAPIKeysConfirm(true)}
-                variant="destructive"
-                size="sm"
-                className="w-full justify-center"
-              >
-                Delete All API Keys
-              </Button>
-            </CardFooter>
-          </Card>
+          {auth.policy.canUsePersonalApiKeys && (
+            <Card className="border-red-500/30 bg-bolt-elements-background-depth-2">
+              <CardHeader>
+                <div className="flex items-center mb-2">
+                  <div className="i-ph-key-duotone w-5 h-5 text-red-500 dark:text-red-400 me-2" />
+                  <CardTitle className="text-lg">حذف همه کلیدهای API</CardTitle>
+                </div>
+                <CardDescription>
+                  حذف کلیدهای API ذخیره‌شده در این مرورگر. کلیدهای محیط سرور تغییر نمی‌کنند.
+                </CardDescription>
+              </CardHeader>
+              <CardFooter>
+                <Button
+                  onClick={() => setShowDeleteAPIKeysConfirm(true)}
+                  variant="destructive"
+                  size="sm"
+                  className="w-full justify-center"
+                >
+                  حذف همه کلیدهای API
+                </Button>
+              </CardFooter>
+            </Card>
+          )}
         </div>
       </div>
     </div>

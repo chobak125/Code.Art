@@ -1,16 +1,10 @@
-import { cloudflare } from '@cloudflare/vite-plugin';
 import { reactRouter } from '@react-router/dev/vite';
 import * as dotenv from 'dotenv';
 import UnoCSS from 'unocss/vite';
 import { defineConfig, type ViteDevServer } from 'vite';
 import { optimizeCssModules } from 'vite-plugin-optimize-css-modules';
+import { attachRuntimeWebSocketGateway, handlePreviewHttpRequest } from './server/runtime-gateway.mjs';
 import { browserPolyfills } from './scripts/vite/browser-polyfills.ts';
-
-/*
- * Prevent miniflare from making an external network request to workers.cloudflare.com
- * for Request.cf during local dev, which causes 3-second TimeoutError warnings.
- */
-process.env.CLOUDFLARE_CF_FETCH_ENABLED ??= 'false';
 
 // Load environment variables without duplicate loading or console noise
 dotenv.config({ path: ['.env.local', '.env'], quiet: true });
@@ -19,15 +13,15 @@ export default defineConfig((config) => {
   return {
     define: {
       'process.env.NODE_ENV': JSON.stringify(process.env.NODE_ENV),
-
-      // Ensure process.cwd is defined as a function for path-browserify compatibility
-      'process.cwd': '() => "/"',
     },
     resolve: {
       tsconfigPaths: true,
     },
     build: {
       target: 'esnext',
+    },
+    ssr: {
+      external: ['pg', 'pg-native', 'ws', 'node:path', 'path'],
     },
     optimizeDeps: {
       include: [
@@ -142,6 +136,10 @@ export default defineConfig((config) => {
     },
     environments: {
       client: {
+        define: {
+          // Ensure process.cwd is defined as a function for path-browserify compatibility in browser only
+          'process.cwd': '() => "/"',
+        },
         /*
          * React Router reads `build/client/.vite/manifest.json` while bundling the
          * server build. Under `@cloudflare/vite-plugin` the server build runs in
@@ -171,10 +169,10 @@ export default defineConfig((config) => {
        * package is CommonJS and exposes no named `Buffer` export.
        */
       browserPolyfills(),
-      config.mode !== 'test' && cloudflare({ viteEnvironment: { name: 'ssr' } }),
       config.mode !== 'test' && reactRouter(),
       UnoCSS(),
       chrome129IssuePlugin(),
+      dockerRuntimeGatewayPlugin(),
       config.mode === 'production' && optimizeCssModules({ apply: 'build' }),
     ],
     envPrefix: [
@@ -221,6 +219,30 @@ function chrome129IssuePlugin() {
         }
 
         next();
+      });
+    },
+  };
+}
+
+function dockerRuntimeGatewayPlugin() {
+  return {
+    name: 'dockerRuntimeGatewayPlugin',
+    configureServer(server: ViteDevServer) {
+      if (server.httpServer) {
+        attachRuntimeWebSocketGateway(server.httpServer, process.env);
+      }
+
+      server.middlewares.use((req, res, next) => {
+        if (!req.url?.startsWith('/preview/')) {
+          next();
+          return;
+        }
+
+        void handlePreviewHttpRequest(req, res, process.env).then((handled) => {
+          if (!handled) {
+            next();
+          }
+        });
       });
     },
   };

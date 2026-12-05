@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { isConnectorEnabledInPlatform } from '~/config/platform';
 import type { MCPConfig, MCPServerTools } from '~/lib/services/mcpService';
 
 const MCP_SETTINGS_KEY = 'mcp_settings';
@@ -68,10 +69,18 @@ export const useMCPStore = create<Store & Actions>((set, get) => ({
         try {
           const savedSettings = JSON.parse(savedConfig) as Partial<MCPSettings>;
 
+          const mergedConnectors = { ...defaultSettings.connectorEnabled, ...savedSettings.connectorEnabled };
+
+          for (const id of Object.keys(mergedConnectors) as ConnectorId[]) {
+            if (!isConnectorEnabledInPlatform(id)) {
+              mergedConnectors[id] = false;
+            }
+          }
+
           const settings = {
             ...defaultSettings,
             ...savedSettings,
-            connectorEnabled: { ...defaultSettings.connectorEnabled, ...savedSettings.connectorEnabled },
+            connectorEnabled: mergedConnectors,
             toolEnabled: { ...defaultSettings.toolEnabled, ...savedSettings.toolEnabled },
           };
 

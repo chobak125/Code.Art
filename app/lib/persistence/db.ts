@@ -1,7 +1,19 @@
 import type { UIMessage } from 'ai';
 import { migrateLegacyMessages } from './messageMigration';
+import {
+  serverCreateChatWithNextId,
+  serverDeleteChat,
+  serverDuplicateChat,
+  serverForkChat,
+  serverGetAllChats,
+  serverGetChatWithSnapshot,
+  serverSetMessages,
+  serverSetSnapshot,
+  serverUpdateChatDescription,
+} from './serverPersistence';
 import type { Snapshot } from './types'; // Import Snapshot type
 import type { ChatHistoryItem } from './useChatHistory';
+import { ensureAuthSessionLoaded, isServerPersistenceActive } from '~/lib/stores/auth';
 import { createScopedLogger } from '~/utils/logger';
 
 export interface IChatMetadata {
@@ -53,6 +65,13 @@ export async function openDatabase(): Promise<IDBDatabase | undefined> {
 }
 
 export async function getAll(db: IDBDatabase): Promise<ChatHistoryItem[]> {
+  await ensureAuthSessionLoaded();
+
+  if (isServerPersistenceActive()) {
+    const serverChats = await serverGetAllChats();
+    return serverChats.map(migrateChatMessages);
+  }
+
   return new Promise((resolve, reject) => {
     const transaction = db.transaction('chats', 'readonly');
     const store = transaction.objectStore('chats');
@@ -93,7 +112,19 @@ export async function setMessages(
   timestamp?: string,
   metadata?: IChatMetadata,
 ): Promise<void> {
-  return new Promise((resolve, reject) => {
+  await ensureAuthSessionLoaded();
+
+  if (isServerPersistenceActive()) {
+    if (timestamp && isNaN(Date.parse(timestamp))) {
+      throw new Error('Invalid timestamp');
+    }
+
+    await serverSetMessages(id, messages, urlId, description, timestamp, metadata);
+
+    return;
+  }
+
+  await new Promise<void>((resolve, reject) => {
     const transaction = db.transaction('chats', 'readwrite');
     const store = transaction.objectStore('chats');
 
@@ -133,6 +164,13 @@ export async function getMessagesByUrlId(db: IDBDatabase, id: string): Promise<C
  * `annotations` and any unknown fields from the original record.
  */
 export async function getMessagesByUrlIdRaw(db: IDBDatabase, id: string): Promise<ChatHistoryItem> {
+  await ensureAuthSessionLoaded();
+
+  if (isServerPersistenceActive()) {
+    const chat = await serverGetChatWithSnapshot(id);
+    return chat as unknown as ChatHistoryItem;
+  }
+
   return new Promise((resolve, reject) => {
     const transaction = db.transaction('chats', 'readonly');
     const store = transaction.objectStore('chats');
@@ -149,6 +187,13 @@ export async function getMessagesById(db: IDBDatabase, id: string): Promise<Chat
 }
 
 export async function getMessagesByIdRaw(db: IDBDatabase, id: string): Promise<ChatHistoryItem> {
+  await ensureAuthSessionLoaded();
+
+  if (isServerPersistenceActive()) {
+    const chat = await serverGetChatWithSnapshot(id);
+    return chat as unknown as ChatHistoryItem;
+  }
+
   return new Promise((resolve, reject) => {
     const transaction = db.transaction('chats', 'readonly');
     const store = transaction.objectStore('chats');
@@ -160,7 +205,14 @@ export async function getMessagesByIdRaw(db: IDBDatabase, id: string): Promise<C
 }
 
 export async function deleteById(db: IDBDatabase, id: string): Promise<void> {
-  return new Promise((resolve, reject) => {
+  await ensureAuthSessionLoaded();
+
+  if (isServerPersistenceActive()) {
+    await serverDeleteChat(id);
+    return;
+  }
+
+  await new Promise<void>((resolve, reject) => {
     const transaction = db.transaction(['chats', 'snapshots'], 'readwrite'); // Add snapshots store to transaction
     const chatStore = transaction.objectStore('chats');
     const snapshotStore = transaction.objectStore('snapshots');
@@ -217,6 +269,12 @@ export async function createChatWithNextId(
   metadata?: IChatMetadata,
   ensureUrlId = false,
 ): Promise<{ id: string; urlId?: string }> {
+  await ensureAuthSessionLoaded();
+
+  if (isServerPersistenceActive()) {
+    return serverCreateChatWithNextId(messages, urlId, description, metadata, ensureUrlId);
+  }
+
   return new Promise((resolve, reject) => {
     const transaction = db.transaction('chats', 'readwrite');
     const store = transaction.objectStore('chats');
@@ -349,6 +407,12 @@ async function getUrlIds(db: IDBDatabase): Promise<string[]> {
 }
 
 export async function forkChat(db: IDBDatabase, chatId: string, messageId: string): Promise<string> {
+  await ensureAuthSessionLoaded();
+
+  if (isServerPersistenceActive()) {
+    return serverForkChat(chatId, messageId);
+  }
+
   const chat = await getMessagesByIdRaw(db, chatId);
 
   if (!chat) {
@@ -369,6 +433,12 @@ export async function forkChat(db: IDBDatabase, chatId: string, messageId: strin
 }
 
 export async function duplicateChat(db: IDBDatabase, id: string): Promise<string> {
+  await ensureAuthSessionLoaded();
+
+  if (isServerPersistenceActive()) {
+    return serverDuplicateChat(id);
+  }
+
   const chat = await getMessagesByIdRaw(db, id);
 
   if (!chat) {
@@ -390,6 +460,18 @@ export async function createChatFromMessages(
 }
 
 export async function updateChatDescription(db: IDBDatabase, id: string, description: string): Promise<void> {
+  await ensureAuthSessionLoaded();
+
+  if (isServerPersistenceActive()) {
+    if (!description.trim()) {
+      throw new Error('عنوان گفتگو نمی‌تواند خالی باشد');
+    }
+
+    await serverUpdateChatDescription(id, description);
+
+    return;
+  }
+
   const chat = await getMessagesByIdRaw(db, id);
 
   if (!chat) {
@@ -418,6 +500,13 @@ export async function updateChatMetadata(
 }
 
 export async function getSnapshot(db: IDBDatabase, chatId: string): Promise<Snapshot | undefined> {
+  await ensureAuthSessionLoaded();
+
+  if (isServerPersistenceActive()) {
+    const chat = await serverGetChatWithSnapshot(chatId);
+    return chat?.snapshot;
+  }
+
   return new Promise((resolve, reject) => {
     const transaction = db.transaction('snapshots', 'readonly');
     const store = transaction.objectStore('snapshots');
@@ -429,7 +518,14 @@ export async function getSnapshot(db: IDBDatabase, chatId: string): Promise<Snap
 }
 
 export async function setSnapshot(db: IDBDatabase, chatId: string, snapshot: Snapshot): Promise<void> {
-  return new Promise((resolve, reject) => {
+  await ensureAuthSessionLoaded();
+
+  if (isServerPersistenceActive()) {
+    await serverSetSnapshot(chatId, snapshot);
+    return;
+  }
+
+  await new Promise<void>((resolve, reject) => {
     const transaction = db.transaction('snapshots', 'readwrite');
     const store = transaction.objectStore('snapshots');
     const request = store.put({ chatId, snapshot });

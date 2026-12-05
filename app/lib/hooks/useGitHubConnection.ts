@@ -76,7 +76,7 @@ export function useGitHubConnection(): UseGitHubConnectionReturn {
         headers: {
           Accept: 'application/vnd.github.v3+json',
           Authorization: `${connection.tokenType === 'classic' ? 'token' : 'Bearer'} ${connection.token}`,
-          'User-Agent': 'Bolt.diy',
+          'User-Agent': 'CodeArt',
         },
       });
 
@@ -102,7 +102,7 @@ export function useGitHubConnection(): UseGitHubConnectionReturn {
 
     if (!token.trim()) {
       console.log('Token validation failed - empty token');
-      setError('Token is required');
+      setError('توکن الزامی است');
 
       return;
     }
@@ -119,14 +119,14 @@ export function useGitHubConnection(): UseGitHubConnectionReturn {
         headers: {
           Accept: 'application/vnd.github.v3+json',
           Authorization: `${tokenType === 'classic' ? 'token' : 'Bearer'} ${token}`,
-          'User-Agent': 'Bolt.diy',
+          'User-Agent': 'CodeArt',
         },
       });
 
       console.log('GitHub API response status:', response.status, response.statusText);
 
       if (!response.ok) {
-        throw new Error(`Authentication failed: ${response.status} ${response.statusText}`);
+        throw new Error(`احراز هویت ناموفق بود: ${response.status} ${response.statusText}`);
       }
 
       const userData = (await response.json()) as GitHubUserResponse;
@@ -152,14 +152,14 @@ export function useGitHubConnection(): UseGitHubConnectionReturn {
       // Update the store
       updateGitHubConnection(connectionData);
 
-      toast.success(`Connected to GitHub as ${userData.login}`);
+      toast.success(`اتصال به گیت‌هاب با نام کاربری ${userData.login} برقرار شد`);
     } catch (error) {
       console.error('Failed to connect to GitHub:', error);
 
-      const errorMessage = error instanceof Error ? error.message : 'Failed to connect to GitHub';
+      const errorMessage = error instanceof Error ? error.message : 'اتصال به گیت‌هاب ناموفق بود';
 
       setError(errorMessage);
-      toast.error(`Failed to connect: ${errorMessage}`);
+      toast.error(`اتصال ناموفق بود: ${errorMessage}`);
       throw error;
     } finally {
       isConnecting.set(false);
@@ -183,12 +183,12 @@ export function useGitHubConnection(): UseGitHubConnectionReturn {
     });
 
     setError(null);
-    toast.success('Disconnected from GitHub');
+    toast.success('اتصال گیت‌هاب قطع شد');
   }, []);
 
   const refreshConnection = useCallback(async () => {
     if (!connection?.token) {
-      throw new Error('No connection to refresh');
+      throw new Error('اتصالی برای بروزرسانی وجود ندارد');
     }
 
     setIsLoading(true);
@@ -198,7 +198,7 @@ export function useGitHubConnection(): UseGitHubConnectionReturn {
       await refreshConnectionData(connection);
     } catch (error) {
       console.error('Error refreshing connection:', error);
-      setError('Failed to refresh connection');
+      setError('بروزرسانی اتصال ناموفق بود');
       throw error;
     } finally {
       setIsLoading(false);
@@ -224,7 +224,7 @@ export function useGitHubConnection(): UseGitHubConnectionReturn {
         headers: {
           Accept: 'application/vnd.github.v3+json',
           Authorization: `${connection.tokenType === 'classic' ? 'token' : 'Bearer'} ${connection.token}`,
-          'User-Agent': 'Bolt.diy',
+          'User-Agent': 'CodeArt',
         },
       });
 

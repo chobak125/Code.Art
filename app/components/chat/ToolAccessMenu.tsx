@@ -3,8 +3,8 @@ import { useToolAccessStore, type ToolAccessMode } from '~/lib/stores/toolAccess
 import { classNames } from '~/utils/classNames';
 
 const MODES: Array<{ id: ToolAccessMode; label: string; description: string }> = [
-  { id: 'ask-for-all', label: 'Ask For All', description: 'Ask before running each tool' },
-  { id: 'full-access', label: 'Full Access', description: 'Run tools without asking each time' },
+  { id: 'ask-for-all', label: 'تایید مرحله‌به‌مرحله', description: 'پیش از اجرای هر ابزار از شما اجازه می‌گیرد' },
+  { id: 'full-access', label: 'دسترسی کامل', description: 'اجرای خودکار ابزارها بدون پرسش مجدد' },
 ];
 
 export function ToolAccessMenu() {
@@ -17,8 +17,8 @@ export function ToolAccessMenu() {
       <DropdownMenu.Trigger asChild>
         <button
           type="button"
-          title="Choose tool access mode"
-          aria-label={`Tool access: ${selectedMode.label}`}
+          title="تنظیم سطح دسترسی ابزارها"
+          aria-label={`دسترسی ابزارها: ${selectedMode.label}`}
           className={classNames(
             'inline-flex items-center gap-1 rounded-md border border-bolt-elements-borderColor bg-bolt-elements-background-depth-3 px-2 py-1 text-xs transition-colors',
             'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bolt-elements-focus',

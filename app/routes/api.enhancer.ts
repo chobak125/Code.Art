@@ -3,8 +3,8 @@ import type { ActionFunctionArgs } from 'react-router';
 import { toApiErrorResponse, toMissingCredentialError } from '~/lib/.server/api/errors';
 import { readJsonBody } from '~/lib/.server/api/read-body';
 import { REQUEST_LIMITS, enhancerRequestSchema, parseBody } from '~/lib/.server/api/schemas';
+import { prepareGuardedLlmExecution } from '~/lib/.server/billing/request-guard';
 import { streamText } from '~/lib/.server/llm/stream-text';
-import { getApiKeysFromCookie, getProviderSettingsFromCookie } from '~/lib/api/cookies';
 import { createMessage } from '~/lib/persistence/messageMigration';
 import { stripIndents } from '~/utils/stripIndent';
 
@@ -30,9 +30,20 @@ async function enhancerAction({ context, request }: ActionFunctionArgs) {
   const { message, model } = body;
   const providerName = body.provider.name;
 
-  const cookieHeader = request.headers.get('Cookie');
-  const apiKeys = getApiKeysFromCookie(cookieHeader);
-  const providerSettings = getProviderSettingsFromCookie(cookieHeader);
+  const guard = await prepareGuardedLlmExecution({
+    request,
+    env: context.cloudflare?.env as any,
+    provider: providerName,
+    model,
+    estimatedPromptChars: message.length,
+    maxSteps: 1,
+  });
+
+  if (guard instanceof Response) {
+    return guard;
+  }
+
+  const { apiKeys, providerSettings } = guard;
 
   try {
     const result = await streamText({
@@ -77,6 +88,13 @@ async function enhancerAction({ context, request }: ActionFunctionArgs) {
       options: {
         system:
           'You are a senior software principal architect, you should help the user analyse the user query and enrich it with the necessary context and constraints to make it more specific, actionable, and effective. You should also ensure that the prompt is self-contained and uses professional language. Your response should ONLY contain the enhanced prompt text. Do not include any explanations, metadata, or wrapper tags.',
+        onFinish: async (resp) => {
+          await guard.settle({
+            promptTokens: Number((resp.usage as any)?.inputTokens || 0),
+            completionTokens: Number((resp.usage as any)?.outputTokens || 0),
+            totalTokens: Number(resp.usage?.totalTokens || 0),
+          });
+        },
 
         /*
          * onError: (event) => {
@@ -99,6 +117,8 @@ async function enhancerAction({ context, request }: ActionFunctionArgs) {
       },
     });
   } catch (error: unknown) {
+    await guard.settle({ promptTokens: 0, completionTokens: 0, totalTokens: 0, failed: true });
+
     if (error instanceof Error && error.message?.includes('API key')) {
       return toApiErrorResponse(toMissingCredentialError(providerName, error.message));
     }

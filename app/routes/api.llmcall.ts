@@ -10,10 +10,10 @@ import {
 } from '~/lib/.server/api/errors';
 import { readJsonBody } from '~/lib/.server/api/read-body';
 import { REQUEST_LIMITS, asProviderInfo, llmCallRequestSchema, parseBody } from '~/lib/.server/api/schemas';
+import { prepareGuardedLlmExecution } from '~/lib/.server/billing/request-guard';
 import { MAX_TOKENS, PROVIDER_COMPLETION_LIMITS, isReasoningModel } from '~/lib/.server/llm/constants';
 import { toLlmCallResponse } from '~/lib/.server/llm/llmcall-response';
 import { streamText } from '~/lib/.server/llm/stream-text';
-import { getApiKeysFromCookie, getProviderSettingsFromCookie } from '~/lib/api/cookies';
 import { LLMManager } from '~/lib/modules/llm/manager';
 import type { ModelInfo } from '~/lib/modules/llm/types';
 import { createMessage } from '~/lib/persistence/messageMigration';
@@ -99,15 +99,33 @@ async function llmCallAction({ context, request }: ActionFunctionArgs) {
   const provider = asProviderInfo(body.provider);
   const { name: providerName } = provider;
 
-  const cookieHeader = request.headers.get('Cookie');
-  const apiKeys = getApiKeysFromCookie(cookieHeader);
-  const providerSettings = getProviderSettingsFromCookie(cookieHeader);
+  const guard = await prepareGuardedLlmExecution({
+    request,
+    env: context.cloudflare?.env as any,
+    provider: providerName,
+    model,
+    estimatedPromptChars: (system?.length || 0) + (message?.length || 0),
+    maxSteps: 1,
+  });
+
+  if (guard instanceof Response) {
+    return guard;
+  }
+
+  const { apiKeys, providerSettings } = guard;
 
   if (streamOutput) {
     try {
       const result = await streamText({
         options: {
           system,
+          onFinish: async (resp) => {
+            await guard.settle({
+              promptTokens: Number((resp.usage as any)?.inputTokens || 0),
+              completionTokens: Number((resp.usage as any)?.outputTokens || 0),
+              totalTokens: Number(resp.usage?.totalTokens || 0),
+            });
+          },
         },
         messages: [
           /*
@@ -131,6 +149,8 @@ async function llmCallAction({ context, request }: ActionFunctionArgs) {
         },
       });
     } catch (error: unknown) {
+      await guard.settle({ promptTokens: 0, completionTokens: 0, totalTokens: 0, failed: true });
+
       if (isTokenLimitFailure(error)) {
         return toApiErrorResponse(toTokenLimitError(providerName));
       }
@@ -238,6 +258,12 @@ async function llmCallAction({ context, request }: ActionFunctionArgs) {
       const result = await generateText(finalParams);
       logger.info(`Generated response`);
 
+      await guard.settle({
+        promptTokens: Number((result.usage as any)?.inputTokens || 0),
+        completionTokens: Number((result.usage as any)?.outputTokens || 0),
+        totalTokens: Number(result.usage?.totalTokens || 0),
+      });
+
       return new Response(JSON.stringify(toLlmCallResponse(result)), {
         status: 200,
         headers: {
@@ -245,6 +271,8 @@ async function llmCallAction({ context, request }: ActionFunctionArgs) {
         },
       });
     } catch (error: unknown) {
+      await guard.settle({ promptTokens: 0, completionTokens: 0, totalTokens: 0, failed: true });
+
       /*
        * Token-limit failures are the user's call to make, not a server fault, so
        * they get an actionable 400 rather than falling through to a 500 whose

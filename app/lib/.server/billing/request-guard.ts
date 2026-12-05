@@ -1,0 +1,182 @@
+import { BillingError, type CreditReservation, reserveCreditsForRequest, settleCreditReservation } from './credits';
+import { estimateReservationCredits } from './pricing';
+import { resolvePlatformPolicy } from '~/lib/.server/auth/platform-policy';
+import { getSessionFromRequest } from '~/lib/.server/auth/session';
+import type { RuntimeEnv } from '~/lib/.server/db/client';
+import type { BilledMode } from '~/lib/.server/db/types';
+import { getApiKeysFromCookie, getProviderSettingsFromCookie } from '~/lib/api/cookies';
+import { createScopedLogger } from '~/utils/logger';
+
+const logger = createScopedLogger('billing.guard');
+
+export interface PreparedLlmExecution {
+  apiKeys: Record<string, string>;
+  providerSettings: Record<string, any>;
+  canUsePersonalApiKeys: boolean;
+  billedMode: BilledMode;
+  userId?: string;
+  userRole?: 'user' | 'admin';
+  settle: (usage: {
+    promptTokens: number;
+    completionTokens: number;
+    totalTokens?: number;
+    failed?: boolean;
+  }) => Promise<number | undefined>;
+}
+
+export async function resolveEffectiveApiKeysForRequest(
+  request: Request,
+  env?: RuntimeEnv,
+): Promise<{
+  apiKeys: Record<string, string>;
+  providerSettings: Record<string, any>;
+  canUsePersonalApiKeys: boolean;
+}> {
+  const cookieHeader = request.headers.get('Cookie');
+  const rawApiKeys = getApiKeysFromCookie(cookieHeader);
+  const providerSettings = getProviderSettingsFromCookie(cookieHeader);
+
+  const session = await getSessionFromRequest(request, env);
+  const policy = resolvePlatformPolicy(session, request, env);
+
+  return {
+    apiKeys: policy.canUsePersonalApiKeys ? rawApiKeys : {},
+    providerSettings,
+    canUsePersonalApiKeys: policy.canUsePersonalApiKeys,
+  };
+}
+
+export async function prepareGuardedLlmExecution(input: {
+  request: Request;
+  env?: RuntimeEnv;
+  provider: string;
+  model: string;
+  chatId?: string | null;
+  estimatedPromptChars?: number;
+  maxSteps?: number;
+}): Promise<PreparedLlmExecution | Response> {
+  const cookieHeader = input.request.headers.get('Cookie');
+  const rawApiKeys = getApiKeysFromCookie(cookieHeader);
+  const providerSettings = getProviderSettingsFromCookie(cookieHeader);
+
+  const session = await getSessionFromRequest(input.request, input.env);
+  const policy = resolvePlatformPolicy(session, input.request, input.env);
+  const effectiveApiKeys = policy.canUsePersonalApiKeys ? rawApiKeys : {};
+
+  if (!policy.billingEnforced) {
+    return {
+      apiKeys: effectiveApiKeys,
+      providerSettings,
+      canUsePersonalApiKeys: policy.canUsePersonalApiKeys,
+      billedMode: 'open',
+      settle: async () => undefined,
+    };
+  }
+
+  if (!session) {
+    return Response.json(
+      {
+        error: true,
+        code: 'unauthorized',
+        statusCode: 401,
+        isRetryable: false,
+        provider: input.provider || 'unknown',
+        message: 'برای استفاده از دستیار هوش مصنوعی، ابتدا وارد حساب کاربری خود شوید یا ثبت‌نام کنید.',
+      },
+      { status: 401 },
+    );
+  }
+
+  const hasPersonalKeyForProvider = Boolean(
+    policy.canUsePersonalApiKeys && input.provider && rawApiKeys?.[input.provider]?.trim(),
+  );
+
+  let billedMode: BilledMode = 'credits';
+
+  if (session.user.role === 'admin') {
+    billedMode = 'admin_exempt';
+  } else if (hasPersonalKeyForProvider) {
+    billedMode = 'byok';
+  }
+
+  let reservation: CreditReservation;
+
+  try {
+    reservation = await reserveCreditsForRequest(
+      {
+        userId: session.user.id,
+        estimatedCredits: estimateReservationCredits({
+          provider: input.provider,
+          model: input.model,
+          estimatedPromptChars: input.estimatedPromptChars,
+          maxSteps: input.maxSteps,
+        }),
+        billedMode,
+        description: `رزرو اعتبار برای مدل ${input.model}`,
+      },
+      input.env,
+    );
+  } catch (error) {
+    if (error instanceof BillingError) {
+      return Response.json(
+        {
+          error: true,
+          code: error.code,
+          statusCode: error.status,
+          isRetryable: false,
+          provider: input.provider || 'unknown',
+          message: error.message,
+        },
+        { status: error.status },
+      );
+    }
+
+    throw error;
+  }
+
+  let settled = false;
+
+  const settle = async (usage: {
+    promptTokens: number;
+    completionTokens: number;
+    totalTokens?: number;
+    failed?: boolean;
+  }): Promise<number | undefined> => {
+    if (settled) {
+      return undefined;
+    }
+
+    settled = true;
+
+    try {
+      const result = await settleCreditReservation(
+        {
+          reservation,
+          chatId: input.chatId ?? null,
+          provider: input.provider,
+          model: input.model,
+          promptTokens: usage.promptTokens,
+          completionTokens: usage.completionTokens,
+          totalTokens: usage.totalTokens,
+          failed: usage.failed,
+        },
+        input.env,
+      );
+
+      return result.balanceAfterSettle;
+    } catch (error) {
+      logger.error('Failed to settle credit reservation:', error);
+      return undefined;
+    }
+  };
+
+  return {
+    apiKeys: effectiveApiKeys,
+    providerSettings,
+    canUsePersonalApiKeys: policy.canUsePersonalApiKeys,
+    billedMode: reservation.billedMode,
+    userId: session.user.id,
+    userRole: session.user.role,
+    settle,
+  };
+}

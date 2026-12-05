@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import type { ActionFunctionArgs } from 'react-router';
+import { disabledCloudRouteResponse, isConnectorEnabledInPlatform } from '~/config/platform';
 import type { NetlifySiteInfo } from '~/types/netlify';
 
 interface DeployRequestBody {
@@ -26,6 +27,10 @@ async function readNetlifyError(response: Response) {
 }
 
 export async function action({ request }: ActionFunctionArgs) {
+  if (!isConnectorEnabledInPlatform('netlify')) {
+    return disabledCloudRouteResponse('Netlify');
+  }
+
   try {
     const { siteId, files, token, chatId } = (await request.json()) as DeployRequestBody & { token: string };
 
@@ -38,7 +43,7 @@ export async function action({ request }: ActionFunctionArgs) {
 
     // If no siteId provided, create a new site
     if (!targetSiteId) {
-      const siteName = `bolt-diy-${chatId}-${Date.now()}`;
+      const siteName = `codeart-${chatId}-${Date.now()}`;
 
       const createSiteResponse = await fetch('https://api.netlify.com/api/v1/sites', {
         method: 'POST',
@@ -92,7 +97,7 @@ export async function action({ request }: ActionFunctionArgs) {
 
       // If no siteId provided or site doesn't exist, create a new site
       if (!targetSiteId) {
-        const siteName = `bolt-diy-${chatId}-${Date.now()}`;
+        const siteName = `codeart-${chatId}-${Date.now()}`;
 
         const createSiteResponse = await fetch('https://api.netlify.com/api/v1/sites', {
           method: 'POST',

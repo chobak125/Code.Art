@@ -1,4 +1,4 @@
-owner: stackblitz-labs
-repo: bolt.diy
-provider: github
-private: false
+owner: codeart-ai
+repo: codeart-desktop
+provider: generic
+url: https://codeart.local/releases

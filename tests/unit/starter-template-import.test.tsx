@@ -50,7 +50,7 @@ describe('homepage starter project import', () => {
 
   it('routes the homepage icon to template creation instead of Git cloning', () => {
     render(<StarterTemplates />);
-    expect(screen.getByRole('link', { name: 'Start a blank React app' }).getAttribute('href')).toBe(
+    expect(screen.getByRole('link', { name: 'شروع پروژه خالی با React' }).getAttribute('href')).toBe(
       '/starter?template=Vite%20React',
     );
   });
@@ -58,10 +58,10 @@ describe('homepage starter project import', () => {
   it('persists template files and setup actions before navigating to a new project', async () => {
     render(<StarterTemplateImport />);
     await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith('/chat/react-starter', { replace: true }));
-    expect(mocks.getTemplates).toHaveBeenCalledWith('Vite React', 'React starter', expect.any(AbortSignal));
+    expect(mocks.getTemplates).toHaveBeenCalledWith('Vite React', 'قالب React', expect.any(AbortSignal));
     const [database, title, messages] = mocks.createChatFromMessages.mock.calls[0];
     expect(database).toBe(mocks.db);
-    expect(title).toBe('React starter');
+    expect(title).toBe('قالب React');
     expect(messages[0].role).toBe('user');
     expect(messages[1].parts[0].text).toContain('filePath="package.json"');
     expect(messages[1].parts[0].text).toContain('type="start"');
@@ -73,7 +73,7 @@ describe('homepage starter project import', () => {
     await screen.findByRole('alert');
     expect(screen.getByRole('alert').textContent).toBe('Template fetch failed');
     expect(mocks.createChatFromMessages).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'تلاش مجدد' }));
     await waitFor(() => expect(mocks.navigate).toHaveBeenCalled());
     expect(mocks.createChatFromMessages).toHaveBeenCalledTimes(1);
   });
@@ -97,8 +97,8 @@ describe('homepage starter project import', () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(60_000);
     });
-    expect(screen.getByRole('alert').textContent).toContain('timed out');
-    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toContain('زمان بارگذاری قالب شروع به پایان رسید');
+    expect(screen.getByRole('button', { name: 'تلاش مجدد' })).toBeTruthy();
     expect(mocks.createChatFromMessages).not.toHaveBeenCalled();
   });
 
@@ -122,7 +122,7 @@ describe('homepage starter project import', () => {
   it('rejects an unknown starter without fetching or creating a project', async () => {
     mocks.searchParams = new URLSearchParams('template=unknown');
     render(<StarterTemplateImport />);
-    expect((await screen.findByRole('alert')).textContent).toContain('Choose a starter template');
+    expect((await screen.findByRole('alert')).textContent).toContain('یک قالب شروع را از صفحه اصلی انتخاب کنید');
     expect(mocks.getTemplates).not.toHaveBeenCalled();
     expect(mocks.createChatFromMessages).not.toHaveBeenCalled();
   });

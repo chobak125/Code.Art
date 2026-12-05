@@ -32,8 +32,8 @@ export function GitHubProgressiveLoader({
   onRefresh,
   children,
   className = '',
-  loadingMessage = 'Loading...',
-  refreshingMessage = 'Refreshing...',
+  loadingMessage = 'در حال بارگذاری...',
+  refreshingMessage = 'در حال بروزرسانی...',
   showProgress = false,
   progressSteps = [],
 }: ProgressiveLoaderProps) {
@@ -87,7 +87,7 @@ export function GitHubProgressiveLoader({
                 onClick={handleToggleExpanded}
                 className="flex items-center justify-center gap-2 text-xs text-bolt-elements-textSecondary hover:text-bolt-elements-textPrimary transition-colors"
               >
-                <span>Show details</span>
+                <span>نمایش جزئیات</span>
                 <ChevronDown
                   className={classNames(
                     'w-3 h-3 transform transition-transform duration-200',
@@ -151,21 +151,21 @@ export function GitHubProgressiveLoader({
         </div>
 
         <div>
-          <h3 className="text-sm font-medium text-bolt-elements-textPrimary mb-1">Failed to Load</h3>
+          <h3 className="text-sm font-medium text-bolt-elements-textPrimary mb-1">بارگذاری ناموفق</h3>
           <p className="text-xs text-bolt-elements-textSecondary mb-4 max-w-sm">{error}</p>
         </div>
 
         <div className="flex gap-2">
           {onRetry && (
             <Button variant="outline" size="sm" onClick={onRetry} className="text-xs">
-              <RefreshCw className="w-3 h-3 mr-1" />
-              Try Again
+              <RefreshCw className="w-3 h-3 me-1" />
+              تلاش مجدد
             </Button>
           )}
           {onRefresh && (
             <Button variant="outline" size="sm" onClick={onRefresh} className="text-xs">
-              <RefreshCw className="w-3 h-3 mr-1" />
-              Refresh
+              <RefreshCw className="w-3 h-3 me-1" />
+              بروزرسانی
             </Button>
           )}
         </div>
@@ -177,7 +177,7 @@ export function GitHubProgressiveLoader({
   return (
     <div className={classNames('relative', className)}>
       {isRefreshing && (
-        <div className="absolute top-0 right-0 z-10">
+        <div className="absolute top-0 end-0 z-10">
           <div className="flex items-center gap-2 px-2 py-1 bg-bolt-elements-background-depth-1 border border-bolt-elements-borderColor rounded-lg shadow-sm">
             <Loader2 className="w-3 h-3 animate-spin text-bolt-elements-item-contentAccent" />
             <span className="text-xs text-bolt-elements-textSecondary">{refreshingMessage}</span>

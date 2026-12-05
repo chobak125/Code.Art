@@ -174,18 +174,18 @@ export function useGitHubStats(
 
         if (!response.ok) {
           if (response.status === 401) {
-            throw new Error('GitHub authentication required');
+            throw new Error('احراز هویت گیت‌هاب الزامی است');
           }
 
           const errorData: any = await response.json();
-          throw new Error(errorData.error || 'Failed to fetch stats from server');
+          throw new Error(errorData.error || 'دریافت آمار از سرور ناموفق بود');
         }
 
         stats = await response.json();
       } else {
         // Use client-side API service for stats
         if (!apiService) {
-          throw new Error('GitHub API service not available');
+          throw new Error('سرویس API گیت‌هاب در دسترس نیست');
         }
 
         stats = await apiService.generateComprehensiveStats(connection.user);
@@ -216,12 +216,12 @@ export function useGitHubStats(
 
       // Only show success toast for manual refreshes, not auto-fetches
       if (state.isRefreshing) {
-        toast.success('GitHub stats updated successfully');
+        toast.success('آمار گیت‌هاب با موفقیت بروزرسانی شد');
       }
     } catch (error) {
       console.error('Error fetching GitHub stats:', error);
 
-      const errorMessage = error instanceof Error ? error.message : 'Failed to fetch GitHub stats';
+      const errorMessage = error instanceof Error ? error.message : 'دریافت آمار گیت‌هاب ناموفق بود';
 
       setState((prev) => ({
         ...prev,
@@ -232,7 +232,7 @@ export function useGitHubStats(
 
       // Only show error toast for manual actions, not auto-fetches
       if (state.isRefreshing) {
-        toast.error(`Failed to update GitHub stats: ${errorMessage}`);
+        toast.error(`بروزرسانی آمار گیت‌هاب ناموفق بود: ${errorMessage}`);
       }
 
       throw error;
@@ -291,7 +291,7 @@ export function useGitHubRepositories(connection: GitHubConnection | null) {
 
   const fetchRepositories = useCallback(async () => {
     if (!apiService) {
-      setError('GitHub connection not available');
+      setError('اتصال گیت‌هاب در دسترس نیست');
       return;
     }
 
@@ -304,7 +304,7 @@ export function useGitHubRepositories(connection: GitHubConnection | null) {
     } catch (error) {
       console.error('Error fetching repositories:', error);
 
-      const errorMessage = error instanceof Error ? error.message : 'Failed to fetch repositories';
+      const errorMessage = error instanceof Error ? error.message : 'دریافت مخازن ناموفق بود';
       setError(errorMessage);
       throw error;
     } finally {

@@ -35,10 +35,10 @@ export async function setupAutoUpdater() {
 
     const dialogOpts: MessageBoxOptions = {
       type: 'info' as const,
-      buttons: ['Update', 'Later'],
-      title: 'Application Update',
-      message: `Version ${info.version} is available.`,
-      detail: 'A new version is available. Would you like to update now?',
+      buttons: ['به‌روزرسانی', 'بعداً'],
+      title: 'به‌روزرسانی برنامه',
+      message: `نسخه ${info.version} آماده است.`,
+      detail: 'نسخه جدید CodeArt منتشر شده است. آیا می‌خواهید اکنون به‌روزرسانی کنید؟',
     };
 
     const response = await dialog.showMessageBox(dialogOpts);
@@ -69,10 +69,10 @@ export async function setupAutoUpdater() {
 
     const dialogOpts: MessageBoxOptions = {
       type: 'info' as const,
-      buttons: ['Restart', 'Later'],
-      title: 'Application Update',
-      message: 'Update Downloaded',
-      detail: 'A new version has been downloaded. Restart the application to apply the updates.',
+      buttons: ['راه‌اندازی مجدد', 'بعداً'],
+      title: 'به‌روزرسانی برنامه',
+      message: 'به‌روزرسانی دریافت شد',
+      detail: 'نسخه جدید دانلود شده است. برای اعمال تغییرات، برنامه را مجدداً راه‌اندازی کنید.',
     };
 
     const response = await dialog.showMessageBox(dialogOpts);

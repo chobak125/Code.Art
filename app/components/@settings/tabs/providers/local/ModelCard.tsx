@@ -19,7 +19,9 @@ function ModelCard({ model, onUpdate, onDelete }: ModelCardProps) {
         <div className="flex items-center justify-between">
           <div className="space-y-2">
             <div className="flex items-center gap-2">
-              <h4 className="text-sm font-medium text-bolt-elements-textPrimary font-mono">{model.name}</h4>
+              <h4 className="text-sm font-medium text-bolt-elements-textPrimary font-mono" dir="ltr">
+                {model.name}
+              </h4>
               {model.status && model.status !== 'idle' && (
                 <span
                   className={classNames('px-2 py-0.5 rounded-full text-xs font-medium', {
@@ -28,9 +30,9 @@ function ModelCard({ model, onUpdate, onDelete }: ModelCardProps) {
                     'bg-red-500/10 text-red-500': model.status === 'error',
                   })}
                 >
-                  {model.status === 'updating' && 'Updating'}
-                  {model.status === 'updated' && 'Updated'}
-                  {model.status === 'error' && 'Error'}
+                  {model.status === 'updating' && 'در حال به‌روزرسانی'}
+                  {model.status === 'updated' && 'به‌روزرسانی شد'}
+                  {model.status === 'error' && 'خطا'}
                 </span>
               )}
             </div>
@@ -66,12 +68,12 @@ function ModelCard({ model, onUpdate, onDelete }: ModelCardProps) {
               {model.status === 'updating' ? (
                 <>
                   <Loader2 className="w-3 h-3 animate-spin" />
-                  Updating
+                  در حال دریافت
                 </>
               ) : (
                 <>
                   <RotateCw className="w-3 h-3" />
-                  Update
+                  بروزرسانی
                 </>
               )}
             </button>
@@ -85,7 +87,7 @@ function ModelCard({ model, onUpdate, onDelete }: ModelCardProps) {
               )}
             >
               <Trash2 className="w-3 h-3" />
-              Delete
+              حذف
             </button>
           </div>
         </div>

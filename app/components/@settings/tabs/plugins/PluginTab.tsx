@@ -103,10 +103,10 @@ function PluginCard({
       <div className="mt-4 flex items-center justify-between gap-2">
         <CategoryPill>{manifest.category}</CategoryPill>
         <span className="text-xs text-bolt-elements-textTertiary">
-          {updateAvailable ? 'Update available' : installed ? 'Installed' : ''}
+          {updateAvailable ? 'به‌روزرسانی جدید' : installed ? 'نصب‌شده' : ''}
         </span>
         <button type="button" onClick={onOpen} className={buttonClass}>
-          {installed ? 'Manage' : 'Details'}
+          {installed ? 'مدیریت' : 'جزئیات'}
         </button>
       </div>
     </article>
@@ -130,7 +130,7 @@ export default function PluginTab() {
   const [loadingCatalog, setLoadingCatalog] = useState(false);
   const [catalogError, setCatalogError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
-  const [category, setCategory] = useState('All categories');
+  const [category, setCategory] = useState('all');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detailTab, setDetailTab] = useState<DetailTab>('overview');
 
@@ -150,8 +150,8 @@ export default function PluginTab() {
   const [draft, setDraft] = useState<Draft>({
     id: 'boltdiy.text-utilities',
     name: 'Text Utilities',
-    description: 'Count and transform text with deterministic tools.',
-    publisher: 'Bolt.diy',
+    description: 'ابزارهای پردازش و شمارش دقیق متن.',
+    publisher: 'CodeArt',
     license: 'MIT',
     category: 'Productivity',
     version: '1.0.0',
@@ -166,7 +166,7 @@ export default function PluginTab() {
     try {
       setSnapshot(await loadMarketplace());
     } catch (error) {
-      setCatalogError(error instanceof Error ? error.message : 'Could not load the marketplace.');
+      setCatalogError(error instanceof Error ? error.message : 'بارگذاری مخزن افزونه‌ها ناموفق بود.');
     } finally {
       setLoadingCatalog(false);
     }
@@ -197,7 +197,7 @@ export default function PluginTab() {
           value.toLowerCase().includes(normalizedSearch),
         );
 
-      const matchesCategory = category === 'All categories' || plugin.manifest.category === category;
+      const matchesCategory = category === 'all' || plugin.manifest.category === category;
       const matchesUpdates = view !== 'updates' || updates.some((update) => update.pluginId === plugin.id);
 
       return matchesSearch && matchesCategory && matchesUpdates;
@@ -221,7 +221,7 @@ export default function PluginTab() {
     try {
       await operation();
     } catch (error) {
-      setOperationError(error instanceof Error ? error.message : 'Plugin operation failed.');
+      setOperationError(error instanceof Error ? error.message : 'عملیات افزونه با خطا مواجه شد.');
     }
   }
 
@@ -237,7 +237,7 @@ export default function PluginTab() {
       setView('installed');
       setSelectedId(null);
     } catch (error) {
-      setOperationError(error instanceof Error ? error.message : 'Could not import this plugin package.');
+      setOperationError(error instanceof Error ? error.message : 'وارد کردن بسته افزونه ناموفق بود.');
     }
   }
 
@@ -248,7 +248,7 @@ export default function PluginTab() {
       const manifest = createDraftManifest({ ...draft, tools: draftTools });
       await exportPluginDraft(manifest);
     } catch (error) {
-      setOperationError(error instanceof Error ? error.message : 'Draft details are invalid.');
+      setOperationError(error instanceof Error ? error.message : 'مشخصات پیش‌نویس افزونه معتبر نیست.');
     }
   }
 
@@ -279,7 +279,7 @@ export default function PluginTab() {
       }
     } catch (error) {
       if (requestId === changelogRequestRef.current) {
-        setChangelogError(error instanceof Error ? error.message : 'Could not load this release changelog.');
+        setChangelogError(error instanceof Error ? error.message : 'بارگذاری یادداشت‌های انتشار ناموفق بود.');
       }
     } finally {
       if (requestId === changelogRequestRef.current) {
@@ -295,7 +295,7 @@ export default function PluginTab() {
         type="file"
         accept=".zip,application/zip,application/x-zip-compressed"
         className="sr-only"
-        aria-label="Select a plugin ZIP package"
+        aria-label="انتخاب فایل ZIP افزونه"
         onChange={(event) => {
           void handleImport(event.target.files?.[0]);
           event.currentTarget.value = '';
@@ -313,7 +313,7 @@ export default function PluginTab() {
           busy={storeBusy}
           onEnabled={(enabled) => runOperation(() => setEnabled(selectedId, enabled))}
           onUninstall={() => {
-            if (window.confirm(`Uninstall ${selectedManifest.name}? Its plugin settings will be removed.`)) {
+            if (window.confirm(`آیا افزونه «${selectedManifest.name}» حذف شود؟ تنظیمات آن نیز پاک خواهد شد.`)) {
               void runOperation(async () => {
                 await uninstall(selectedId);
                 goBack();
@@ -370,10 +370,10 @@ export default function PluginTab() {
         <>
           <header className="flex flex-wrap items-start justify-between gap-4">
             <div>
-              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-purple-400">Extensions</p>
-              <h2 className="mt-1 text-2xl font-semibold text-bolt-elements-textPrimary">Plugin Marketplace</h2>
+              <p className="text-xs font-semibold text-purple-400">افزونه‌ها</p>
+              <h2 className="mt-1 text-2xl font-semibold text-bolt-elements-textPrimary">فروشگاه افزونه‌ها</h2>
               <p className="mt-1 max-w-2xl text-sm text-bolt-elements-textSecondary">
-                Discover and manage reviewed plugins from the Bolt marketplace.
+                افزونه‌های بررسی‌شده را از مخزن CodeArt کشف، نصب و مدیریت کنید.
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -384,10 +384,10 @@ export default function PluginTab() {
                 className={buttonClass}
               >
                 {loadingCatalog ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}{' '}
-                Check for Updates
+                بررسی به‌روزرسانی
               </button>
               <button type="button" onClick={() => importInput.current?.click()} className={buttonClass}>
-                <Upload className="h-4 w-4" /> Install Plugin
+                <Upload className="h-4 w-4" /> نصب از فایل
               </button>
               <button
                 type="button"
@@ -397,17 +397,17 @@ export default function PluginTab() {
                 }}
                 className={primaryButtonClass}
               >
-                <Plus className="h-4 w-4" /> Develop Plugin
+                <Plus className="h-4 w-4" /> ساخت افزونه
               </button>
             </div>
           </header>
 
-          <nav aria-label="Plugin views" className="flex flex-wrap gap-1 border-b border-bolt-elements-borderColor">
+          <nav aria-label="بخش‌های افزونه" className="flex flex-wrap gap-1 border-b border-bolt-elements-borderColor">
             {(
               [
-                ['marketplace', 'Marketplace'],
-                ['installed', 'Installed'],
-                ['updates', 'Updates'],
+                ['marketplace', 'فروشگاه'],
+                ['installed', 'نصب‌شده‌ها'],
+                ['updates', 'به‌روزرسانی‌ها'],
               ] as const
             ).map(([id, label]) => (
               <button
@@ -424,12 +424,12 @@ export default function PluginTab() {
               >
                 {label}
                 {id === 'updates' && updates.length > 0 ? (
-                  <span className="ml-2 rounded-full bg-purple-500/20 px-1.5 py-0.5 text-xs text-purple-300">
+                  <span className="ms-2 rounded-full bg-purple-500/20 px-1.5 py-0.5 text-xs text-purple-300">
                     {updates.length}
                   </span>
                 ) : null}
                 {id === 'installed' ? (
-                  <span className="ml-2 rounded-full bg-bolt-elements-background-depth-3 px-1.5 py-0.5 text-xs">
+                  <span className="ms-2 rounded-full bg-bolt-elements-background-depth-3 px-1.5 py-0.5 text-xs">
                     {plugins.length}
                   </span>
                 ) : null}
@@ -439,17 +439,17 @@ export default function PluginTab() {
 
           <div className="flex flex-wrap gap-3">
             <label className="relative min-w-[220px] flex-1">
-              <Search className="absolute left-3 top-2.5 h-4 w-4 text-bolt-elements-textTertiary" />
+              <Search className="absolute start-3 top-2.5 h-4 w-4 text-bolt-elements-textTertiary" />
               <input
-                className={`${inputClass} pl-9`}
+                className={`${inputClass} ps-9`}
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
-                placeholder="Search plugins..."
-                aria-label="Search plugins"
+                placeholder="جستجوی افزونه‌ها..."
+                aria-label="جستجوی افزونه‌ها"
               />
             </label>
             <label className="sr-only" htmlFor="plugin-category">
-              Filter by category
+              فیلتر بر اساس دسته‌بندی
             </label>
             <select
               id="plugin-category"
@@ -457,7 +457,7 @@ export default function PluginTab() {
               value={category}
               onChange={(event) => setCategory(event.target.value)}
             >
-              <option>All categories</option>
+              <option value="all">همه دسته‌بندی‌ها</option>
               {CATEGORIES.map((item) => (
                 <option key={item}>{item}</option>
               ))}
@@ -468,14 +468,14 @@ export default function PluginTab() {
 
           {catalogError && !snapshot ? (
             <div className="space-y-3 rounded-xl border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 p-6 text-center">
-              <h3 className="font-medium text-bolt-elements-textPrimary">Marketplace unavailable</h3>
+              <h3 className="font-medium text-bolt-elements-textPrimary">فروشگاه افزونه در دسترس نیست</h3>
               <p className="text-sm text-bolt-elements-textSecondary">{catalogError}</p>
               <div className="flex flex-wrap justify-center gap-2">
                 <button type="button" className={buttonClass} onClick={() => void refreshCatalog()}>
-                  Try again
+                  تلاش مجدد
                 </button>
                 <a className={buttonClass} href={MARKETPLACE_URL} target="_blank" rel="noreferrer">
-                  <ExternalLink className="h-4 w-4" /> Open repository
+                  <ExternalLink className="h-4 w-4" /> باز کردن مخزن
                 </a>
               </div>
             </div>
@@ -483,27 +483,26 @@ export default function PluginTab() {
 
           {snapshot?.stale && (
             <p role="status" className="rounded-lg bg-amber-500/10 px-3 py-2 text-sm text-amber-300">
-              Showing the last saved catalog from {new Date(snapshot.fetchedAt).toLocaleString()}. Update checks may be
-              out of date.
+              در حال نمایش آخرین فهرست ذخیره‌شده از تاریخ {new Date(snapshot.fetchedAt).toLocaleString('fa-IR')}. بررسی
+              به‌روزرسانی ممکن است قدیمی باشد.
             </p>
           )}
 
           {loadingCatalog && !snapshot ? (
             <div className="flex items-center justify-center gap-2 py-16 text-sm text-bolt-elements-textSecondary">
-              <LoaderCircle className="h-4 w-4 animate-spin" /> Loading marketplace…
+              <LoaderCircle className="h-4 w-4 animate-spin" /> در حال بارگذاری فروشگاه…
             </div>
           ) : null}
 
           {snapshot && !catalogError && catalogPlugins.length === 0 && view === 'marketplace' ? (
             <div className="rounded-xl border border-dashed border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 px-6 py-12 text-center">
               <Blocks className="mx-auto h-9 w-9 text-bolt-elements-textTertiary" />
-              <h3 className="mt-3 font-medium text-bolt-elements-textPrimary">No plugins published yet</h3>
+              <h3 className="mt-3 font-medium text-bolt-elements-textPrimary">هنوز افزونه‌ای منتشر نشده است</h3>
               <p className="mx-auto mt-1 max-w-md text-sm text-bolt-elements-textSecondary">
-                The marketplace repository is connected. Import a reviewed ZIP package or create a plugin draft to get
-                started.
+                مخزن متصل است. می‌توانید یک بسته ZIP معتبر وارد کنید یا پیش‌نویس افزونه جدید بسازید.
               </p>
               <button type="button" onClick={() => importInput.current?.click()} className={`${buttonClass} mt-4`}>
-                <Upload className="h-4 w-4" /> Install from ZIP
+                <Upload className="h-4 w-4" /> نصب از ZIP
               </button>
             </div>
           ) : null}
@@ -511,10 +510,10 @@ export default function PluginTab() {
           {snapshot && catalogPlugins.length > 0 && displayedPlugins.length === 0 && (
             <p className="rounded-xl border border-bolt-elements-borderColor p-8 text-center text-sm text-bolt-elements-textSecondary">
               {view === 'installed' && plugins.length === 0
-                ? 'No plugins installed yet.'
+                ? 'هنوز هیچ افزونه‌ای نصب نشده است.'
                 : view === 'updates' && updates.length === 0
-                  ? 'All installed plugins are up to date.'
-                  : 'No plugins match these filters.'}
+                  ? 'همه افزونه‌های نصب‌شده به‌روز هستند.'
+                  : 'هیچ افزونه‌ای با این فیلترها یافت نشد.'}
             </p>
           )}
 
@@ -613,15 +612,14 @@ function InstallConfirmation({
           className="fixed left-1/2 top-1/2 z-[131] w-[min(32rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 space-y-4 rounded-2xl border border-bolt-elements-borderColor bg-bolt-elements-background-depth-1 p-6 shadow-2xl focus:outline-none"
         >
           <RadixDialog.Title className="text-lg font-semibold text-bolt-elements-textPrimary">
-            {installed ? `Update ${plugin.manifest.name}?` : `Install ${plugin.manifest.name}?`}
+            {installed ? `به‌روزرسانی ${plugin.manifest.name}؟` : `نصب ${plugin.manifest.name}؟`}
           </RadixDialog.Title>
           <RadixDialog.Description className="text-sm text-bolt-elements-textSecondary">
-            Version {version} by {plugin.manifest.publisher}. The package will be checked against the catalog before it
-            is stored.
+            نسخه {version} از {plugin.manifest.publisher}. بسته پیش از ذخیره‌سازی با فهرست مخزن اعتبارسنجی می‌شود.
           </RadixDialog.Description>
           <div className="flex items-center gap-2 rounded-lg bg-emerald-500/10 p-3 text-sm text-emerald-300">
-            <ShieldCheck className="h-4 w-4 shrink-0" /> This plugin requests no extra capabilities.{' '}
-            {installed?.enabled ? 'Its current enabled state will be preserved.' : 'The installation starts disabled.'}
+            <ShieldCheck className="h-4 w-4 shrink-0" /> این افزونه هیچ دسترسی اضافه‌ای درخواست نمی‌کند.{' '}
+            {installed?.enabled ? 'وضعیت فعال بودن فعلی آن حفظ می‌شود.' : 'پس از نصب در حالت غیرفعال شروع می‌شود.'}
           </div>
           {installed &&
             plugin.manifest.tools.some((tool) => {
@@ -629,18 +627,18 @@ function InstallConfirmation({
               return !currentManifest.success || !currentManifest.data.tools.includes(tool);
             }) && (
               <p className="rounded-lg bg-amber-500/10 p-3 text-sm text-amber-300">
-                Newly added tools will stay disabled after the update. Review them in Settings before enabling.
+                ابزارهای جدید پس از به‌روزرسانی غیرفعال می‌مانند. پیش از فعال‌سازی آن‌ها را در تنظیمات بررسی کنید.
               </p>
             )}
           {changelogLoading && (
             <p role="status" className="text-sm text-bolt-elements-textSecondary">
-              Loading release notes…
+              در حال بارگذاری تغییرات نسخه…
             </p>
           )}
           {changelogError && <ErrorMessage message={changelogError} />}
           {changelog && (
             <section className="max-h-48 overflow-auto rounded-lg border border-bolt-elements-borderColor p-3">
-              <h3 className="mb-2 text-sm font-medium text-bolt-elements-textPrimary">Release notes</h3>
+              <h3 className="mb-2 text-sm font-medium text-bolt-elements-textPrimary">یادداشت‌های انتشار</h3>
               <pre className="whitespace-pre-wrap break-words text-xs text-bolt-elements-textSecondary">
                 {changelog}
               </pre>
@@ -648,7 +646,7 @@ function InstallConfirmation({
           )}
           <div className="flex justify-end gap-2">
             <button type="button" className={buttonClass} onClick={onCancel} disabled={busy}>
-              Cancel
+              انصراف
             </button>
             <button
               type="button"
@@ -657,7 +655,7 @@ function InstallConfirmation({
               disabled={busy || changelogLoading || !!changelogError}
             >
               {busy ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}{' '}
-              {installed ? 'Update' : 'Install'}
+              {installed ? 'به‌روزرسانی' : 'نصب'}
             </button>
           </div>
         </RadixDialog.Content>
@@ -710,7 +708,7 @@ function PluginDetails({
         onClick={onBack}
         className="inline-flex appearance-none items-center gap-1 rounded-md border-0 bg-transparent px-2 py-1 text-sm font-medium text-bolt-elements-textSecondary transition-colors hover:text-bolt-elements-textPrimary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-500"
       >
-        <ChevronLeft className="h-4 w-4" /> {installed ? 'Installed Plugins' : 'Marketplace'}
+        <ChevronLeft className="h-4 w-4 rotate-180" /> {installed ? 'افزونه‌های نصب‌شده' : 'فروشگاه'}
       </button>
       <header className="flex flex-wrap items-start justify-between gap-4 rounded-xl border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 p-5">
         <div className="flex gap-4">
@@ -720,7 +718,7 @@ function PluginDetails({
           <div>
             <h2 className="text-xl font-semibold text-bolt-elements-textPrimary">{manifest.name}</h2>
             <p className="mt-1 text-sm text-bolt-elements-textSecondary">
-              Version {manifest.version} · {manifest.publisher}
+              نسخه {manifest.version} · {manifest.publisher}
             </p>
             <p className="mt-2 max-w-2xl text-sm text-bolt-elements-textSecondary">{manifest.description}</p>
           </div>
@@ -728,40 +726,47 @@ function PluginDetails({
         {installed && (
           <div className="flex flex-wrap items-center gap-3">
             <label className="inline-flex items-center gap-2 text-sm text-bolt-elements-textSecondary">
-              <span>{installed.enabled ? 'Enabled' : 'Disabled'}</span>
+              <span>{installed.enabled ? 'فعال' : 'غیرفعال'}</span>
               <input
                 type="checkbox"
                 checked={installed.enabled}
                 disabled={busy}
-                aria-label={`${installed.enabled ? 'Disable' : 'Enable'} ${manifest.name}`}
+                aria-label={`${installed.enabled ? 'غیرفعال‌سازی' : 'فعال‌سازی'} ${manifest.name}`}
                 onChange={(event) => onEnabled(event.target.checked)}
                 className="h-4 w-4 accent-purple-500"
               />
             </label>
             <button type="button" onClick={onUninstall} disabled={busy} className={buttonClass}>
-              <Trash2 className="h-4 w-4" /> Uninstall
+              <Trash2 className="h-4 w-4" /> حذف افزونه
             </button>
           </div>
         )}
       </header>
       <nav
-        aria-label="Plugin details"
+        aria-label="جزئیات افزونه"
         className="flex gap-2 overflow-x-auto border-b border-bolt-elements-borderColor pb-2"
       >
-        {(['overview', 'settings', 'permissions', 'logs'] as const).map((tab) => (
+        {(
+          [
+            ['overview', 'نمای کلی'],
+            ['settings', 'تنظیمات'],
+            ['permissions', 'دسترسی‌ها'],
+            ['logs', 'گزارش فعالیت'],
+          ] as const
+        ).map(([tab, label]) => (
           <button
             type="button"
             key={tab}
             onClick={() => setDetailTab(tab)}
             aria-current={detailTab === tab ? 'page' : undefined}
             className={classNames(
-              'appearance-none rounded-lg border px-3 py-1.5 text-sm font-medium capitalize transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-500',
+              'appearance-none rounded-lg border px-3 py-1.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-500',
               detailTab === tab
                 ? 'border-bolt-elements-borderColorActive bg-bolt-elements-item-backgroundAccent text-bolt-elements-item-contentAccent'
                 : 'border-bolt-elements-borderColor bg-transparent text-bolt-elements-textSecondary hover:border-bolt-elements-borderColorActive hover:text-bolt-elements-textPrimary',
             )}
           >
-            {tab}
+            {label}
           </button>
         ))}
       </nav>
@@ -769,7 +774,7 @@ function PluginDetails({
       {detailTab === 'overview' && (
         <section className="grid gap-4 md:grid-cols-[1fr_280px]">
           <div className="space-y-4 rounded-xl border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 p-5">
-            <h3 className="font-semibold text-bolt-elements-textPrimary">About</h3>
+            <h3 className="font-semibold text-bolt-elements-textPrimary">درباره افزونه</h3>
             <p className="text-sm leading-6 text-bolt-elements-textSecondary">{manifest.description}</p>
             <div className="flex flex-wrap gap-2">
               <CategoryPill>{manifest.category}</CategoryPill>
@@ -778,36 +783,32 @@ function PluginDetails({
             {installed && (
               <p className="text-xs text-bolt-elements-textTertiary">
                 {installed.source === 'marketplace'
-                  ? `Marketplace · commit ${installed.sourceCommit?.slice(0, 8)}`
-                  : 'Imported local package · source not verified'}
+                  ? `فروشگاه · کامیت ${installed.sourceCommit?.slice(0, 8)}`
+                  : 'بسته محلی واردشده · منبع تاییدنشده'}
               </p>
             )}
           </div>
           <div className="space-y-3 rounded-xl border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 p-5">
-            <h3 className="font-semibold text-bolt-elements-textPrimary">Plugin status</h3>
+            <h3 className="font-semibold text-bolt-elements-textPrimary">وضعیت افزونه</h3>
             <p className="text-sm text-bolt-elements-textSecondary">
-              {installed
-                ? installed.enabled
-                  ? 'Enabled in this browser profile'
-                  : 'Installed and disabled'
-                : 'Available to install'}
+              {installed ? (installed.enabled ? 'در این پروفایل مرورگر فعال است' : 'نصب‌شده و غیرفعال') : 'آماده نصب'}
             </p>
             <p className="text-sm text-bolt-elements-textSecondary">
-              {manifest.tools.length} tool{manifest.tools.length === 1 ? '' : 's'} · no additional capabilities
+              {manifest.tools.length} ابزار · بدون دسترسی اضافی
             </p>
             {onUpdate && (
               <button type="button" onClick={onUpdate} className={buttonClass}>
-                <RefreshCw className="h-4 w-4" /> Update available
+                <RefreshCw className="h-4 w-4" /> به‌روزرسانی موجود است
               </button>
             )}
             {onInstall && (
               <button type="button" onClick={onInstall} className={primaryButtonClass}>
-                <Download className="h-4 w-4" /> Install plugin
+                <Download className="h-4 w-4" /> نصب افزونه
               </button>
             )}
             {versions.length > 1 && (
               <button type="button" onClick={onRollback} className={buttonClass}>
-                Restore v{versions[1]}
+                بازگشت به نسخه {versions[1]}
               </button>
             )}
           </div>
@@ -815,7 +816,7 @@ function PluginDetails({
       )}
       {detailTab === 'settings' && (
         <section className="space-y-4 rounded-xl border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 p-5">
-          <h3 className="font-semibold text-bolt-elements-textPrimary">Configuration</h3>
+          <h3 className="font-semibold text-bolt-elements-textPrimary">پیکربندی</h3>
           {installed ? (
             manifest.settings.length ? (
               manifest.settings.map((setting) => (
@@ -848,10 +849,10 @@ function PluginDetails({
                 </label>
               ))
             ) : (
-              <p className="text-sm text-bolt-elements-textSecondary">This plugin has no additional settings.</p>
+              <p className="text-sm text-bolt-elements-textSecondary">این افزونه تنظیمات اضافه‌ای ندارد.</p>
             )
           ) : (
-            <p className="text-sm text-bolt-elements-textSecondary">Install this plugin to configure it.</p>
+            <p className="text-sm text-bolt-elements-textSecondary">برای پیکربندی ابتدا افزونه را نصب کنید.</p>
           )}
           {installed &&
             manifest.tools.map((tool) => {
@@ -865,15 +866,17 @@ function PluginDetails({
                 >
                   <span>
                     <span className="block capitalize text-bolt-elements-textPrimary">
-                      {tool.replace('-', ' ')} tool
+                      ابزار {tool.replace('-', ' ')}
                     </span>
-                    <code className="text-xs">{toolName}</code>
+                    <code className="text-xs" dir="ltr">
+                      {toolName}
+                    </code>
                   </span>
                   <input
                     type="checkbox"
                     checked={toolEnabled}
                     disabled={busy}
-                    aria-label={`Enable ${tool} tool`}
+                    aria-label={`فعال‌سازی ابزار ${tool}`}
                     onChange={(event) => onToolEnabled(tool, event.target.checked)}
                     className="h-4 w-4 accent-purple-500"
                   />
@@ -886,20 +889,20 @@ function PluginDetails({
         <section className="rounded-xl border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 p-5">
           <div className="flex items-center gap-2 text-emerald-400">
             <ShieldCheck className="h-5 w-5" />
-            <h3 className="font-semibold">Permissions</h3>
+            <h3 className="font-semibold">دسترسی‌ها و مجوزها</h3>
           </div>
           <p className="mt-3 text-sm text-bolt-elements-textSecondary">
-            This reviewed adapter requests no network, project-file, credential, or storage access. Its tools only
-            process text arguments supplied by the model.
+            این آداپتور تاییدشده هیچ دسترسی به شبکه، فایل‌های پروژه، کلیدهای محرمانه یا فضای ذخیره‌سازی ندارد و ابزارهای
+            آن فقط آرگومان‌های متنی ارسالی از مدل را پردازش می‌کنند.
           </p>
-          <p className="mt-3 text-xs text-bolt-elements-textTertiary">Declared capabilities: none</p>
+          <p className="mt-3 text-xs text-bolt-elements-textTertiary">قابلیت‌های اعلام‌شده: ندارد</p>
         </section>
       )}
       {detailTab === 'logs' && (
         <section className="space-y-3 rounded-xl border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 p-5">
-          <h3 className="font-semibold text-bolt-elements-textPrimary">Activity</h3>
+          <h3 className="font-semibold text-bolt-elements-textPrimary">فعالیت‌ها</h3>
           {!installed ? (
-            <p className="text-sm text-bolt-elements-textSecondary">Install the plugin to see activity.</p>
+            <p className="text-sm text-bolt-elements-textSecondary">برای مشاهده فعالیت‌ها، افزونه را نصب کنید.</p>
           ) : logs?.length ? (
             logs.map((log) => (
               <div
@@ -909,11 +912,13 @@ function PluginDetails({
                 <span className={log.level === 'error' ? 'text-red-400' : 'text-bolt-elements-textSecondary'}>
                   {log.message}
                 </span>
-                <time className="text-xs text-bolt-elements-textTertiary">{new Date(log.time).toLocaleString()}</time>
+                <time className="text-xs text-bolt-elements-textTertiary">
+                  {new Date(log.time).toLocaleString('fa-IR')}
+                </time>
               </div>
             ))
           ) : (
-            <p className="text-sm text-bolt-elements-textSecondary">No activity recorded yet.</p>
+            <p className="text-sm text-bolt-elements-textSecondary">هنوز فعالیتی ثبت نشده است.</p>
           )}
         </section>
       )}
@@ -945,23 +950,23 @@ function DeveloperWizard({
   error: string | null;
 }) {
   const update = (key: keyof Draft, value: string) => setDraft({ ...draft, [key]: value });
-  const steps = ['Basic Information', 'Capabilities', 'Configuration', 'Review'];
+  const steps = ['اطلاعات پایه', 'دسترسی‌ها', 'پیکربندی', 'بررسی نهایی'];
 
   return (
     <div className="space-y-5">
       <header className="flex items-start justify-between gap-3">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-purple-400">Extensions</p>
-          <h2 className="mt-1 text-2xl font-semibold text-bolt-elements-textPrimary">Develop Plugin</h2>
+          <p className="text-xs font-semibold text-purple-400">افزونه‌ها</p>
+          <h2 className="mt-1 text-2xl font-semibold text-bolt-elements-textPrimary">ساخت افزونه</h2>
           <p className="mt-1 text-sm text-bolt-elements-textSecondary">
-            Create a validated draft for a supported Bolt adapter.
+            یک پیش‌نویس معتبر برای آداپتور پشتیبانی‌شده در CodeArt ایجاد کنید.
           </p>
         </div>
         <button type="button" onClick={onCancel} className={buttonClass}>
-          Cancel
+          انصراف
         </button>
       </header>
-      <ol aria-label="Plugin draft steps" className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+      <ol aria-label="مراحل ساخت افزونه" className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         {steps.map((label, index) => (
           <li
             key={label}
@@ -973,7 +978,7 @@ function DeveloperWizard({
                 : 'border-bolt-elements-borderColor text-bolt-elements-textSecondary',
             )}
           >
-            <span className="mr-2 inline-flex h-5 w-5 items-center justify-center rounded-full bg-bolt-elements-background-depth-3">
+            <span className="me-2 inline-flex h-5 w-5 items-center justify-center rounded-full bg-bolt-elements-background-depth-3">
               {index + 1}
             </span>
             {label}
@@ -984,15 +989,22 @@ function DeveloperWizard({
       <section className="space-y-4 rounded-xl border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 p-5">
         {step === 0 && (
           <>
-            <h3 className="font-semibold text-bolt-elements-textPrimary">Basic Information</h3>
+            <h3 className="font-semibold text-bolt-elements-textPrimary">اطلاعات پایه</h3>
             <div className="grid gap-4 md:grid-cols-2">
               <label className="space-y-1 text-sm text-bolt-elements-textSecondary">
-                Plugin ID
-                <input className={inputClass} value={draft.id} onChange={(event) => update('id', event.target.value)} />
-                <span className="block text-xs">Use publisher.slug, lowercase letters and hyphens.</span>
+                شناسه افزونه (Plugin ID)
+                <input
+                  className={inputClass}
+                  dir="ltr"
+                  value={draft.id}
+                  onChange={(event) => update('id', event.target.value)}
+                />
+                <span className="block text-xs">
+                  از قالب publisher.slug با حروف کوچک انگلیسی و خط تیره استفاده کنید.
+                </span>
               </label>
               <label className="space-y-1 text-sm text-bolt-elements-textSecondary">
-                Plugin Name
+                نام افزونه
                 <input
                   className={inputClass}
                   maxLength={80}
@@ -1001,7 +1013,7 @@ function DeveloperWizard({
                 />
               </label>
               <label className="space-y-1 text-sm text-bolt-elements-textSecondary">
-                Publisher
+                ناشر (Publisher)
                 <input
                   className={inputClass}
                   maxLength={80}
@@ -1010,24 +1022,26 @@ function DeveloperWizard({
                 />
               </label>
               <label className="space-y-1 text-sm text-bolt-elements-textSecondary">
-                License
+                مجوز (License)
                 <input
                   className={inputClass}
+                  dir="ltr"
                   maxLength={40}
                   value={draft.license}
                   onChange={(event) => update('license', event.target.value)}
                 />
               </label>
               <label className="space-y-1 text-sm text-bolt-elements-textSecondary">
-                Version
+                نسخه
                 <input
                   className={inputClass}
+                  dir="ltr"
                   value={draft.version}
                   onChange={(event) => update('version', event.target.value)}
                 />
               </label>
               <label className="space-y-1 text-sm text-bolt-elements-textSecondary">
-                Category
+                دسته‌بندی
                 <select
                   className={inputClass}
                   value={draft.category}
@@ -1039,7 +1053,7 @@ function DeveloperWizard({
                 </select>
               </label>
               <label className="space-y-1 text-sm text-bolt-elements-textSecondary md:col-span-2">
-                Description
+                توضیحات
                 <textarea
                   className={`${inputClass} min-h-24`}
                   maxLength={400}
@@ -1052,14 +1066,14 @@ function DeveloperWizard({
         )}
         {step === 1 && (
           <>
-            <h3 className="font-semibold text-bolt-elements-textPrimary">Capabilities</h3>
+            <h3 className="font-semibold text-bolt-elements-textPrimary">دسترسی‌ها و مجوزها</h3>
             <div className="flex items-start gap-3 rounded-lg border border-emerald-500/20 bg-emerald-500/5 p-4">
               <ShieldCheck className="mt-0.5 h-5 w-5 text-emerald-400" />
               <div>
-                <p className="text-sm font-medium text-bolt-elements-textPrimary">No additional access requested</p>
+                <p className="text-sm font-medium text-bolt-elements-textPrimary">بدون درخواست دسترسی اضافی</p>
                 <p className="mt-1 text-sm text-bolt-elements-textSecondary">
-                  Version 1 supports the reviewed Text Utilities host adapter. It cannot access the network, project
-                  files, credentials, or plugin storage.
+                  نسخه اول از آداپتور Text Utilities پشتیبانی می‌کند و به شبکه، فایل‌های پروژه، کلیدها یا فضای
+                  ذخیره‌سازی دسترسی ندارد.
                 </p>
               </div>
             </div>
@@ -1067,9 +1081,9 @@ function DeveloperWizard({
         )}
         {step === 2 && (
           <>
-            <h3 className="font-semibold text-bolt-elements-textPrimary">Configuration</h3>
+            <h3 className="font-semibold text-bolt-elements-textPrimary">پیکربندی</h3>
             <p className="text-sm text-bolt-elements-textSecondary">
-              Choose which deterministic tools this package contributes. These tools only process text you provide.
+              ابزارهایی که این بسته ارائه می‌دهد را انتخاب کنید. این ابزارها فقط متن ورودی را پردازش می‌کنند.
             </p>
             {(['count', 'transform'] as const).map((tool) => (
               <label
@@ -1088,32 +1102,30 @@ function DeveloperWizard({
                   }
                 />{' '}
                 <Wrench className="h-4 w-4 text-purple-400" />
-                <span className="capitalize">
-                  {tool === 'count' ? 'Count words, characters, and lines' : 'Transform text'}
-                </span>
+                <span>{tool === 'count' ? 'شمارش کلمات، حروف و خطوط' : 'تبدیل و ویرایش متن'}</span>
               </label>
             ))}
             {tools.length === 0 && (
               <p role="alert" className="text-sm text-amber-300">
-                Choose at least one tool.
+                حداقل یک ابزار را انتخاب کنید.
               </p>
             )}
           </>
         )}
         {step === 3 && (
           <>
-            <h3 className="font-semibold text-bolt-elements-textPrimary">Review</h3>
+            <h3 className="font-semibold text-bolt-elements-textPrimary">بررسی نهایی</h3>
             <dl className="grid gap-3 text-sm sm:grid-cols-2">
               {Object.entries({
-                Name: draft.name,
-                ID: draft.id,
-                Publisher: draft.publisher,
-                Version: draft.version,
-                License: draft.license,
-                Category: draft.category,
+                نام: draft.name,
+                شناسه: draft.id,
+                ناشر: draft.publisher,
+                نسخه: draft.version,
+                مجوز: draft.license,
+                دسته‌بندی: draft.category,
               }).map(([label, value]) => (
                 <div key={label}>
-                  <dt className="text-xs uppercase text-bolt-elements-textTertiary">{label}</dt>
+                  <dt className="text-xs text-bolt-elements-textTertiary">{label}</dt>
                   <dd className="mt-1 text-bolt-elements-textPrimary">{value}</dd>
                 </div>
               ))}
@@ -1122,11 +1134,10 @@ function DeveloperWizard({
               {draft.description}
             </p>
             <p className="text-sm text-bolt-elements-textSecondary">
-              Tools: {tools.join(', ') || 'none'} · Extra capabilities: none
+              ابزارها: {tools.join(', ') || 'ندارد'} · دسترسی‌های اضافی: ندارد
             </p>
             <p className="text-xs text-bolt-elements-textTertiary">
-              The ZIP contains a declarative manifest only. Publishing requires a reviewed change to the marketplace
-              repository.
+              فایل ZIP خروجی فقط شامل مانیفست افزونه است. انتشار عمومی نیازمند ثبت و بررسی در مخزن افزونه‌هاست.
             </p>
           </>
         )}
@@ -1137,7 +1148,7 @@ function DeveloperWizard({
             disabled={step === 0}
             className={buttonClass}
           >
-            Back
+            قبلی
           </button>
           {step < 3 ? (
             <button
@@ -1146,11 +1157,11 @@ function DeveloperWizard({
               disabled={step === 2 && tools.length === 0}
               className={primaryButtonClass}
             >
-              Next <ChevronLeft className="h-4 w-4 rotate-180" />
+              بعدی <ChevronLeft className="h-4 w-4" />
             </button>
           ) : (
             <button type="button" onClick={onExport} disabled={busy} className={primaryButtonClass}>
-              <Download className="h-4 w-4" /> Export ZIP
+              <Download className="h-4 w-4" /> خروجی فایل ZIP
             </button>
           )}
         </div>

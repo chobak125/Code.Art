@@ -93,16 +93,16 @@ export function useEditChatDescription({
 
     const lengthValid = trimmedDesc.length > 0 && trimmedDesc.length <= 100;
 
-    // Allow letters, numbers, spaces, and common punctuation but exclude characters that could cause issues
-    const characterValid = /^[a-zA-Z0-9\s\-_.,!?()[\]{}'"]+$/.test(trimmedDesc);
+    // Allow Unicode letters (including Persian), numbers, spaces, ZWNJ, and common punctuation
+    const characterValid = /^[\p{L}\p{N}\s\-_.,!?()[\]{}'"\u200c]+$/u.test(trimmedDesc);
 
     if (!lengthValid) {
-      toast.error('Description must be between 1 and 100 characters.');
+      toast.error('عنوان گفتگو باید بین ۱ تا ۱۰۰ کاراکتر باشد.');
       return false;
     }
 
     if (!characterValid) {
-      toast.error('Description can only contain letters, numbers, spaces, and basic punctuation.');
+      toast.error('عنوان گفتگو فقط می‌تواند شامل حروف، اعداد، فاصله و علائم نگارشی مجاز باشد.');
       return false;
     }
 
@@ -119,12 +119,12 @@ export function useEditChatDescription({
 
       try {
         if (!db) {
-          toast.error('Chat persistence is not available');
+          toast.error('ذخیره‌سازی تاریخچه گفتگو در دسترس نیست');
           return;
         }
 
         if (!chatId) {
-          toast.error('Chat Id is not available');
+          toast.error('شناسه گفتگو در دسترس نیست');
           return;
         }
 
@@ -134,9 +134,9 @@ export function useEditChatDescription({
           descriptionStore.set(currentDescription);
         }
 
-        toast.success('Chat description updated successfully');
+        toast.success('عنوان گفتگو با موفقیت به‌روزرسانی شد');
       } catch (error) {
-        toast.error('Failed to update chat description: ' + (error as Error).message);
+        toast.error('به‌روزرسانی عنوان گفتگو ناموفق بود: ' + (error as Error).message);
       }
 
       toggleEditMode();

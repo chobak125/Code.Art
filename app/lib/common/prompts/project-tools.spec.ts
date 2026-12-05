@@ -16,9 +16,13 @@ describe('default native tool prompt', () => {
     expect(prompt).not.toContain('<boltAction');
     expect(prompt).not.toContain('bespoke masterpieces');
     expect(prompt).toContain('row-level security');
+    expect(prompt).toContain('<language_policy>');
+    expect(prompt).toContain('NEVER assume the generated website/application itself must be in Persian');
   });
 
   it('retains the legacy prompt for builds without the agent tools', () => {
-    expect(PromptLibrary.getPropmtFromLibrary('default', options)).toContain('<boltArtifact');
+    const legacy = PromptLibrary.getPropmtFromLibrary('default', options);
+    expect(legacy).toContain('<boltArtifact');
+    expect(legacy).toContain('<language_policy>');
   });
 });

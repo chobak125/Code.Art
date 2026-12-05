@@ -10,6 +10,7 @@ import { Group, Panel, Separator } from 'react-resizable-panels';
 import { toast } from 'react-toastify';
 import { EditorPanel } from './EditorPanel';
 import type { ElementInfo } from './Inspector';
+import { ProjectDatabaseModal } from './ProjectDatabaseModal';
 import { DEFAULT_TERMINAL_SIZE, TerminalTabs } from './terminal/TerminalTabs';
 
 import { ExportChatButton } from '~/components/chat/chatExportAndImport/ExportChatButton';
@@ -20,10 +21,13 @@ import {
 import { IconButton } from '~/components/ui/IconButton';
 import { Slider, type SliderOptions } from '~/components/ui/Slider';
 import useViewport from '~/lib/hooks';
+import { runtimeStatusStore } from '~/lib/runtime/docker-workspace-client';
 import { chatStore } from '~/lib/stores/chat';
 import { usePreviewStore } from '~/lib/stores/previews';
+import { projectDbStore } from '~/lib/stores/projectDb';
 import { streamingState } from '~/lib/stores/streaming';
 import { workbenchStore, type WorkbenchViewType } from '~/lib/stores/workbench';
+import { webcontainer } from '~/lib/webcontainer';
 import type { FileHistory } from '~/types/actions';
 import { classNames } from '~/utils/classNames';
 import { debounce } from '~/utils/debounce';
@@ -52,15 +56,15 @@ const viewTransition = { ease: cubicEasingFn };
 const sliderOptions: SliderOptions<WorkbenchViewType> = {
   left: {
     value: 'code',
-    text: 'Code',
+    text: 'کد',
   },
   middle: {
     value: 'diff',
-    text: 'Diff',
+    text: 'تغییرات',
   },
   right: {
     value: 'preview',
-    text: 'Preview',
+    text: 'پیش‌نمایش',
   },
 };
 
@@ -116,7 +120,7 @@ const FileModifiedDropdown = memo(
         <Popover.Root>
           <Popover.Trigger asChild>
             <button className="flex items-center gap-2 px-3 py-1.5 text-sm rounded-lg bg-bolt-elements-background-depth-2 hover:bg-bolt-elements-background-depth-3 transition-colors text-bolt-elements-item-contentDefault">
-              <span>File Changes</span>
+              <span>فایل‌های تغییریافته</span>
               {hasChanges && (
                 <span className="w-5 h-5 rounded-full bg-accent-500/20 text-accent-500 text-xs flex items-center justify-center border border-accent-500/30">
                   {modifiedFiles.length}
@@ -134,12 +138,12 @@ const FileModifiedDropdown = memo(
                 <div className="relative mx-2 mb-2">
                   <input
                     type="text"
-                    placeholder="Search files..."
+                    placeholder="جستجوی فایل..."
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    className="w-full pl-8 pr-3 py-1.5 text-sm rounded-lg bg-bolt-elements-background-depth-1 border border-bolt-elements-borderColor focus:outline-none focus:ring-2 focus:ring-blue-500/50"
+                    className="w-full ps-8 pe-3 py-1.5 text-sm rounded-lg bg-bolt-elements-background-depth-1 border border-bolt-elements-borderColor focus:outline-none focus:ring-2 focus:ring-blue-500/50"
                   />
-                  <div className="absolute left-2 top-1/2 -translate-y-1/2 text-bolt-elements-textTertiary">
+                  <div className="absolute start-2 top-1/2 -translate-y-1/2 text-bolt-elements-textTertiary">
                     <div className="i-ph:magnifying-glass" />
                   </div>
                 </div>
@@ -258,10 +262,10 @@ const FileModifiedDropdown = memo(
                         <div className="i-ph:file-dashed" />
                       </div>
                       <p className="text-sm font-medium text-bolt-elements-textPrimary">
-                        {searchQuery ? 'No matching files' : 'No modified files'}
+                        {searchQuery ? 'فایلی مطابق جستجو یافت نشد' : 'هنوز فایلی تغییر نکرده است'}
                       </p>
                       <p className="text-xs text-bolt-elements-textTertiary mt-1">
-                        {searchQuery ? 'Try another search' : 'Changes will appear here as you edit'}
+                        {searchQuery ? 'عبارت دیگری را امتحان کنید' : 'تغییرات فایل‌ها اینجا نمایش داده می‌شوند'}
                       </p>
                     </div>
                   )}
@@ -273,7 +277,7 @@ const FileModifiedDropdown = memo(
                   <button
                     onClick={() => {
                       navigator.clipboard.writeText(filteredFiles.map(([filePath]) => filePath).join('\n'));
-                      toast('File list copied to clipboard', {
+                      toast('فهرست فایل‌ها در حافظه کپی شد', {
                         icon: <div className="i-ph:check-circle text-accent-500" />,
                       });
                     }}
@@ -321,7 +325,19 @@ export const Workbench = memo(
 
     const isSmallViewport = useViewport(1024);
     const streaming = useStore(streamingState);
+    const runtimeStatus = useStore(runtimeStatusStore);
+    const projectDbStatus = useStore(projectDbStore);
     const [isSyncing, setIsSyncing] = useState(false);
+    const [runtimeBusy, setRuntimeBusy] = useState(false);
+    const [dbModalOpen, setDbModalOpen] = useState(false);
+
+    useEffect(() => {
+      const handleOpenDb = () => setDbModalOpen(true);
+      document.addEventListener('open-project-db-modal', handleOpenDb);
+
+      return () => document.removeEventListener('open-project-db-modal', handleOpenDb);
+    }, []);
+
     const [loadedViews, setLoadedViews] = useState<Set<WorkbenchViewType>>(() => new Set(['code']));
     const previousHasPreviewRef = useRef(hasPreview);
 
@@ -431,9 +447,8 @@ export const Workbench = memo(
               'fixed top-[calc(var(--header-height)+1.2rem)] bottom-6 w-[var(--workbench-inner-width)] z-0 transition-[left,width] duration-200 bolt-ease-cubic-bezier',
               {
                 'w-full': isSmallViewport,
-                'left-0': showWorkbench && isSmallViewport,
-                'left-[var(--workbench-left)]': showWorkbench,
-                'left-[100%]': !showWorkbench,
+                'left-0': showWorkbench,
+                '-left-full': !showWorkbench,
               },
             )}
           >
@@ -450,20 +465,112 @@ export const Workbench = memo(
                     }}
                   />
                   <Slider selected={selectedView} options={sliderOptions} setSelected={setSelectedView} />
-                  <div className="ml-auto" />
+                  {runtimeStatus?.mode === 'docker' && (
+                    <Popover.Root>
+                      <Popover.Trigger asChild>
+                        <button
+                          type="button"
+                          className="ms-2 flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 hover:bg-bolt-elements-background-depth-3 text-xs text-bolt-elements-textSecondary transition-colors"
+                          title="وضعیت کانتینر Docker پروژه"
+                        >
+                          <span
+                            className={classNames(
+                              'w-2 h-2 rounded-full',
+                              runtimeStatus.state === 'running' ? 'bg-green-500' : 'bg-amber-500',
+                            )}
+                          />
+                          <span>{runtimeStatus.state === 'running' ? 'کانتینر فعال' : 'کانتینر متوقف'}</span>
+                        </button>
+                      </Popover.Trigger>
+                      <Popover.Content
+                        sideOffset={6}
+                        align="start"
+                        className="z-[250] w-64 rounded-xl border border-bolt-elements-borderColor bg-bolt-elements-background-depth-1 p-3 shadow-xl space-y-2.5 text-xs"
+                      >
+                        <div className="font-semibold text-bolt-elements-textPrimary">موتور اجرای ایزوله Docker</div>
+                        <div className="space-y-1 text-bolt-elements-textSecondary">
+                          <div>سقف پردازنده: {runtimeStatus.limits.cpus} هسته</div>
+                          <div>
+                            سقف حافظه: <span dir="ltr">{runtimeStatus.limits.memory}</span>
+                          </div>
+                          <div>سقف فضا: {runtimeStatus.limits.maxDiskMb} مگابایت</div>
+                        </div>
+                        <div className="flex gap-2 pt-1">
+                          {runtimeStatus.state === 'running' ? (
+                            <button
+                              type="button"
+                              disabled={runtimeBusy}
+                              onClick={async () => {
+                                setRuntimeBusy(true);
+
+                                try {
+                                  const wc = (await webcontainer) as unknown as {
+                                    stopContainer?: () => Promise<void>;
+                                  };
+                                  await wc.stopContainer?.();
+                                  toast.info('کانتینر پروژه موقتاً متوقف شد (فایل‌ها حفظ شدند)');
+                                } finally {
+                                  setRuntimeBusy(false);
+                                }
+                              }}
+                              className="flex-1 py-1.5 px-2 rounded-lg border border-amber-500/40 text-amber-500 hover:bg-amber-500/10"
+                            >
+                              توقف کانتینر
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={runtimeBusy}
+                              onClick={async () => {
+                                setRuntimeBusy(true);
+
+                                try {
+                                  const wc = (await webcontainer) as unknown as {
+                                    ensureContainer?: () => Promise<void>;
+                                  };
+                                  await wc.ensureContainer?.();
+                                  toast.success('کانتینر پروژه راه‌اندازی شد');
+                                } finally {
+                                  setRuntimeBusy(false);
+                                }
+                              }}
+                              className="flex-1 py-1.5 px-2 rounded-lg bg-green-600 hover:bg-green-700 text-white"
+                            >
+                              شروع کانتینر
+                            </button>
+                          )}
+                        </div>
+                      </Popover.Content>
+                    </Popover.Root>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setDbModalOpen(true)}
+                    className="ms-1.5 flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 hover:bg-bolt-elements-background-depth-3 text-xs text-bolt-elements-textSecondary transition-colors"
+                    title="مدیریت دیتابیس داخلی (PostgreSQL) و فایل .env"
+                  >
+                    <span
+                      className={classNames(
+                        'w-2 h-2 rounded-full',
+                        projectDbStatus.database ? 'bg-emerald-500' : 'bg-zinc-400',
+                      )}
+                    />
+                    <span>دیتابیس داخلی</span>
+                  </button>
+                  <div className="ms-auto" />
                   {selectedView === 'code' && (
                     <div className="flex overflow-y-auto">
                       {/* Export Chat Button */}
                       <ExportChatButton exportChat={exportChat} />
 
                       {/* Sync Button */}
-                      <div className="flex border border-bolt-elements-borderColor rounded-md overflow-hidden ml-1">
+                      <div className="flex border border-bolt-elements-borderColor rounded-md overflow-hidden ms-1">
                         <DropdownMenu.Root>
                           <DropdownMenu.Trigger
                             disabled={isSyncing || streaming}
                             className="rounded-md items-center justify-center [&:is(:disabled,.disabled)]:cursor-not-allowed [&:is(:disabled,.disabled)]:opacity-60 px-3 py-1.5 text-xs bg-accent-500 text-white hover:text-bolt-elements-item-contentAccent [&:not(:disabled,.disabled)]:hover:bg-bolt-elements-button-primary-backgroundHover outline-accent-500 flex gap-1.7"
                           >
-                            {isSyncing ? 'Syncing...' : 'Sync'}
+                            {isSyncing ? 'در حال همگام‌سازی...' : 'همگام‌سازی'}
                             <span className={classNames('i-ph:caret-down transition-transform')} />
                           </DropdownMenu.Trigger>
                           <DropdownMenu.Content
@@ -491,7 +598,7 @@ export const Workbench = memo(
                                 ) : (
                                   <div className="i-ph:cloud-arrow-down" />
                                 )}
-                                <span>{isSyncing ? 'Syncing...' : 'Sync Files'}</span>
+                                <span>{isSyncing ? 'در حال همگام‌سازی...' : 'همگام‌سازی فایل‌ها'}</span>
                               </div>
                             </DropdownMenu.Item>
                           </DropdownMenu.Content>
@@ -567,6 +674,7 @@ export const Workbench = memo(
               </div>
             </div>
           </div>
+          <ProjectDatabaseModal open={dbModalOpen} onOpenChange={setDbModalOpen} />
         </motion.div>
       )
     );

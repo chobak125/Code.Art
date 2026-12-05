@@ -52,7 +52,9 @@ docs/instructions/Roadmap.md
 .cursorrules
 *.md
 !docs/mcp-tool-migration.md
+!DEPLOY.md
 .qodo
+data/
 
 test-results/
 

@@ -1,7 +1,12 @@
+import { disabledCloudRouteResponse, isConnectorEnabledInPlatform, PLATFORM_CONFIG } from '~/config/platform';
 import { getApiKeysFromCookie } from '~/lib/api/cookies';
 import { withSecurity } from '~/lib/security';
 
 async function netlifyUserLoader({ request, context }: { request: Request; context: any }) {
+  if (!isConnectorEnabledInPlatform('netlify')) {
+    return disabledCloudRouteResponse('Netlify');
+  }
+
   try {
     // Get API keys from cookies (server-side only)
     const cookieHeader = request.headers.get('Cookie');
@@ -21,7 +26,7 @@ async function netlifyUserLoader({ request, context }: { request: Request; conte
     const response = await fetch('https://api.netlify.com/api/v1/user', {
       headers: {
         Authorization: `Bearer ${netlifyToken}`,
-        'User-Agent': 'bolt.diy-app',
+        'User-Agent': PLATFORM_CONFIG.userAgent,
       },
     });
 
@@ -66,6 +71,10 @@ export const loader = withSecurity(netlifyUserLoader, {
 });
 
 async function netlifyUserAction({ request, context }: { request: Request; context: any }) {
+  if (!isConnectorEnabledInPlatform('netlify')) {
+    return disabledCloudRouteResponse('Netlify');
+  }
+
   try {
     const formData = await request.formData();
     const action = formData.get('action');
@@ -90,7 +99,7 @@ async function netlifyUserAction({ request, context }: { request: Request; conte
         headers: {
           Authorization: `Bearer ${netlifyToken}`,
           'Content-Type': 'application/json',
-          'User-Agent': 'bolt.diy-app',
+          'User-Agent': PLATFORM_CONFIG.userAgent,
         },
       });
 

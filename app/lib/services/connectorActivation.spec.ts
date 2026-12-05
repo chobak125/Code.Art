@@ -37,6 +37,7 @@ vi.mock('~/lib/stores/mcp', () => ({
 }));
 
 import { activateConnector } from './connectorActivation';
+import * as platformConfig from '~/config/platform';
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -72,21 +73,38 @@ describe('connector activation', () => {
     expect(mocks.supabaseUpdate).not.toHaveBeenCalled();
   });
 
+  it('blocks external cloud connectors disabled in CodeArt v1', async () => {
+    for (const connector of ['vercel', 'netlify', 'supabase', 'browserUseCloud'] as const) {
+      await expect(activateConnector(connector, 'any-token')).rejects.toThrow('disabled in CodeArt v1');
+    }
+  });
+
   it('persists deployment and database credentials only after successful validation', async () => {
+    const spy = vi.spyOn(platformConfig, 'isConnectorEnabledInPlatform').mockReturnValue(true);
     vi.mocked(fetch).mockImplementation(async () => Response.json({ user: { id: 'validated-user' }, stats: {} }));
 
-    for (const connector of ['vercel', 'netlify', 'supabase'] as const) {
-      await activateConnector(connector, 'validated-test-token');
-    }
+    try {
+      for (const connector of ['vercel', 'netlify', 'supabase'] as const) {
+        await activateConnector(connector, 'validated-test-token');
+      }
 
-    for (const update of [mocks.vercelUpdate, mocks.netlifyUpdate, mocks.supabaseUpdate]) {
-      expect(update).toHaveBeenCalledWith(expect.objectContaining({ token: 'validated-test-token' }));
+      for (const update of [mocks.vercelUpdate, mocks.netlifyUpdate, mocks.supabaseUpdate]) {
+        expect(update).toHaveBeenCalledWith(expect.objectContaining({ token: 'validated-test-token' }));
+      }
+    } finally {
+      spy.mockRestore();
     }
   });
 
   it('rolls back Browser Use configuration when validation fails', async () => {
-    await expect(activateConnector('browserUseCloud', 'bu_invalid-test-token')).rejects.toThrow('still off');
-    expect(mocks.updateSettings).toHaveBeenCalledTimes(2);
-    expect(mocks.updateSettings).toHaveBeenLastCalledWith({ mcpConfig: { mcpServers: {} } });
+    const spy = vi.spyOn(platformConfig, 'isConnectorEnabledInPlatform').mockReturnValue(true);
+
+    try {
+      await expect(activateConnector('browserUseCloud', 'bu_invalid-test-token')).rejects.toThrow('still off');
+      expect(mocks.updateSettings).toHaveBeenCalledTimes(2);
+      expect(mocks.updateSettings).toHaveBeenLastCalledWith({ mcpConfig: { mcpServers: {} } });
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

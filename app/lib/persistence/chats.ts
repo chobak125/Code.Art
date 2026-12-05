@@ -4,6 +4,8 @@
 
 import type { UIMessage } from 'ai';
 import type { IChatMetadata } from './db'; // Import IChatMetadata
+import { serverDeleteChat, serverGetAllChats, serverGetChatWithSnapshot, serverSetMessages } from './serverPersistence';
+import { ensureAuthSessionLoaded, isServerPersistenceActive } from '~/lib/stores/auth';
 
 export interface Chat {
   id: string;
@@ -20,6 +22,12 @@ export interface Chat {
  * @returns A promise that resolves to an array of chats
  */
 export async function getAllChats(db: IDBDatabase): Promise<Chat[]> {
+  await ensureAuthSessionLoaded();
+
+  if (isServerPersistenceActive()) {
+    return (await serverGetAllChats()) as Chat[];
+  }
+
   console.log(`getAllChats: Using database '${db.name}', version ${db.version}`);
 
   return new Promise((resolve, reject) => {
@@ -52,6 +60,12 @@ export async function getAllChats(db: IDBDatabase): Promise<Chat[]> {
  * @returns A promise that resolves to the chat or null if not found
  */
 export async function getChatById(db: IDBDatabase, id: string): Promise<Chat | null> {
+  await ensureAuthSessionLoaded();
+
+  if (isServerPersistenceActive()) {
+    return (await serverGetChatWithSnapshot(id)) as Chat | null;
+  }
+
   return new Promise((resolve, reject) => {
     const transaction = db.transaction(['chats'], 'readonly');
     const store = transaction.objectStore('chats');
@@ -74,7 +88,14 @@ export async function getChatById(db: IDBDatabase, id: string): Promise<Chat | n
  * @returns A promise that resolves when the chat is saved
  */
 export async function saveChat(db: IDBDatabase, chat: Chat): Promise<void> {
-  return new Promise((resolve, reject) => {
+  await ensureAuthSessionLoaded();
+
+  if (isServerPersistenceActive()) {
+    await serverSetMessages(chat.id, chat.messages, chat.urlId, chat.description, chat.timestamp, chat.metadata);
+    return;
+  }
+
+  await new Promise<void>((resolve, reject) => {
     const transaction = db.transaction(['chats'], 'readwrite');
     const store = transaction.objectStore('chats');
     const request = store.put(chat);
@@ -96,7 +117,14 @@ export async function saveChat(db: IDBDatabase, chat: Chat): Promise<void> {
  * @returns A promise that resolves when the chat is deleted
  */
 export async function deleteChat(db: IDBDatabase, id: string): Promise<void> {
-  return new Promise((resolve, reject) => {
+  await ensureAuthSessionLoaded();
+
+  if (isServerPersistenceActive()) {
+    await serverDeleteChat(id);
+    return;
+  }
+
+  await new Promise<void>((resolve, reject) => {
     const transaction = db.transaction(['chats'], 'readwrite');
     const store = transaction.objectStore('chats');
     const request = store.delete(id);

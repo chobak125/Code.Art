@@ -182,7 +182,7 @@ ${escapeBoltTags(file.content)}
         disabled={!ready || loading}
       >
         <GitBranch className="w-4 h-4" />
-        Clone a repo
+        کلون از مخزن گیت
       </Button>
 
       {/* Provider Selection Dialog */}
@@ -192,7 +192,7 @@ ${escapeBoltTags(file.content)}
             <div className="p-6">
               <div className="flex items-center justify-between mb-4">
                 <h3 className="text-lg font-semibold text-bolt-elements-textPrimary dark:text-bolt-elements-textPrimary">
-                  Choose Repository Provider
+                  انتخاب سرویس مخزن گیت
                 </h3>
                 <button
                   onClick={() => setIsDialogOpen(false)}
@@ -216,7 +216,7 @@ ${escapeBoltTags(file.content)}
                         GitHub
                       </div>
                       <div className="text-sm text-bolt-elements-textSecondary dark:text-bolt-elements-textSecondary">
-                        Clone from GitHub repositories
+                        دریافت پروژه از مخازن GitHub
                       </div>
                     </div>
                   </div>
@@ -235,7 +235,7 @@ ${escapeBoltTags(file.content)}
                         GitLab
                       </div>
                       <div className="text-sm text-bolt-elements-textSecondary dark:text-bolt-elements-textSecondary">
-                        Clone from GitLab repositories
+                        دریافت پروژه از مخازن GitLab
                       </div>
                     </div>
                   </div>
@@ -257,10 +257,10 @@ ${escapeBoltTags(file.content)}
                 </div>
                 <div>
                   <h3 className="text-lg font-semibold text-bolt-elements-textPrimary dark:text-bolt-elements-textPrimary">
-                    Import GitHub Repository
+                    ورود مخزن از GitHub
                   </h3>
                   <p className="text-sm text-bolt-elements-textSecondary dark:text-bolt-elements-textSecondary">
-                    Clone a repository from GitHub to your workspace
+                    یک مخزن GitHub را به فضای کاری خود کلون کنید
                   </p>
                 </div>
               </div>
@@ -293,10 +293,10 @@ ${escapeBoltTags(file.content)}
                 </div>
                 <div>
                   <h3 className="text-lg font-semibold text-bolt-elements-textPrimary dark:text-bolt-elements-textPrimary">
-                    Import GitLab Repository
+                    ورود مخزن از GitLab
                   </h3>
                   <p className="text-sm text-bolt-elements-textSecondary dark:text-bolt-elements-textSecondary">
-                    Clone a repository from GitLab to your workspace
+                    یک مخزن GitLab را به فضای کاری خود کلون کنید
                   </p>
                 </div>
               </div>
@@ -318,7 +318,7 @@ ${escapeBoltTags(file.content)}
         </div>
       )}
 
-      {loading && <LoadingOverlay message="Please wait while we clone the repository..." />}
+      {loading && <LoadingOverlay message="لطفاً شکیبا باشید، مخزن در حال کلون شدن است..." />}
     </>
   );
 }

@@ -624,14 +624,14 @@ const InlineDiffComparison = memo(({ beforeCode, afterCode, filename, language }
   if (!highlighter) {
     return (
       <div className="h-full flex items-center justify-center">
-        <div className="text-bolt-elements-textTertiary">Loading diff...</div>
+        <div className="text-bolt-elements-textTertiary">در حال بارگذاری تغییرات...</div>
       </div>
     );
   }
 
   return (
     <FullscreenOverlay isFullscreen={isFullscreen}>
-      <div className="w-full h-full flex flex-col">
+      <div dir="ltr" className="w-full h-full flex flex-col">
         <FileInfo
           filename={filename}
           hasChanges={hasChanges}

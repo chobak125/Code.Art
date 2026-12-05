@@ -1,15 +1,14 @@
 import type { LoaderFunction } from 'react-router';
-import { getApiKeysFromCookie } from '~/lib/api/cookies';
+import { resolveEffectiveApiKeysForRequest } from '~/lib/.server/billing/request-guard';
 
-export const loader: LoaderFunction = async ({ request }) => {
+export const loader: LoaderFunction = async ({ request, context }) => {
   /*
-   * Export only keys supplied by this browser session. Server environment keys
-   * belong to the deployment owner and must never be exposed to anonymous users.
+   * Export only keys supplied by this browser session when personal API keys are allowed.
+   * Server environment keys belong to the deployment owner and must never be exposed.
    */
-  const cookieHeader = request.headers.get('Cookie');
-  const apiKeysFromCookie = getApiKeysFromCookie(cookieHeader);
+  const { apiKeys } = await resolveEffectiveApiKeysForRequest(request, context?.cloudflare?.env as any);
 
-  return Response.json(apiKeysFromCookie, {
+  return Response.json(apiKeys, {
     headers: { 'Cache-Control': 'no-store' },
   });
 };

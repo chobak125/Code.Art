@@ -57,7 +57,7 @@ export default function GitLabConnection({
 
   const handleDisconnect = () => {
     disconnect();
-    toast.success('Disconnected from GitLab');
+    toast.success('اتصال از گیت‌لب قطع شد');
   };
 
   return (
@@ -78,7 +78,7 @@ export default function GitLabConnection({
                 />
               </svg>
             </div>
-            <h3 className="text-base font-medium text-bolt-elements-textPrimary">GitLab Connection</h3>
+            <h3 className="text-base font-medium text-bolt-elements-textPrimary">اتصال گیت‌لب (GitLab)</h3>
           </div>
         </div>
 
@@ -86,15 +86,18 @@ export default function GitLabConnection({
           <div className="text-xs text-bolt-elements-textSecondary bg-bolt-elements-background-depth-1 p-3 rounded-lg mb-4">
             <p className="flex items-center gap-1 mb-1">
               <span className="i-ph:lightbulb w-3.5 h-3.5 text-bolt-elements-icon-success" />
-              <span className="font-medium">Tip:</span> You can also set the{' '}
-              <code className="px-1 py-0.5 bg-bolt-elements-background-depth-2 rounded">VITE_GITLAB_ACCESS_TOKEN</code>{' '}
-              environment variable to connect automatically.
+              <span className="font-medium">نکته:</span> همچنین می‌توانید متغیر محیطی{' '}
+              <code className="px-1 py-0.5 bg-bolt-elements-background-depth-2 rounded" dir="ltr">
+                VITE_GITLAB_ACCESS_TOKEN
+              </code>{' '}
+              را برای اتصال خودکار تنظیم کنید.
             </p>
             <p>
-              For self-hosted GitLab instances, also set{' '}
-              <code className="px-1 py-0.5 bg-bolt-elements-background-depth-2 rounded">
+              برای سرورهای خودمیزبان گیت‌لب، متغیر{' '}
+              <code className="px-1 py-0.5 bg-bolt-elements-background-depth-2 rounded" dir="ltr">
                 VITE_GITLAB_URL=https://your-gitlab-instance.com
-              </code>
+              </code>{' '}
+              را نیز اضافه کنید.
             </p>
           </div>
         )}
@@ -102,9 +105,10 @@ export default function GitLabConnection({
         <form onSubmit={handleConnect}>
           <div className="grid grid-cols-1 gap-4">
             <div>
-              <label className="block text-sm text-bolt-elements-textSecondary mb-2">GitLab URL</label>
+              <label className="block text-sm text-bolt-elements-textSecondary mb-2">نشانی سرور گیت‌لب</label>
               <input
                 type="text"
+                dir="ltr"
                 value={gitlabUrl}
                 onChange={(e) => setGitlabUrl(e.target.value)}
                 disabled={isConnecting || isConnected}
@@ -121,13 +125,14 @@ export default function GitLabConnection({
             </div>
 
             <div>
-              <label className="block text-sm text-bolt-elements-textSecondary mb-2">Access Token</label>
+              <label className="block text-sm text-bolt-elements-textSecondary mb-2">توکن دسترسی</label>
               <input
                 type="password"
+                dir="ltr"
                 value={token}
                 onChange={(e) => setToken(e.target.value)}
                 disabled={isConnecting || isConnected}
-                placeholder="Enter your GitLab access token"
+                placeholder="توکن دسترسی گیت‌لب خود را وارد کنید"
                 className={classNames(
                   'w-full px-3 py-2 rounded-lg text-sm',
                   'bg-bolt-elements-background-depth-1',
@@ -144,11 +149,13 @@ export default function GitLabConnection({
                   rel="noopener noreferrer"
                   className="text-bolt-elements-borderColorActive hover:underline inline-flex items-center gap-1"
                 >
-                  Get your token
+                  دریافت توکن
                   <div className="i-ph:arrow-square-out w-4 h-4" />
                 </a>
                 <span className="mx-2">•</span>
-                <span>Required scopes: api, read_repository</span>
+                <span>
+                  دسترسی‌های لازم: <span dir="ltr">api, read_repository</span>
+                </span>
               </div>
             </div>
           </div>
@@ -176,12 +183,12 @@ export default function GitLabConnection({
                   {isConnecting ? (
                     <>
                       <div className="i-ph:spinner-gap animate-spin" />
-                      Connecting...
+                      در حال اتصال...
                     </>
                   ) : (
                     <>
                       <div className="i-ph:plug-charging w-4 h-4" />
-                      Connect
+                      اتصال
                     </>
                   )}
                 </button>
@@ -190,7 +197,7 @@ export default function GitLabConnection({
                   onClick={() => console.log('Manual test:', { hasToken: Boolean(token), gitlabUrl })}
                   className="px-4 py-2 rounded-lg text-sm bg-gray-500 text-white hover:bg-gray-600"
                 >
-                  Test Values
+                  تست مقادیر
                 </button>
               </>
             ) : (
@@ -206,11 +213,11 @@ export default function GitLabConnection({
                       )}
                     >
                       <div className="i-ph:plug w-4 h-4" />
-                      Disconnect
+                      قطع اتصال
                     </button>
                     <span className="text-sm text-bolt-elements-textSecondary flex items-center gap-1">
                       <div className="i-ph:check-circle w-4 h-4 text-green-500" />
-                      Connected to GitLab
+                      متصل به گیت‌لب
                     </span>
                   </div>
                   <div className="flex items-center gap-2">
@@ -226,7 +233,7 @@ export default function GitLabConnection({
                       className="flex items-center gap-2 hover:bg-bolt-elements-item-backgroundActive/10 hover:text-bolt-elements-textPrimary dark:hover:text-bolt-elements-textPrimary transition-colors"
                     >
                       <div className="i-ph:layout w-4 h-4" />
-                      Dashboard
+                      داشبورد گیت‌لب
                     </Button>
                     <Button
                       onClick={onTestConnection}
@@ -237,12 +244,12 @@ export default function GitLabConnection({
                       {connectionTest?.status === 'testing' ? (
                         <>
                           <div className="i-ph:spinner-gap w-4 h-4 animate-spin" />
-                          Testing...
+                          در حال آزمایش...
                         </>
                       ) : (
                         <>
                           <div className="i-ph:plug-charging w-4 h-4" />
-                          Test Connection
+                          آزمایش اتصال
                         </>
                       )}
                     </Button>

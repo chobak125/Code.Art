@@ -49,16 +49,15 @@ export class GitHubErrorBoundary extends Component<Props, State> {
           </div>
 
           <div>
-            <h3 className="text-lg font-medium text-bolt-elements-textPrimary mb-2">GitHub Integration Error</h3>
+            <h3 className="text-lg font-medium text-bolt-elements-textPrimary mb-2">خطا در اتصال گیت‌هاب</h3>
             <p className="text-sm text-bolt-elements-textSecondary mb-4 max-w-md">
-              Something went wrong while loading GitHub data. This could be due to network issues, API limits, or a
-              temporary problem.
+              هنگام بارگذاری اطلاعات گیت‌هاب مشکلی پیش آمد. ممکن است به دلیل اختلال شبکه، محدودیت API یا مشکل موقت باشد.
             </p>
 
             {this.state.error && (
               <details className="text-xs text-bolt-elements-textTertiary mb-4">
-                <summary className="cursor-pointer hover:text-bolt-elements-textSecondary">Show error details</summary>
-                <pre className="mt-2 p-2 bg-bolt-elements-background-depth-2 rounded text-left overflow-auto">
+                <summary className="cursor-pointer hover:text-bolt-elements-textSecondary">نمایش جزئیات خطا</summary>
+                <pre className="mt-2 p-2 bg-bolt-elements-background-depth-2 rounded text-left overflow-auto" dir="ltr">
                   {this.state.error.message}
                 </pre>
               </details>
@@ -67,10 +66,10 @@ export class GitHubErrorBoundary extends Component<Props, State> {
 
           <div className="flex gap-2">
             <Button variant="outline" size="sm" onClick={this.handleRetry}>
-              Try Again
+              تلاش مجدد
             </Button>
             <Button variant="outline" size="sm" onClick={() => window.location.reload()}>
-              Reload Page
+              بارگذاری مجدد صفحه
             </Button>
           </div>
         </div>
@@ -98,7 +97,7 @@ export function useGitHubErrorHandler() {
      * For example: Sentry, LogRocket, etc.
      */
 
-    return error instanceof Error ? error.message : 'An unknown error occurred';
+    return error instanceof Error ? error.message : 'خطای ناشناخته‌ای رخ داد';
   }, []);
 
   return { handleError };

@@ -20,7 +20,9 @@ export function GitHubUserProfile({ user, className = '' }: GitHubUserProfilePro
         <h4 className="text-sm font-medium text-bolt-elements-textPrimary dark:text-bolt-elements-textPrimary">
           {user.name || user.login}
         </h4>
-        <p className="text-sm text-bolt-elements-textSecondary dark:text-bolt-elements-textSecondary">@{user.login}</p>
+        <p className="text-sm text-bolt-elements-textSecondary dark:text-bolt-elements-textSecondary" dir="ltr">
+          @{user.login}
+        </p>
         {user.bio && (
           <p className="text-xs text-bolt-elements-textTertiary dark:text-bolt-elements-textTertiary mt-1">
             {user.bio}
@@ -29,15 +31,15 @@ export function GitHubUserProfile({ user, className = '' }: GitHubUserProfilePro
         <div className="flex items-center gap-4 mt-2 text-xs text-bolt-elements-textSecondary">
           <span className="flex items-center gap-1">
             <div className="i-ph:users w-3 h-3" />
-            {user.followers} followers
+            {user.followers} دنبال‌کننده
           </span>
           <span className="flex items-center gap-1">
             <div className="i-ph:folder w-3 h-3" />
-            {user.public_repos} public repos
+            {user.public_repos} مخزن عمومی
           </span>
           <span className="flex items-center gap-1">
             <div className="i-ph:file-text w-3 h-3" />
-            {user.public_gists} gists
+            {user.public_gists} جیست
           </span>
         </div>
       </div>

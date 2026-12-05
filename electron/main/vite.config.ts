@@ -20,7 +20,10 @@ export default defineConfig({
         ],
 
         // Add all Node.js built-in modules as external
+        'node:child_process',
+        'node:crypto',
         'node:fs',
+        'node:os',
         'node:path',
         'node:url',
         'node:util',

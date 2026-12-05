@@ -194,16 +194,16 @@ export const ScreenshotSelector = memo(
               const file = new File([blob], 'screenshot.png', { type: 'image/png' });
               setUploadedFiles([...uploadedFiles, file]);
               setImageDataList([...imageDataList, base64Image]);
-              toast.success('Screenshot captured and added to chat');
+              toast.success('اسکرین‌شات گرفته شد و به گفتگو اضافه گردید');
             } else {
-              toast.error('Could not add screenshot to chat');
+              toast.error('امکان افزودن اسکرین‌شات به گفتگو وجود ندارد');
             }
           }
         };
         reader.readAsDataURL(blob);
       } catch (error) {
         console.error('Failed to capture screenshot:', error);
-        toast.error('Failed to capture screenshot');
+        toast.error('ثبت اسکرین‌شات ناموفق بود');
 
         if (mediaStreamRef.current) {
           mediaStreamRef.current.getTracks().forEach((track) => track.stop());

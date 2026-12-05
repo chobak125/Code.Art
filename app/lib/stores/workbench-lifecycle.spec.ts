@@ -8,6 +8,9 @@ vi.mock('~/lib/webcontainer', () => ({ webcontainer: Promise.resolve({ workdir: 
 vi.mock('./files', () => ({
   FilesStore: class {
     files = map({});
+    getFile = vi.fn(() => undefined);
+    createFile = vi.fn(async () => true);
+    saveFile = vi.fn(async () => undefined);
     reset() {
       return Promise.resolve();
     }

@@ -82,9 +82,19 @@ describe('Artifact', () => {
   });
 
   it.each([
-    ['empty', [], 'Project Setup Incomplete', 'No setup actions were generated.'],
-    ['failed', [{ type: 'shell', status: 'failed' }], 'Project Setup Failed', 'One or more setup actions failed.'],
-    ['aborted', [{ type: 'file', status: 'aborted' }], 'Project Setup Incomplete', 'Project setup was interrupted.'],
+    ['empty', [], 'راه‌اندازی پروژه ناتمام ماند', 'هیچ مرحله راه‌اندازی ثبت نشد.'],
+    [
+      'failed',
+      [{ type: 'shell', status: 'failed' }],
+      'راه‌اندازی پروژه ناموفق بود',
+      'یک یا چند مرحله راه‌اندازی با خطا مواجه شد.',
+    ],
+    [
+      'aborted',
+      [{ type: 'file', status: 'aborted' }],
+      'راه‌اندازی پروژه ناتمام ماند',
+      'فرآیند راه‌اندازی پروژه متوقف شد.',
+    ],
   ])(
     'shows a terminal setup status for %s artifacts instead of an endless spinner',
     (_name, actions, title, detail) => {
@@ -102,7 +112,7 @@ describe('Artifact', () => {
 
       expect(container).toHaveTextContent(title);
       expect(container).toHaveTextContent(detail);
-      expect(container).not.toHaveTextContent('Creating Project...');
+      expect(container).not.toHaveTextContent('در حال ساخت پروژه...');
       expect(container.getElementsByClassName('i-svg-spinners:90-ring-with-bg')).toHaveLength(0);
     },
   );
@@ -114,14 +124,14 @@ describe('Artifact', () => {
     });
 
     const { container } = render(<Artifact messageId="message" artifactId="setup" />);
-    expect(container).toHaveTextContent('Creating Project...');
+    expect(container).toHaveTextContent('در حال ساخت پروژه...');
 
     act(() => {
       actions.set({ install: { type: 'shell', status: 'complete' }, server: { type: 'start', status: 'running' } });
     });
 
-    expect(container).toHaveTextContent('Project Created');
-    expect(container).toHaveTextContent('Initial files created');
+    expect(container).toHaveTextContent('پروژه ساخته شد');
+    expect(container).toHaveTextContent('فایل‌های اولیه ایجاد شدند');
     expect(container.getElementsByClassName('i-svg-spinners:90-ring-with-bg')).toHaveLength(0);
   });
 });

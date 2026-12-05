@@ -13,6 +13,7 @@ import LlmErrorAlert from './LLMApiAlert';
 import { Messages, type DisplayMessage } from './Messages.client';
 import ProgressCompilation from './ProgressCompilation';
 import StarterTemplates from './StarterTemplates';
+import { SupabaseChatAlert } from './SupabaseAlert';
 import { ToolApprovalTray } from './ToolApprovalTray';
 import { ExamplePrompts } from '~/components/chat/ExamplePrompts';
 import { ImportFolderButton } from '~/components/chat/ImportFolderButton';
@@ -22,6 +23,7 @@ import { Menu } from '~/components/sidebar/Menu.client';
 import type { ElementInfo } from '~/components/workbench/Inspector';
 import { WorkbenchReopenButton } from '~/components/workbench/WorkbenchReopenButton';
 import { API_KEYS_UPDATED_EVENT, type ApiKeysUpdatedDetail } from '~/lib/api/apiKeys';
+import { CODEX_CLI_MODELS, isDesktopClient, syncDesktopApiKeysToVault } from '~/lib/desktop/codex-client';
 
 const LazyWorkbench = lazy(() =>
   import('~/components/workbench/Workbench.client').then((m) => ({ default: m.Workbench })),
@@ -30,7 +32,7 @@ import { StickToBottom, useStickToBottomContext } from '~/lib/hooks';
 import type { ModelInfo } from '~/lib/modules/llm/types';
 import { expoUrlAtom } from '~/lib/stores/qrCodeStore';
 import { workbenchStore } from '~/lib/stores/workbench';
-import type { ActionAlert, DeployAlert, LlmErrorAlertType } from '~/types/actions';
+import type { ActionAlert, DeployAlert, LlmErrorAlertType, SupabaseAlert } from '~/types/actions';
 import type { ProgressAnnotation } from '~/types/context';
 import type { DesignScheme } from '~/types/design-scheme';
 import type { ProviderInfo } from '~/types/model';
@@ -71,6 +73,8 @@ interface BaseChatProps {
   clearAlert?: () => void;
   deployAlert?: DeployAlert;
   _clearDeployAlert?: () => void;
+  supabaseAlert?: SupabaseAlert;
+  clearSupabaseAlert?: () => void;
   llmErrorAlert?: LlmErrorAlertType;
   clearLlmErrorAlert?: () => void;
   progressAnnotations?: ProgressAnnotation[];
@@ -118,6 +122,8 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       clearAlert,
       deployAlert,
       _clearDeployAlert,
+      supabaseAlert,
+      clearSupabaseAlert,
       llmErrorAlert,
       clearLlmErrorAlert,
       progressAnnotations: incomingProgressAnnotations,
@@ -222,9 +228,17 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
           .then((response) => response.json())
           .then((data) => {
             const typedData = data as { modelList: ModelInfo[] };
-            setModelList(typedData.modelList);
+
+            const combined = isDesktopClient()
+              ? [...typedData.modelList.filter((m) => m.provider !== 'CodexCLI'), ...CODEX_CLI_MODELS]
+              : typedData.modelList;
+            setModelList(combined);
           })
           .catch((error) => {
+            if (isDesktopClient()) {
+              setModelList(CODEX_CLI_MODELS);
+            }
+
             console.error('Error fetching model list:', error);
           })
           .finally(() => {
@@ -237,6 +251,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       const newApiKeys = { ...apiKeys, [providerName]: apiKey };
       setApiKeys(newApiKeys);
       Cookies.set('apiKeys', JSON.stringify(newApiKeys));
+      void syncDesktopApiKeysToVault(newApiKeys);
 
       setIsModelLoading(providerName);
 
@@ -385,11 +400,12 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
           <div className={classNames(styles.Chat, 'flex flex-col flex-grow lg:min-w-[var(--chat-min-width)] h-full')}>
             {!chatStarted && (
               <div id="intro" className="mt-[16vh] max-w-2xl mx-auto text-center px-4 lg:px-0">
-                <h1 className="text-3xl lg:text-6xl font-bold text-bolt-elements-textPrimary mb-4 animate-fade-in">
-                  Where ideas begin
+                <h1 className="text-3xl lg:text-5xl font-bold text-bolt-elements-textPrimary mb-4 animate-fade-in">
+                  ایده‌تان را در چند ثانیه بسازید
                 </h1>
                 <p className="text-md lg:text-xl mb-8 text-bolt-elements-textSecondary animate-fade-in animation-delay-200">
-                  Bring ideas to life in seconds or get help on existing projects.
+                  وب‌سایت یا اپلیکیشن مورد نظرتان را توضیح دهید تا CodeArt آن را طراحی و پیاده‌سازی کند، یا پروژه قبلی
+                  را ادامه دهید.
                 </p>
               </div>
             )}
@@ -442,6 +458,16 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                       postMessage={(message) => {
                         sendMessage?.({} as any, message);
                         clearAlert?.();
+                      }}
+                    />
+                  )}
+                  {supabaseAlert && (
+                    <SupabaseChatAlert
+                      alert={supabaseAlert}
+                      clearAlert={() => clearSupabaseAlert?.()}
+                      postMessage={(message) => {
+                        sendMessage?.({} as any, message);
+                        clearSupabaseAlert?.();
                       }}
                     />
                   )}
@@ -569,7 +595,7 @@ function ScrollToBottom() {
           className="sticky z-50 bottom-0 left-0 right-0 text-4xl rounded-lg px-1.5 py-0.5 flex items-center justify-center mx-auto gap-2 bg-bolt-elements-background-depth-2 border border-bolt-elements-borderColor text-bolt-elements-textPrimary text-sm"
           onClick={() => scrollToBottom()}
         >
-          Go to last message
+          برو به آخرین پیام
           <span className="i-ph:arrow-down animate-bounce" />
         </button>
       </>

@@ -1,7 +1,12 @@
+import { disabledCloudRouteResponse, isConnectorEnabledInPlatform, PLATFORM_CONFIG } from '~/config/platform';
 import { getApiKeysFromCookie } from '~/lib/api/cookies';
 import { withSecurity } from '~/lib/security';
 
 async function vercelUserLoader({ request, context }: { request: Request; context: any }) {
+  if (!isConnectorEnabledInPlatform('vercel')) {
+    return disabledCloudRouteResponse('Vercel');
+  }
+
   try {
     // Get API keys from cookies (server-side only)
     const cookieHeader = request.headers.get('Cookie');
@@ -30,7 +35,7 @@ async function vercelUserLoader({ request, context }: { request: Request; contex
     const response = await fetch('https://api.vercel.com/v2/user', {
       headers: {
         Authorization: `Bearer ${vercelToken}`,
-        'User-Agent': 'bolt.diy-app',
+        'User-Agent': 'CodeArt',
       },
     });
 
@@ -77,6 +82,10 @@ export const loader = withSecurity(vercelUserLoader, {
 });
 
 async function vercelUserAction({ request, context }: { request: Request; context: any }) {
+  if (!isConnectorEnabledInPlatform('vercel')) {
+    return disabledCloudRouteResponse('Vercel');
+  }
+
   try {
     const formData = await request.formData();
     const action = formData.get('action');
@@ -109,7 +118,7 @@ async function vercelUserAction({ request, context }: { request: Request; contex
       const response = await fetch('https://api.vercel.com/v13/projects', {
         headers: {
           Authorization: `Bearer ${vercelToken}`,
-          'User-Agent': 'bolt.diy-app',
+          'User-Agent': PLATFORM_CONFIG.userAgent,
         },
       });
 

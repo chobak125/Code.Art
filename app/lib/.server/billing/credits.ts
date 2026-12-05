@@ -1,0 +1,320 @@
+import { randomUUID } from 'node:crypto';
+import { calculateCreditCost } from './pricing';
+import { ensureDatabaseReady, type RuntimeEnv } from '~/lib/.server/db/client';
+import type {
+  BilledMode,
+  CreditLedgerRow,
+  PaymentOrderRow,
+  PlanRow,
+  UsageLogRow,
+  UserRole,
+  UserRow,
+} from '~/lib/.server/db/types';
+
+export class BillingError extends Error {
+  readonly status: number;
+  readonly code: string;
+
+  constructor(message: string, status = 402, code = 'billing_error') {
+    super(message);
+    this.name = 'BillingError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export interface CreditReservation {
+  reservationId: string;
+  userId: string;
+  role: UserRole;
+  reservedAmount: number;
+  exempt: boolean;
+  billedMode: BilledMode;
+  balanceAfterReserve: number;
+}
+
+export interface SettledUsageResult {
+  actualCost: number;
+  netCharged: number;
+  balanceAfterSettle: number;
+  billedMode: BilledMode;
+}
+
+export async function reserveCreditsForRequest(
+  input: {
+    userId: string;
+    estimatedCredits: number;
+    billedMode: BilledMode;
+    description?: string;
+  },
+  env?: RuntimeEnv,
+): Promise<CreditReservation> {
+  const db = await ensureDatabaseReady(env);
+
+  return db.withTransaction(async (tx) => {
+    const userResult = await tx.query<UserRow>(`SELECT * FROM users WHERE id = $1 FOR UPDATE`, [input.userId]);
+
+    const user = userResult.rows[0];
+
+    if (!user || !user.is_active) {
+      throw new BillingError('حساب کاربری معتبر یا فعال نیست.', 403, 'account_inactive');
+    }
+
+    if (user.role === 'admin') {
+      return {
+        reservationId: randomUUID(),
+        userId: user.id,
+        role: user.role,
+        reservedAmount: 0,
+        exempt: true,
+        billedMode: 'admin_exempt',
+        balanceAfterReserve: Number(user.credit_balance ?? 0),
+      };
+    }
+
+    if (input.billedMode === 'byok' || input.billedMode === 'open') {
+      return {
+        reservationId: randomUUID(),
+        userId: user.id,
+        role: user.role,
+        reservedAmount: 0,
+        exempt: true,
+        billedMode: input.billedMode,
+        balanceAfterReserve: Number(user.credit_balance ?? 0),
+      };
+    }
+
+    const currentBalance = Number(user.credit_balance ?? 0);
+
+    if (currentBalance < 1) {
+      throw new BillingError(
+        'اعتبار حساب شما به پایان رسیده است. برای ادامه، اشتراک یا بسته اعتبار تهیه کنید.',
+        402,
+        'insufficient_credits',
+      );
+    }
+
+    const reserveAmount = Math.max(1, Math.min(currentBalance, Math.ceil(input.estimatedCredits)));
+    const reservationId = randomUUID();
+
+    const updated = await tx.query<{ credit_balance: number }>(
+      `UPDATE users
+       SET credit_balance = credit_balance - $2, updated_at = NOW()
+       WHERE id = $1 AND credit_balance >= $2
+       RETURNING credit_balance`,
+      [user.id, reserveAmount],
+    );
+
+    if (updated.rows.length === 0) {
+      throw new BillingError('اعتبار حساب شما برای پردازش این درخواست کافی نیست.', 402, 'insufficient_credits');
+    }
+
+    const balanceAfterReserve = Number(updated.rows[0].credit_balance);
+
+    await tx.query(
+      `INSERT INTO credit_ledger (id, user_id, amount, balance_after, kind, reference_id, description)
+       VALUES ($1, $2, $3, $4, 'ai_reserve', $5, $6)`,
+      [
+        randomUUID(),
+        user.id,
+        -reserveAmount,
+        balanceAfterReserve,
+        reservationId,
+        input.description || 'رزرو اعتبار برای پردازش هوش مصنوعی',
+      ],
+    );
+
+    return {
+      reservationId,
+      userId: user.id,
+      role: user.role,
+      reservedAmount: reserveAmount,
+      exempt: false,
+      billedMode: 'credits',
+      balanceAfterReserve,
+    };
+  });
+}
+
+export async function settleCreditReservation(
+  input: {
+    reservation: CreditReservation;
+    chatId?: string | null;
+    provider: string;
+    model: string;
+    promptTokens: number;
+    completionTokens: number;
+    totalTokens?: number;
+    failed?: boolean;
+  },
+  env?: RuntimeEnv,
+): Promise<SettledUsageResult> {
+  const db = await ensureDatabaseReady(env);
+  const { reservation } = input;
+  const promptTokens = Math.max(0, Math.round(input.promptTokens || 0));
+  const completionTokens = Math.max(0, Math.round(input.completionTokens || 0));
+  const totalTokens = Math.max(0, Math.round(input.totalTokens ?? promptTokens + completionTokens));
+
+  const calculatedCost =
+    input.failed && totalTokens === 0
+      ? 0
+      : calculateCreditCost({
+          provider: input.provider,
+          model: input.model,
+          promptTokens,
+          completionTokens,
+          totalTokens,
+        });
+
+  return db.withTransaction(async (tx) => {
+    const userResult = await tx.query<UserRow>(`SELECT * FROM users WHERE id = $1 FOR UPDATE`, [reservation.userId]);
+
+    const user = userResult.rows[0];
+    const currentBalance = Number(user?.credit_balance ?? 0);
+
+    if (reservation.exempt) {
+      await tx.query(
+        `INSERT INTO usage_logs (id, user_id, chat_id, provider, model, prompt_tokens, completion_tokens, total_tokens, credit_cost, billed_mode)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+        [
+          randomUUID(),
+          reservation.userId,
+          input.chatId ?? null,
+          input.provider,
+          input.model,
+          promptTokens,
+          completionTokens,
+          totalTokens,
+          reservation.billedMode === 'admin_exempt' ? 0 : calculatedCost,
+          reservation.billedMode,
+        ],
+      );
+
+      return {
+        actualCost: calculatedCost,
+        netCharged: 0,
+        balanceAfterSettle: currentBalance,
+        billedMode: reservation.billedMode,
+      };
+    }
+
+    const delta = reservation.reservedAmount - calculatedCost;
+
+    let finalBalance = currentBalance;
+    let netCharged = reservation.reservedAmount;
+
+    if (delta > 0) {
+      // Refund unused portion of reserved credits
+      const refunded = await tx.query<{ credit_balance: number }>(
+        `UPDATE users
+         SET credit_balance = credit_balance + $2, updated_at = NOW()
+         WHERE id = $1
+         RETURNING credit_balance`,
+        [reservation.userId, delta],
+      );
+      finalBalance = Number(refunded.rows[0].credit_balance);
+      netCharged = calculatedCost;
+
+      await tx.query(
+        `INSERT INTO credit_ledger (id, user_id, amount, balance_after, kind, reference_id, description)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        [
+          randomUUID(),
+          reservation.userId,
+          delta,
+          finalBalance,
+          calculatedCost === 0 ? 'refund' : 'ai_usage_adjust',
+          reservation.reservationId,
+          calculatedCost === 0
+            ? 'بازگشت کامل اعتبار رزروشده به دلیل عدم مصرف توکن'
+            : `بازگشت ${delta} اعتبار مازاد پس از محاسبه مصرف واقعی`,
+        ],
+      );
+    } else if (delta < 0) {
+      // Deduct additional usage, clamped so credit_balance never becomes negative
+      const extraWanted = Math.abs(delta);
+      const extraToDeduct = Math.min(currentBalance, extraWanted);
+
+      if (extraToDeduct > 0) {
+        const charged = await tx.query<{ credit_balance: number }>(
+          `UPDATE users
+           SET credit_balance = credit_balance - $2, updated_at = NOW()
+           WHERE id = $1 AND credit_balance >= $2
+           RETURNING credit_balance`,
+          [reservation.userId, extraToDeduct],
+        );
+
+        if (charged.rows.length > 0) {
+          finalBalance = Number(charged.rows[0].credit_balance);
+          netCharged = reservation.reservedAmount + extraToDeduct;
+
+          await tx.query(
+            `INSERT INTO credit_ledger (id, user_id, amount, balance_after, kind, reference_id, description)
+             VALUES ($1, $2, $3, $4, 'ai_usage_adjust', $5, $6)`,
+            [
+              randomUUID(),
+              reservation.userId,
+              -extraToDeduct,
+              finalBalance,
+              reservation.reservationId,
+              `تسویه مابه‌التفاوت مصرف واقعی (${input.model})`,
+            ],
+          );
+        }
+      }
+    }
+
+    await tx.query(
+      `INSERT INTO usage_logs (id, user_id, chat_id, provider, model, prompt_tokens, completion_tokens, total_tokens, credit_cost, billed_mode)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'credits')`,
+      [
+        randomUUID(),
+        reservation.userId,
+        input.chatId ?? null,
+        input.provider,
+        input.model,
+        promptTokens,
+        completionTokens,
+        totalTokens,
+        netCharged,
+      ],
+    );
+
+    return {
+      actualCost: calculatedCost,
+      netCharged,
+      balanceAfterSettle: finalBalance,
+      billedMode: 'credits',
+    };
+  });
+}
+
+export async function listActivePlans(env?: RuntimeEnv): Promise<PlanRow[]> {
+  const db = await ensureDatabaseReady(env);
+
+  const result = await db.query<PlanRow>(
+    `SELECT * FROM plans WHERE is_active = TRUE ORDER BY sort_order ASC, created_at ASC`,
+  );
+
+  return result.rows;
+}
+
+export async function getUserBillingSummary(userId: string, env?: RuntimeEnv) {
+  const db = await ensureDatabaseReady(env);
+
+  const [ledgerRes, usageRes, ordersRes] = await Promise.all([
+    db.query<CreditLedgerRow>(`SELECT * FROM credit_ledger WHERE user_id = $1 ORDER BY created_at DESC LIMIT 30`, [
+      userId,
+    ]),
+    db.query<UsageLogRow>(`SELECT * FROM usage_logs WHERE user_id = $1 ORDER BY created_at DESC LIMIT 30`, [userId]),
+    db.query<PaymentOrderRow>(`SELECT * FROM payment_orders WHERE user_id = $1 ORDER BY created_at DESC LIMIT 20`, [
+      userId,
+    ]),
+  ]);
+
+  return {
+    ledger: ledgerRes.rows,
+    usageLogs: usageRes.rows,
+    orders: ordersRes.rows,
+  };
+}

@@ -12,6 +12,10 @@ export default function LlmErrorAlert({ alert, clearAlert }: Props) {
 
   const getErrorIcon = () => {
     switch (errorType) {
+      case 'account_auth':
+        return 'i-ph:user-circle-duotone';
+      case 'insufficient_credits':
+        return 'i-ph:coins-duotone';
       case 'authentication':
         return 'i-ph:key-duotone';
       case 'rate_limit':
@@ -25,14 +29,18 @@ export default function LlmErrorAlert({ alert, clearAlert }: Props) {
 
   const getErrorMessage = () => {
     switch (errorType) {
+      case 'account_auth':
+        return 'برای استفاده از دستیار ساخت برنامه در این پلتفرم، ابتدا باید وارد حساب کاربری CodeArt خود شوید.';
+      case 'insufficient_credits':
+        return 'موجودی اعتبار حساب شما کافی نیست. برای ادامه، یک اشتراک یا بسته اعتبار تهیه کنید.';
       case 'authentication':
-        return `Authentication failed with ${provider}. Please check your API key.`;
+        return `احراز هویت با ${provider} ناموفق بود. لطفاً کلید API را بررسی کنید.`;
       case 'rate_limit':
-        return `Rate limit exceeded for ${provider}. Please wait before retrying.`;
+        return `سقف تعداد درخواست برای ${provider} پر شده است. کمی بعد دوباره تلاش کنید.`;
       case 'quota':
-        return `Quota exceeded for ${provider}. Please check your account limits.`;
+        return `اعتبار یا سهمیه حساب ${provider} به پایان رسیده است.`;
       default:
-        return 'An error occurred while processing your request.';
+        return 'هنگام پردازش درخواست شما خطایی رخ داد.';
     }
   };
 
@@ -55,7 +63,7 @@ export default function LlmErrorAlert({ alert, clearAlert }: Props) {
             <div className={`${getErrorIcon()} text-xl text-bolt-elements-button-danger-text`}></div>
           </motion.div>
 
-          <div className="ml-3 flex-1">
+          <div className="ms-3 flex-1">
             <motion.h3
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
@@ -75,7 +83,7 @@ export default function LlmErrorAlert({ alert, clearAlert }: Props) {
 
               {description && (
                 <div className="text-xs text-bolt-elements-textSecondary p-2 bg-bolt-elements-background-depth-3 rounded mt-4 mb-4">
-                  Error Details: {description}
+                  جزئیات: {description}
                 </div>
               )}
             </motion.div>
@@ -86,7 +94,23 @@ export default function LlmErrorAlert({ alert, clearAlert }: Props) {
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: 0.3 }}
             >
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
+                {errorType === 'account_auth' && (
+                  <a
+                    href="/login"
+                    className="px-3 py-1.5 rounded-md text-sm font-medium bg-accent-500 hover:bg-accent-600 text-white transition-colors"
+                  >
+                    ورود یا ثبت‌نام
+                  </a>
+                )}
+                {errorType === 'insufficient_credits' && (
+                  <a
+                    href="/pricing"
+                    className="px-3 py-1.5 rounded-md text-sm font-medium bg-accent-500 hover:bg-accent-600 text-white transition-colors"
+                  >
+                    خرید اشتراک یا شارژ اعتبار
+                  </a>
+                )}
                 <button
                   onClick={clearAlert}
                   className={classNames(
@@ -97,7 +121,7 @@ export default function LlmErrorAlert({ alert, clearAlert }: Props) {
                     'text-bolt-elements-button-secondary-text',
                   )}
                 >
-                  Dismiss
+                  بستن
                 </button>
               </div>
             </motion.div>

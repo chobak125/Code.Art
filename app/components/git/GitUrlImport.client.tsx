@@ -106,7 +106,7 @@ ${escapeBoltTags(file.content)}
         }
       } catch (error) {
         console.error('Error during import:', error);
-        toast.error('Failed to import repository');
+        toast.error('وارد کردن مخزن ناموفق بود');
         setLoading(false);
         window.location.href = '/';
 
@@ -129,7 +129,7 @@ ${escapeBoltTags(file.content)}
 
     importRepo(url).catch((error) => {
       console.error('Error importing repo:', error);
-      toast.error('Failed to import repository');
+      toast.error('وارد کردن مخزن ناموفق بود');
       setLoading(false);
       window.location.href = '/';
     });
@@ -141,7 +141,7 @@ ${escapeBoltTags(file.content)}
       {() => (
         <>
           <Chat />
-          {loading && <LoadingOverlay message="Please wait while we clone the repository..." />}
+          {loading && <LoadingOverlay message="لطفاً صبر کنید، مخزن در حال دریافت است..." />}
         </>
       )}
     </ClientOnly>

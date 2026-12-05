@@ -33,18 +33,18 @@ export default function McpServerListItem({ toolName, toolSchema }: McpToolProps
   const description = typeof toolSchema.description === 'string' ? toolSchema.description : undefined;
 
   return (
-    <div className="mt-2 ml-4 p-3 rounded-md bg-bolt-elements-background-depth-2 text-xs">
+    <div className="mt-2 ms-4 p-3 rounded-md bg-bolt-elements-background-depth-2 text-xs">
       <div className="flex flex-col gap-1.5">
-        <h3 className="text-bolt-elements-textPrimary font-semibold truncate" title={toolName}>
+        <h3 className="text-bolt-elements-textPrimary font-semibold truncate" title={toolName} dir="ltr">
           {toolName}
         </h3>
 
-        <p className="text-bolt-elements-textSecondary">{description || 'No description available'}</p>
+        <p className="text-bolt-elements-textSecondary">{description || 'توضیحی ثبت نشده است'}</p>
 
         {Object.keys(parameters).length > 0 && (
           <div className="mt-2.5">
-            <h4 className="text-bolt-elements-textSecondary font-semibold mb-1.5">Parameters:</h4>
-            <ul className="ml-1 space-y-2">
+            <h4 className="text-bolt-elements-textSecondary font-semibold mb-1.5">پارامترها:</h4>
+            <ul className="ms-1 space-y-2">
               {Object.entries(parameters).map(([paramName, paramDetails]) => (
                 <li key={paramName} className="break-words">
                   <div className="flex items-start">

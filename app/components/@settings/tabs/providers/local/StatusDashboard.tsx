@@ -19,13 +19,13 @@ function StatusDashboard({ onBack }: { onBack: () => void }) {
           size="sm"
           onClick={onBack}
           className="bg-transparent hover:bg-transparent text-bolt-elements-textSecondary hover:text-bolt-elements-textPrimary transition-all duration-200 p-2"
-          aria-label="Back to Dashboard"
+          aria-label="بازگشت به داشبورد"
         >
-          <ArrowLeft className="w-4 h-4" />
+          <ArrowLeft className="w-4 h-4 rotate-180" />
         </Button>
         <div>
-          <h2 className="text-xl font-semibold text-bolt-elements-textPrimary">Provider Status</h2>
-          <p className="text-sm text-bolt-elements-textSecondary">Monitor the health of your local AI providers</p>
+          <h2 className="text-xl font-semibold text-bolt-elements-textPrimary">وضعیت ارائه‌دهندگان</h2>
+          <p className="text-sm text-bolt-elements-textSecondary">پایش وضعیت سلامت سرویس‌های هوش مصنوعی محلی</p>
         </div>
       </div>
 
@@ -33,9 +33,9 @@ function StatusDashboard({ onBack }: { onBack: () => void }) {
         <Card className="bg-bolt-elements-background-depth-2">
           <CardContent className="p-8 text-center">
             <Cable className="w-16 h-16 mx-auto text-bolt-elements-textTertiary mb-4" />
-            <h3 className="text-lg font-medium text-bolt-elements-textPrimary mb-2">No Endpoints Configured</h3>
+            <h3 className="text-lg font-medium text-bolt-elements-textPrimary mb-2">آدرسی پیکربندی نشده است</h3>
             <p className="text-sm text-bolt-elements-textSecondary">
-              Configure and enable local providers to see their endpoint status here.
+              برای مشاهده وضعیت، ارائه‌دهندگان محلی را پیکربندی و فعال کنید.
             </p>
           </CardContent>
         </Card>
@@ -53,7 +53,9 @@ function StatusDashboard({ onBack }: { onBack: () => void }) {
                     </div>
                     <div>
                       <h3 className="font-semibold text-bolt-elements-textPrimary">{status.provider}</h3>
-                      <p className="text-xs text-bolt-elements-textSecondary font-mono">{status.baseUrl}</p>
+                      <p className="text-xs text-bolt-elements-textSecondary font-mono" dir="ltr">
+                        {status.baseUrl}
+                      </p>
                     </div>
                   </div>
                   <HealthStatusBadge status={status.status} responseTime={status.responseTime} />
@@ -61,21 +63,21 @@ function StatusDashboard({ onBack }: { onBack: () => void }) {
 
                 <div className="grid grid-cols-3 gap-4 text-sm">
                   <div className="text-center">
-                    <div className="text-bolt-elements-textSecondary">Models</div>
+                    <div className="text-bolt-elements-textSecondary">مدل‌ها</div>
                     <div className="text-lg font-semibold text-bolt-elements-textPrimary">
                       {status.availableModels?.length || 0}
                     </div>
                   </div>
                   <div className="text-center">
-                    <div className="text-bolt-elements-textSecondary">Version</div>
+                    <div className="text-bolt-elements-textSecondary">نسخه</div>
                     <div className="text-lg font-semibold text-bolt-elements-textPrimary">
-                      {status.version || 'Unknown'}
+                      {status.version || 'نامشخص'}
                     </div>
                   </div>
                   <div className="text-center">
-                    <div className="text-bolt-elements-textSecondary">Last Check</div>
+                    <div className="text-bolt-elements-textSecondary">آخرین بررسی</div>
                     <div className="text-lg font-semibold text-bolt-elements-textPrimary">
-                      {status.lastChecked ? new Date(status.lastChecked).toLocaleTimeString() : 'Never'}
+                      {status.lastChecked ? new Date(status.lastChecked).toLocaleTimeString('fa-IR') : 'هرگز'}
                     </div>
                   </div>
                 </div>

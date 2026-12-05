@@ -1,5 +1,5 @@
 export const LoadingOverlay = ({
-  message = 'Loading...',
+  message = 'در حال بارگذاری...',
   progress,
   progressText,
 }: {

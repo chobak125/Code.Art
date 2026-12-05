@@ -66,7 +66,7 @@ export default function GitHubTab() {
     if (!connection?.user) {
       setConnectionTest({
         status: 'error',
-        message: 'No connection established',
+        message: 'اتصالی برقرار نیست',
         timestamp: Date.now(),
       });
       return;
@@ -74,7 +74,7 @@ export default function GitHubTab() {
 
     setConnectionTest({
       status: 'testing',
-      message: 'Testing connection...',
+      message: 'در حال آزمایش اتصال...',
     });
 
     try {
@@ -83,20 +83,20 @@ export default function GitHubTab() {
       if (isValid) {
         setConnectionTest({
           status: 'success',
-          message: `Connected successfully as ${connection.user.login}`,
+          message: `اتصال با موفقیت به حساب ${connection.user.login} برقرار شد`,
           timestamp: Date.now(),
         });
       } else {
         setConnectionTest({
           status: 'error',
-          message: 'Connection test failed',
+          message: 'آزمایش اتصال ناموفق بود',
           timestamp: Date.now(),
         });
       }
     } catch (error) {
       setConnectionTest({
         status: 'error',
-        message: `Connection failed: ${error instanceof Error ? error.message : 'Unknown error'}`,
+        message: `خطا در اتصال: ${error instanceof Error ? error.message : 'خطای ناشناخته'}`,
         timestamp: Date.now(),
       });
     }
@@ -108,9 +108,9 @@ export default function GitHubTab() {
       <div className="space-y-6">
         <div className="flex items-center gap-2">
           <GithubLogo />
-          <h2 className="text-lg font-medium text-bolt-elements-textPrimary">GitHub Integration</h2>
+          <h2 className="text-lg font-medium text-bolt-elements-textPrimary">یکپارچه‌سازی گیت‌هاب (GitHub)</h2>
         </div>
-        <LoadingState message="Checking GitHub connection..." />
+        <LoadingState message="در حال بررسی اتصال گیت‌هاب..." />
       </div>
     );
   }
@@ -121,13 +121,13 @@ export default function GitHubTab() {
       <div className="space-y-6">
         <div className="flex items-center gap-2">
           <GithubLogo />
-          <h2 className="text-lg font-medium text-bolt-elements-textPrimary">GitHub Integration</h2>
+          <h2 className="text-lg font-medium text-bolt-elements-textPrimary">یکپارچه‌سازی گیت‌هاب (GitHub)</h2>
         </div>
         <ErrorState
-          title="Connection Error"
+          title="خطای اتصال"
           message={error}
           onRetry={() => window.location.reload()}
-          retryLabel="Reload Page"
+          retryLabel="بارگذاری مجدد صفحه"
         />
       </div>
     );
@@ -139,11 +139,10 @@ export default function GitHubTab() {
       <div className="space-y-6">
         <div className="flex items-center gap-2">
           <GithubLogo />
-          <h2 className="text-lg font-medium text-bolt-elements-textPrimary">GitHub Integration</h2>
+          <h2 className="text-lg font-medium text-bolt-elements-textPrimary">یکپارچه‌سازی گیت‌هاب (GitHub)</h2>
         </div>
         <p className="text-sm text-bolt-elements-textSecondary">
-          Connect your GitHub account to enable advanced repository management features, statistics, and seamless
-          integration.
+          حساب گیت‌هاب خود را متصل کنید تا مدیریت مخازن، آمار و همگام‌سازی کدها فعال شود.
         </p>
         <GitHubConnection connectionTest={connectionTest} onTestConnection={handleTestConnection} />
         <ConnectorActionPermissions
@@ -151,10 +150,10 @@ export default function GitHubTab() {
           actions={[
             {
               id: 'read_account',
-              name: 'Read account profile',
-              description: 'Show the connected GitHub account profile.',
+              name: 'مشاهده پروفایل حساب',
+              description: 'نمایش اطلاعات پروفایل حساب گیت‌هاب متصل‌شده.',
             },
-            { id: 'read_repositories', name: 'Read repositories', description: 'Fetch repository and activity data.' },
+            { id: 'read_repositories', name: 'خواندن مخازن', description: 'دریافت فهرست مخازن و آمار فعالیت‌ها.' },
           ]}
         />
       </div>
@@ -174,12 +173,15 @@ export default function GitHubTab() {
           <div className="flex items-center gap-2">
             <GithubLogo />
             <h2 className="text-lg font-medium text-bolt-elements-textPrimary dark:text-bolt-elements-textPrimary">
-              GitHub Integration
+              یکپارچه‌سازی گیت‌هاب (GitHub)
             </h2>
           </div>
           <div className="flex items-center gap-2">
             {connection?.rateLimit && (
-              <div className="flex items-center gap-2 px-3 py-1 bg-bolt-elements-background-depth-1 rounded-lg text-xs">
+              <div
+                className="flex items-center gap-2 px-3 py-1 bg-bolt-elements-background-depth-1 rounded-lg text-xs"
+                dir="ltr"
+              >
                 <div className="i-ph:cloud w-4 h-4 text-bolt-elements-textSecondary" />
                 <span className="text-bolt-elements-textSecondary">
                   API: {connection.rateLimit.remaining}/{connection.rateLimit.limit}
@@ -190,7 +192,7 @@ export default function GitHubTab() {
         </motion.div>
 
         <p className="text-sm text-bolt-elements-textSecondary dark:text-bolt-elements-textSecondary">
-          Manage your GitHub integration with advanced repository features and comprehensive statistics
+          مدیریت اتصال گیت‌هاب، مخازن کد و آمار حساب کاربری
         </p>
 
         {/* Connection Test Results */}
@@ -209,10 +211,10 @@ export default function GitHubTab() {
           actions={[
             {
               id: 'read_account',
-              name: 'Read account profile',
-              description: 'Show the connected GitHub account profile.',
+              name: 'مشاهده پروفایل حساب',
+              description: 'نمایش اطلاعات پروفایل حساب گیت‌هاب متصل‌شده.',
             },
-            { id: 'read_repositories', name: 'Read repositories', description: 'Fetch repository and activity data.' },
+            { id: 'read_repositories', name: 'خواندن مخازن', description: 'دریافت فهرست مخازن و آمار فعالیت‌ها.' },
           ]}
         />
 

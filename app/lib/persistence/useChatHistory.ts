@@ -17,12 +17,40 @@ import {
 } from './db';
 import { createMessage, getMessageAnnotations, hasMessageFlag, type AnyPart } from './messageMigration';
 import type { Snapshot } from './types';
+import { isServerPersistenceActive } from '~/lib/stores/auth';
 import type { FileMap } from '~/lib/stores/files';
 import { logStore } from '~/lib/stores/logs'; // Import logStore
 import { workbenchStore } from '~/lib/stores/workbench';
-import { webcontainer } from '~/lib/webcontainer';
+import { webcontainer, webcontainerContext } from '~/lib/webcontainer';
 import type { ContextAnnotation } from '~/types/context';
 import { detectProjectCommands, createCommandActionsString } from '~/utils/projectCommands';
+
+async function syncWorkspaceRuntime(workspaceId: string): Promise<void> {
+  const isVitest =
+    (typeof process !== 'undefined' && Boolean(process.env?.VITEST)) ||
+    (typeof globalThis !== 'undefined' && '__vitest_worker__' in globalThis);
+
+  if (webcontainerContext?.mode !== 'docker' && isVitest) {
+    return;
+  }
+
+  if (webcontainerContext?.mode === 'webcontainer') {
+    return;
+  }
+
+  try {
+    const wc = (await webcontainer) as unknown as {
+      mode?: string;
+      setWorkspaceId?: (id: string) => Promise<void>;
+    };
+
+    if (wc?.mode === 'docker' && typeof wc.setWorkspaceId === 'function') {
+      await wc.setWorkspaceId(workspaceId);
+    }
+  } catch (error) {
+    logStore.logError('Failed to sync runtime workspace', error);
+  }
+}
 
 export interface ChatHistoryItem {
   id: string;
@@ -31,6 +59,7 @@ export interface ChatHistoryItem {
   messages: UIMessage[];
   timestamp: string;
   metadata?: IChatMetadata;
+  projectId?: string | null;
 }
 
 const persistenceEnabled = !import.meta.env.VITE_DISABLE_PERSISTENCE;
@@ -40,6 +69,7 @@ export const db = persistenceEnabled ? await openDatabase() : undefined;
 export const chatId = atom<string | undefined>(undefined);
 export const description = atom<string | undefined>(undefined);
 export const chatMetadata = atom<IChatMetadata | undefined>(undefined);
+export { activeProjectId } from '~/lib/stores/project';
 
 let filesystemTransitionQueue: Promise<void> = Promise.resolve();
 
@@ -116,13 +146,13 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
       }
     };
 
-    if (!db) {
+    if (!db && !isServerPersistenceActive()) {
       setReady(true);
 
       if (persistenceEnabled) {
-        const error = new Error('Chat persistence is unavailable');
+        const error = new Error('ذخیره‌سازی تاریخچه گفتگو در دسترس نیست');
         logStore.logError('Chat persistence initialization failed', error);
-        toast.error('Chat persistence is unavailable');
+        toast.error('ذخیره‌سازی تاریخچه گفتگو در دسترس نیست');
       }
 
       return cleanup;
@@ -133,9 +163,9 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
         setReady(false);
       }
 
-      getCachedMessages(db, mixedId)
+      getCachedMessages(db as IDBDatabase, mixedId)
         .then(async (storedMessages) => {
-          const snapshot = storedMessages ? await getCachedSnapshot(db, storedMessages.id) : undefined;
+          const snapshot = storedMessages ? await getCachedSnapshot(db as IDBDatabase, storedMessages.id) : undefined;
 
           return [storedMessages, snapshot] as const;
         })
@@ -173,6 +203,7 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
               await serializeFilesystemTransition(async () => {
                 if (isCurrentLoad()) {
                   await workbenchStore.resetWorkbench(isCurrentLoad);
+                  await syncWorkspaceRuntime(storedMessages.id);
                 }
               });
 
@@ -245,7 +276,7 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
               // Call the modified function to get only the command actions string
               const commandActionsString = createCommandActionsString(projectCommands);
 
-              const restoredAssistantText = `Bolt Restored your chat from a snapshot. You can revert this message to load the full chat history.
+              const restoredAssistantText = `CodeArt گفتگوی شما را از یک نقطه ذخیره (Snapshot) بازیابی کرد. برای مشاهده کل تاریخچه گفتگو می‌توانید به نسخه قبلی برگردید.
                   <boltArtifact id="restored-project-setup" title="Restored Project & Setup" type="bundled">
                   ${Object.entries(snapshot?.files || {})
                     .map(([key, value]) => {
@@ -408,6 +439,7 @@ ${value.content}
       void serializeFilesystemTransition(async () => {
         if (leftChat && isCurrentLoad()) {
           await workbenchStore.resetWorkbench(isCurrentLoad);
+          await syncWorkspaceRuntime('default');
         }
       })
         .then(() => {
@@ -437,7 +469,7 @@ ${value.content}
 
   const takeSnapshot = useCallback(
     async (chatRecordId: string, chatIdx: string, files: FileMap, chatSummary?: string) => {
-      if (!chatRecordId || !db) {
+      if (!chatRecordId || (!db && !isServerPersistenceActive())) {
         return;
       }
 
@@ -449,7 +481,7 @@ ${value.content}
 
       // localStorage.setItem(`snapshot:${id}`, JSON.stringify(snapshot)); // Remove localStorage usage
       try {
-        await setSnapshot(db, chatRecordId, snapshot);
+        await setSnapshot(db as IDBDatabase, chatRecordId, snapshot);
       } catch (error) {
         console.error('Failed to save snapshot:', error);
         toast.error('Failed to save chat snapshot.');

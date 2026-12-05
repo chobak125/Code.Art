@@ -535,6 +535,34 @@ export async function createProjectMcpBridge() {
         await workbenchStore.waitForExecutionQueue();
         assertProjectCurrent();
 
+        const wc = (await webcontainer) as unknown as {
+          mode?: string;
+          search?: (
+            query: string,
+            options?: { path?: string; maxResults?: number },
+          ) => Promise<Array<{ file: string; line: number; column: number; text: string }>>;
+        };
+
+        if (wc?.mode === 'docker' && typeof wc.search === 'function') {
+          const matches = await wc.search(query, {
+            path: safePath,
+            maxResults: limit,
+          });
+          assertProjectCurrent();
+
+          return success({
+            query,
+            path: safePath,
+            matches: matches.map((m) => ({
+              path: m.file.startsWith(`${WORK_DIR}/`) ? m.file.slice(`${WORK_DIR}/`.length) : m.file,
+              line: m.line,
+              column: m.column,
+              lineText: m.text,
+            })),
+            truncated: matches.length >= limit,
+          });
+        }
+
         const result = await searchWithRipgrep(
           {
             query,
@@ -788,6 +816,70 @@ export async function createProjectMcpBridge() {
       ]);
 
       return success({ processId, stopped: true, command: record.command, purpose: record.purpose });
+    },
+  );
+
+  server.registerTool(
+    'project_db_tables',
+    {
+      description: projectToolDefinitions.project_db_tables.description,
+      inputSchema: {},
+    },
+    async (_args, extra) => {
+      try {
+        const wsId = chatId.get() || 'default';
+
+        const response = await fetch(`/api/project-db/tables?workspaceId=${encodeURIComponent(wsId)}`, {
+          credentials: 'same-origin',
+          signal: extra.signal,
+        });
+
+        const body = (await response.json()) as { tables?: unknown[]; error?: boolean; message?: string };
+
+        if (!response.ok || body.error) {
+          throw new Error(body.message || `دریافت جداول ناموفق بود (${response.status}).`);
+        }
+
+        return success({ tables: body.tables || [] });
+      } catch (error) {
+        return failure(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    'project_db_query',
+    {
+      description: projectToolDefinitions.project_db_query.description,
+      inputSchema: { sql: z.string().min(1).max(50_000) },
+    },
+    async ({ sql }, extra) => {
+      try {
+        const wsId = chatId.get() || 'default';
+
+        const response = await fetch('/api/project-db/query', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ workspaceId: wsId, sql }),
+          signal: extra.signal,
+        });
+
+        const body = (await response.json()) as {
+          ok?: boolean;
+          result?: unknown;
+          error?: boolean;
+          message?: string;
+        };
+
+        if (!response.ok || !body.ok) {
+          throw new Error(body.message || `اجرای کوئری SQL ناموفق بود (${response.status}).`);
+        }
+
+        return success(body.result);
+      } catch (error) {
+        return failure(error);
+      }
     },
   );
 

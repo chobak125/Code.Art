@@ -1,0 +1,15 @@
+# Caddy Automatic HTTPS Reverse Proxy (Zero-Config Let's Encrypt TLS)
+# Replace codeart.yourdomain.com with your real domain pointing to this VPS.
+
+codeart.yourdomain.com {
+    encode zstd gzip
+
+    request_body {
+        max_size 32MB
+    }
+
+    reverse_proxy app-prod:5173 {
+        flush_interval -1
+        header_up X-Forwarded-Proto {scheme}
+    }
+}

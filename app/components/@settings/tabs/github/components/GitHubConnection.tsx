@@ -47,7 +47,7 @@ export function GitHubConnection({ connectionTest, onTestConnection }: GitHubCon
       <div className="flex items-center justify-center p-8">
         <div className="flex items-center gap-2">
           <div className="i-ph:spinner-gap-bold animate-spin w-4 h-4" />
-          <span className="text-bolt-elements-textSecondary">Loading connection...</span>
+          <span className="text-bolt-elements-textSecondary">در حال بارگذاری اتصال...</span>
         </div>
       </div>
     );
@@ -65,17 +65,24 @@ export function GitHubConnection({ connectionTest, onTestConnection }: GitHubCon
           <div className="text-xs text-bolt-elements-textSecondary bg-bolt-elements-background-depth-1 dark:bg-bolt-elements-background-depth-1 p-3 rounded-lg mb-4">
             <p className="flex items-center gap-1 mb-1">
               <span className="i-ph:lightbulb w-3.5 h-3.5 text-bolt-elements-icon-success dark:text-bolt-elements-icon-success" />
-              <span className="font-medium">Tip:</span> You can also set the{' '}
-              <code className="px-1 py-0.5 bg-bolt-elements-background-depth-2 dark:bg-bolt-elements-background-depth-2 rounded">
+              <span className="font-medium">نکته:</span> همچنین می‌توانید متغیر محیطی{' '}
+              <code
+                className="px-1 py-0.5 bg-bolt-elements-background-depth-2 dark:bg-bolt-elements-background-depth-2 rounded"
+                dir="ltr"
+              >
                 VITE_GITHUB_ACCESS_TOKEN
               </code>{' '}
-              environment variable to connect automatically.
+              را برای اتصال خودکار تنظیم کنید.
             </p>
             <p>
-              For fine-grained tokens, also set{' '}
-              <code className="px-1 py-0.5 bg-bolt-elements-background-depth-2 dark:bg-bolt-elements-background-depth-2 rounded">
+              برای توکن‌های دقیق (Fine-grained)، مقدار{' '}
+              <code
+                className="px-1 py-0.5 bg-bolt-elements-background-depth-2 dark:bg-bolt-elements-background-depth-2 rounded"
+                dir="ltr"
+              >
                 VITE_GITHUB_TOKEN_TYPE=fine-grained
-              </code>
+              </code>{' '}
+              را نیز تنظیم کنید.
             </p>
           </div>
         )}
@@ -84,7 +91,7 @@ export function GitHubConnection({ connectionTest, onTestConnection }: GitHubCon
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
               <label className="block text-sm text-bolt-elements-textSecondary dark:text-bolt-elements-textSecondary mb-2">
-                Token Type
+                نوع توکن
               </label>
               <select
                 value={tokenType}
@@ -99,23 +106,22 @@ export function GitHubConnection({ connectionTest, onTestConnection }: GitHubCon
                   'disabled:opacity-50',
                 )}
               >
-                <option value="classic">Personal Access Token (Classic)</option>
-                <option value="fine-grained">Fine-grained Token</option>
+                <option value="classic">توکن دسترسی شخصی (کلاسیک)</option>
+                <option value="fine-grained">توکن دسترسی محدود (Fine-grained)</option>
               </select>
             </div>
 
             <div>
               <label className="block text-sm text-bolt-elements-textSecondary dark:text-bolt-elements-textSecondary mb-2">
-                {tokenType === 'classic' ? 'Personal Access Token' : 'Fine-grained Token'}
+                {tokenType === 'classic' ? 'توکن دسترسی شخصی' : 'توکن محدود (Fine-grained)'}
               </label>
               <input
                 type="password"
+                dir="ltr"
                 value={token}
                 onChange={(e) => setToken(e.target.value)}
                 disabled={isConnecting || isConnected}
-                placeholder={`Enter your GitHub ${
-                  tokenType === 'classic' ? 'personal access token' : 'fine-grained token'
-                }`}
+                placeholder={`توکن گیت‌هاب (${tokenType === 'classic' ? 'کلاسیک' : 'Fine-grained'}) را وارد کنید`}
                 className={classNames(
                   'w-full px-3 py-2 rounded-lg text-sm',
                   'bg-[#F8F8F8] dark:bg-[#1A1A1A]',
@@ -132,13 +138,15 @@ export function GitHubConnection({ connectionTest, onTestConnection }: GitHubCon
                   rel="noopener noreferrer"
                   className="text-bolt-elements-borderColorActive hover:underline inline-flex items-center gap-1"
                 >
-                  Get your token
+                  دریافت توکن
                   <div className="i-ph:arrow-square-out w-4 h-4" />
                 </a>
                 <span className="mx-2">•</span>
                 <span>
-                  Required scopes:{' '}
-                  {tokenType === 'classic' ? 'repo, read:org, read:user' : 'Repository access, Organization access'}
+                  دسترسی‌های لازم:{' '}
+                  <span dir="ltr">
+                    {tokenType === 'classic' ? 'repo, read:org, read:user' : 'Repository access, Organization access'}
+                  </span>
                 </span>
               </div>
             </div>
@@ -166,12 +174,12 @@ export function GitHubConnection({ connectionTest, onTestConnection }: GitHubCon
                 {isConnecting ? (
                   <>
                     <div className="i-ph:spinner-gap animate-spin" />
-                    Connecting...
+                    در حال اتصال...
                   </>
                 ) : (
                   <>
                     <div className="i-ph:plug-charging w-4 h-4" />
-                    Connect
+                    اتصال
                   </>
                 )}
               </button>
@@ -188,11 +196,11 @@ export function GitHubConnection({ connectionTest, onTestConnection }: GitHubCon
                     )}
                   >
                     <div className="i-ph:plug w-4 h-4" />
-                    Disconnect
+                    قطع اتصال
                   </button>
                   <span className="text-sm text-bolt-elements-textSecondary flex items-center gap-1">
                     <div className="i-ph:check-circle w-4 h-4 text-green-500" />
-                    Connected to GitHub
+                    متصل به گیت‌هاب
                   </span>
                 </div>
                 <div className="flex items-center gap-2">
@@ -202,7 +210,7 @@ export function GitHubConnection({ connectionTest, onTestConnection }: GitHubCon
                     className="flex items-center gap-2 hover:bg-bolt-elements-item-backgroundActive/10 hover:text-bolt-elements-textPrimary dark:hover:text-bolt-elements-textPrimary transition-colors"
                   >
                     <div className="i-ph:layout w-4 h-4" />
-                    Dashboard
+                    داشبورد گیت‌هاب
                   </Button>
                   <Button
                     onClick={onTestConnection}
@@ -213,12 +221,12 @@ export function GitHubConnection({ connectionTest, onTestConnection }: GitHubCon
                     {connectionTest?.status === 'testing' ? (
                       <>
                         <div className="i-ph:spinner-gap w-4 h-4 animate-spin" />
-                        Testing...
+                        در حال آزمایش...
                       </>
                     ) : (
                       <>
                         <div className="i-ph:plug-charging w-4 h-4" />
-                        Test Connection
+                        آزمایش اتصال
                       </>
                     )}
                   </Button>

@@ -1,7 +1,12 @@
 import type { ActionFunction } from 'react-router';
+import { disabledCloudRouteResponse, isConnectorEnabledInPlatform } from '~/config/platform';
 import type { SupabaseProject } from '~/types/supabase';
 
 export const action: ActionFunction = async ({ request }) => {
+  if (!isConnectorEnabledInPlatform('supabase')) {
+    return disabledCloudRouteResponse('Supabase Cloud');
+  }
+
   if (request.method !== 'POST') {
     return Response.json({ error: 'Method not allowed' }, { status: 405 });
   }

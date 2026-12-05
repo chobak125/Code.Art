@@ -69,31 +69,31 @@ export interface TabWindowConfig {
 }
 
 export const TAB_LABELS: Record<TabType, string> = {
-  profile: 'Profile',
-  settings: 'Settings',
-  notifications: 'Notifications',
-  features: 'Features',
-  data: 'Data Management',
-  'cloud-providers': 'Cloud Providers',
-  'local-providers': 'Local Providers',
-  connectors: 'Connectors',
-  github: 'GitHub',
-  gitlab: 'GitLab',
-  netlify: 'Netlify',
-  vercel: 'Vercel',
-  supabase: 'Supabase',
-  'event-logs': 'Event Logs',
-  mcp: 'MCP Servers',
-  plugins: 'Plugins',
+  profile: 'پروفایل',
+  settings: 'تنظیمات',
+  notifications: 'اعلان‌ها',
+  features: 'قابلیت‌ها',
+  data: 'مدیریت داده‌ها',
+  'cloud-providers': 'ارائه‌دهندگان ابری',
+  'local-providers': 'ارائه‌دهندگان محلی',
+  connectors: 'سرویس‌های متصل',
+  github: 'گیت‌هاب (GitHub)',
+  gitlab: 'گیت‌لب (GitLab)',
+  netlify: 'نِتلیفای (Netlify)',
+  vercel: 'وِرسل (Vercel)',
+  supabase: 'سوپابیس / دیتابیس',
+  'event-logs': 'گزارش رویدادها',
+  mcp: 'سرورهای MCP',
+  plugins: 'افزونه‌ها',
 };
 
 export const categoryLabels: Record<SettingCategory, string> = {
-  profile: 'Profile & Account',
-  file_sharing: 'File Sharing',
-  connectivity: 'Connectivity',
-  system: 'System',
-  services: 'Services',
-  preferences: 'Preferences',
+  profile: 'پروفایل و حساب کاربری',
+  file_sharing: 'اشتراک‌گذاری فایل',
+  connectivity: 'اتصال‌ها',
+  system: 'سیستم',
+  services: 'سرویس‌ها',
+  preferences: 'ترجیحات',
 };
 
 export const categoryIcons: Record<SettingCategory, React.ComponentType<{ className?: string }>> = {

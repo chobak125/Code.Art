@@ -1,3 +1,5 @@
+import { LANGUAGE_SEPARATION_POLICY } from '~/lib/common/prompts/language-policy';
+
 const WORKSTYLE_TAG = '<workstyle>';
 
 const PROJECT_MCP_TAG = '<project_mcp_workflow>';
@@ -65,6 +67,11 @@ export function withDevelopmentCommentaryWorkstyle(systemPrompt: string): string
 
   if (!result.includes(PROJECT_MCP_TAG)) {
     result = `${result}${PROJECT_MCP_INSTRUCTIONS}`;
+  }
+
+  if (!result.includes('<language_policy>')) {
+    result = `${result}
+${LANGUAGE_SEPARATION_POLICY}`;
   }
 
   return result;

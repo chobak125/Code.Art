@@ -68,7 +68,8 @@ export interface LlmErrorAlertType {
   description: string;
   content?: string;
   provider?: string;
-  errorType?: 'authentication' | 'rate_limit' | 'quota' | 'network' | 'unknown';
+  errorType?:
+    'authentication' | 'account_auth' | 'insufficient_credits' | 'rate_limit' | 'quota' | 'network' | 'unknown';
 }
 
 export interface FileHistory {

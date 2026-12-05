@@ -54,7 +54,7 @@ export function GitHubAuthDialog({ isOpen, onClose, onSuccess }: GitHubAuthDialo
           >
             <div className="p-6 space-y-6">
               <div className="flex items-center justify-between">
-                <h2 className="text-lg font-semibold text-bolt-elements-textPrimary">Connect to GitHub</h2>
+                <h2 className="text-lg font-semibold text-bolt-elements-textPrimary">اتصال به گیت‌هاب</h2>
                 <button
                   onClick={handleClose}
                   className="p-1 rounded-md hover:bg-bolt-elements-item-backgroundActive/10"
@@ -66,14 +66,16 @@ export function GitHubAuthDialog({ isOpen, onClose, onSuccess }: GitHubAuthDialo
               <div className="text-xs text-bolt-elements-textSecondary bg-bolt-elements-background-depth-1 p-3 rounded-lg">
                 <p className="flex items-center gap-1 mb-1">
                   <span className="i-ph:lightbulb w-3.5 h-3.5 text-bolt-elements-icon-success" />
-                  <span className="font-medium">Tip:</span> You need a GitHub token to deploy repositories.
+                  <span className="font-medium">نکته:</span> برای انتشار مخازن به توکن گیت‌هاب نیاز دارید.
                 </p>
-                <p>Required scopes: repo, read:org, read:user</p>
+                <p>
+                  دسترسی‌های لازم: <span dir="ltr">repo, read:org, read:user</span>
+                </p>
               </div>
 
               <form onSubmit={handleConnect} className="space-y-4">
                 <div>
-                  <label className="block text-sm text-bolt-elements-textSecondary mb-2">Token Type</label>
+                  <label className="block text-sm text-bolt-elements-textSecondary mb-2">نوع توکن</label>
                   <select
                     value={tokenType}
                     onChange={(e) => setTokenType(e.target.value as 'classic' | 'fine-grained')}
@@ -87,23 +89,22 @@ export function GitHubAuthDialog({ isOpen, onClose, onSuccess }: GitHubAuthDialo
                       'disabled:opacity-50',
                     )}
                   >
-                    <option value="classic">Personal Access Token (Classic)</option>
-                    <option value="fine-grained">Fine-grained Token</option>
+                    <option value="classic">توکن دسترسی شخصی (کلاسیک)</option>
+                    <option value="fine-grained">توکن دسترسی محدود (Fine-grained)</option>
                   </select>
                 </div>
 
                 <div>
                   <label className="block text-sm text-bolt-elements-textSecondary mb-2">
-                    {tokenType === 'classic' ? 'Personal Access Token' : 'Fine-grained Token'}
+                    {tokenType === 'classic' ? 'توکن دسترسی شخصی' : 'توکن محدود (Fine-grained)'}
                   </label>
                   <input
                     type="password"
+                    dir="ltr"
                     value={token}
                     onChange={(e) => setToken(e.target.value)}
                     disabled={isConnecting}
-                    placeholder={`Enter your GitHub ${
-                      tokenType === 'classic' ? 'personal access token' : 'fine-grained token'
-                    }`}
+                    placeholder={`توکن گیت‌هاب (${tokenType === 'classic' ? 'کلاسیک' : 'Fine-grained'}) را وارد کنید`}
                     className={classNames(
                       'w-full px-3 py-2 rounded-lg text-sm',
                       'bg-bolt-elements-background-depth-1',
@@ -120,7 +121,7 @@ export function GitHubAuthDialog({ isOpen, onClose, onSuccess }: GitHubAuthDialo
                       rel="noopener noreferrer"
                       className="text-bolt-elements-borderColorActive hover:underline inline-flex items-center gap-1"
                     >
-                      Get your token
+                      دریافت توکن
                       <div className="i-ph:arrow-square-out w-4 h-4" />
                     </a>
                   </div>
@@ -138,7 +139,7 @@ export function GitHubAuthDialog({ isOpen, onClose, onSuccess }: GitHubAuthDialo
                     onClick={handleClose}
                     className="px-4 py-2 text-sm text-bolt-elements-textSecondary hover:text-bolt-elements-textPrimary"
                   >
-                    Cancel
+                    انصراف
                   </button>
                   <button
                     type="submit"
@@ -153,12 +154,12 @@ export function GitHubAuthDialog({ isOpen, onClose, onSuccess }: GitHubAuthDialo
                     {isConnecting ? (
                       <>
                         <div className="i-ph:spinner-gap animate-spin" />
-                        Connecting...
+                        در حال اتصال...
                       </>
                     ) : (
                       <>
                         <div className="i-ph:plug-charging w-4 h-4" />
-                        Connect
+                        اتصال
                       </>
                     )}
                   </button>

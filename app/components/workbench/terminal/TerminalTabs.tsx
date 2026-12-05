@@ -162,7 +162,7 @@ export const TerminalTabs = memo(() => {
                       onClick={() => setActiveTerminal(index)}
                     >
                       <div className="i-ph:terminal-window-duotone text-lg" />
-                      Bolt Terminal
+                      ترمینال CodeArt
                     </button>
                   ) : (
                     <React.Fragment>
@@ -179,7 +179,7 @@ export const TerminalTabs = memo(() => {
                         onClick={() => setActiveTerminal(index)}
                       >
                         <div className="i-ph:terminal-window-duotone text-lg" />
-                        Terminal {terminalCount > 1 && index}
+                        ترمینال {terminalCount > 1 && index}
                         <button
                           className="bg-transparent text-bolt-elements-textTertiary hover:text-bolt-elements-textPrimary hover:bg-transparent rounded"
                           onClick={(e) => {
@@ -198,7 +198,7 @@ export const TerminalTabs = memo(() => {
             {terminalCount < MAX_TERMINALS && <IconButton icon="i-ph:plus" size="md" onClick={addTerminal} />}
             <IconButton
               icon="i-ph:arrow-clockwise"
-              title="Reset Terminal"
+              title="بازنشانی ترمینال"
               size="md"
               onClick={() => {
                 const ref = terminalRefs.current.get(activeTerminal);
@@ -217,9 +217,9 @@ export const TerminalTabs = memo(() => {
               }}
             />
             <IconButton
-              className="ml-auto"
+              className="ms-auto"
               icon="i-ph:minus"
-              title="Minimize terminal"
+              title="کوچک کردن ترمینال"
               size="md"
               onClick={() => {
                 terminalPanelRef.current?.resize(MINIMIZED_TERMINAL_SIZE);
