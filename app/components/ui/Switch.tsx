@@ -15,8 +15,9 @@ export const Switch = memo(
   ({ className, onCheckedChange, checked, 'aria-label': ariaLabel, id, disabled }: SwitchProps) => {
     return (
       <SwitchPrimitive.Root
+        dir="ltr"
         className={classNames(
-          'relative h-6 w-11 cursor-pointer rounded-full bg-bolt-elements-button-primary-background',
+          'relative inline-flex items-center shrink-0 h-6 w-11 cursor-pointer rounded-full bg-bolt-elements-button-primary-background',
           'transition-colors duration-200 ease-in-out',
           'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2',
           'disabled:cursor-not-allowed disabled:opacity-50',
