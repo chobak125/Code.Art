@@ -4,6 +4,7 @@ import http from 'isomorphic-git/http/web';
 import Cookies from 'js-cookie';
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react';
 import { toast } from 'react-toastify';
+import { setSecureCookie } from '~/lib/api/secure-cookies';
 import { webcontainer as webcontainerPromise } from '~/lib/webcontainer';
 
 const lookupSavedPassword = (url: string) => {
@@ -25,7 +26,7 @@ const lookupSavedPassword = (url: string) => {
 
 const saveGitAuth = (url: string, auth: GitAuth) => {
   const domain = url.split('/')[2];
-  Cookies.set(`git:${domain}`, JSON.stringify(auth));
+  setSecureCookie(`git:${domain}`, JSON.stringify(auth));
 };
 
 export function useGit() {

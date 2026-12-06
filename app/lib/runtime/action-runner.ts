@@ -9,6 +9,29 @@ import { unreachable } from '~/utils/unreachable';
 
 const logger = createScopedLogger('ActionRunner');
 
+const WIN_CD_PREFIX_RE =
+  /^\s*(?:cd(?:\s+\/d)?|Set-Location)\s+(?:"[A-Za-z]:[^"]*"|'[A-Za-z]:[^']*'|[A-Za-z]:[^\s;&]+)\s*(?:&&|;)\s*/i;
+const WIN_CD_ONLY_RE =
+  /^\s*(?:cd(?:\s+\/d)?|Set-Location)\s+(?:"[A-Za-z]:[^"]*"|'[A-Za-z]:[^']*'|[A-Za-z]:[^\s;&]+)\s*$/i;
+
+/**
+ * Removes accidental Windows host `cd "D:\..." &&` prefixes before executing
+ * container commands inside Linux `/home/project`.
+ */
+export function sanitizeContainerShellCommand(command: string): string {
+  let normalized = command.trim();
+
+  while (WIN_CD_PREFIX_RE.test(normalized)) {
+    normalized = normalized.replace(WIN_CD_PREFIX_RE, '').trim();
+  }
+
+  if (WIN_CD_ONLY_RE.test(normalized)) {
+    return 'pwd';
+  }
+
+  return normalized;
+}
+
 export type ActionStatus = 'pending' | 'running' | 'complete' | 'aborted' | 'failed';
 
 export type BaseActionState = BoltAction & {
@@ -317,6 +340,9 @@ export class ActionRunner {
       unreachable('Shell terminal not found');
     }
 
+    const sanitizedCommand = sanitizeContainerShellCommand(action.content);
+    action.content = sanitizedCommand;
+
     const shell = this.#shellTerminal();
     await shell.ready();
 
@@ -328,7 +354,7 @@ export class ActionRunner {
       unreachable('Shell terminal not found');
     }
 
-    const resp = await shell.executeCommand(
+    let resp = await shell.executeCommand(
       this.runnerId.get(),
       action.content,
       () => {
@@ -338,6 +364,35 @@ export class ActionRunner {
       action.abortSignal,
     );
     logger.debug(`${action.type} Shell Response: [exit code:${resp?.exitCode}]`);
+
+    if (
+      resp?.exitCode != 0 &&
+      !action.abortSignal.aborted &&
+      /Cannot find native binding|binding-win32|@rolldown\/binding-linux|esbuild.*win32/i.test(resp?.output || '')
+    ) {
+      logger.warn('Detected cross-OS native binding mismatch in container; reinstalling Linux dependencies cleanly');
+
+      const healResp = await shell.executeCommand(
+        this.runnerId.get(),
+        'rm -rf node_modules package-lock.json && npm install --no-audit --no-fund',
+        () => {
+          action.abort();
+        },
+        action.abortSignal,
+      );
+
+      if (healResp?.exitCode === 0 && !action.abortSignal.aborted) {
+        resp = await shell.executeCommand(
+          this.runnerId.get(),
+          action.content,
+          () => {
+            logger.debug(`[${action.type}]:Aborting Action\n\n`, action);
+            action.abort();
+          },
+          action.abortSignal,
+        );
+      }
+    }
 
     if (resp?.exitCode != 0) {
       throw new ActionCommandError('Failed To Start Application', resp?.output || 'No Output Available');
@@ -638,7 +693,17 @@ export class ActionRunner {
     modifiedCommand?: string;
     warning?: string;
   }> {
-    const trimmedCommand = command.trim();
+    const sanitized = sanitizeContainerShellCommand(command);
+
+    if (sanitized !== command.trim()) {
+      return {
+        shouldModify: true,
+        modifiedCommand: sanitized,
+        warning: 'Stripped Windows host directory prefix for container execution',
+      };
+    }
+
+    const trimmedCommand = sanitized;
 
     // Handle rm commands that might fail due to missing files
     if (trimmedCommand.startsWith('rm ') && !trimmedCommand.includes(' -f')) {

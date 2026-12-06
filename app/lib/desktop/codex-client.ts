@@ -1,6 +1,7 @@
 import Cookies from 'js-cookie';
 import { atom } from 'nanostores';
 import { API_KEYS_UPDATED_EVENT } from '~/lib/api/apiKeys';
+import { setSecureCookie } from '~/lib/api/secure-cookies';
 import type { ModelInfo } from '~/lib/modules/llm/types';
 import type { ProviderInfo } from '~/types/model';
 import { WORK_DIR } from '~/utils/constants';
@@ -337,7 +338,7 @@ export async function initializeDesktopBridge(): Promise<DesktopClientState> {
       }
 
       const merged = { ...savedKeys, ...existingCookieKeys };
-      Cookies.set('apiKeys', JSON.stringify(merged), { expires: 365 });
+      setSecureCookie('apiKeys', JSON.stringify(merged), { expires: 365 });
       window.dispatchEvent(new CustomEvent(API_KEYS_UPDATED_EVENT, { detail: { apiKeys: merged, providerName: '' } }));
     }
 

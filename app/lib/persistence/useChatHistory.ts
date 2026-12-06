@@ -114,6 +114,7 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
   const loaderData = useLoaderData<{ id?: string }>() as { id?: string } | undefined;
   const mixedId = paramId ?? loaderData?.id;
   const [searchParams] = useSearchParams();
+  const requestedRewindId = searchParams.get('rewindTo');
 
   const [archivedMessages, setArchivedMessages] = useState<UIMessage[]>([]);
   const [initialMessages, setInitialMessages] = useState<UIMessage[]>([]);
@@ -134,6 +135,7 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
    * which the router does pick up. That re-run is not a switch.
    */
   const loadedChatIdRef = useRef<string | undefined>(undefined);
+  const loadedRewindIdRef = useRef<string | null>(null);
   const loadGenerationRef = useRef(0);
   const routeHandoffChatIdRef = useRef<string | undefined>(undefined);
   const pendingChatCreationRef = useRef<Promise<{ id: string; urlId?: string }> | undefined>(undefined);
@@ -200,7 +202,13 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
           }
 
           if (storedMessages && storedMessages.messages.length > 0) {
-            if (routeHandoffChatIdRef.current === storedMessages.id && loadedChatIdRef.current === storedMessages.id) {
+            const rewindId = storedMessages.messages.some((m) => m.id === requestedRewindId) ? requestedRewindId : null;
+
+            if (
+              !rewindId &&
+              routeHandoffChatIdRef.current === storedMessages.id &&
+              loadedChatIdRef.current === storedMessages.id
+            ) {
               /*
                * A new chat has just been persisted and its route is catching
                * up. Keep ChatImpl mounted and retain its completed live state.
@@ -213,20 +221,17 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
             }
 
             /*
-             * Keyed on the persisted record, not on the route. The effect also
-             * re-runs for a rewind or a `?prompt=` navigation within the same
-             * chat, and those must not empty the project.
+             * Keyed on the persisted record and requested checkpoint rewind.
+             * Navigating within the same chat via ?rewindTo= must reset the
+             * workbench and restore the checkpoint files cleanly.
              */
-            const switchedChat = loadedChatIdRef.current !== storedMessages.id;
+            const replaceProject =
+              loadedChatIdRef.current !== storedMessages.id || loadedRewindIdRef.current !== rewindId;
 
-            /*
-             * Emptied before anything of the incoming chat is written, so the
-             * messages, the artifacts and the container never describe different
-             * chats.
-             */
-            if (switchedChat) {
+            if (replaceProject) {
               await serializeFilesystemTransition(async () => {
                 if (isCurrentLoad()) {
+                  loadedChatIdRef.current = undefined;
                   await workbenchStore.resetWorkbench(isCurrentLoad);
                   await syncWorkspaceRuntime(storedMessages.id);
                 }
@@ -237,14 +242,8 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
               }
             }
 
-            /*
-             * const snapshotStr = localStorage.getItem(`snapshot:${mixedId}`); // Remove localStorage usage
-             * const snapshot: Snapshot = snapshotStr ? JSON.parse(snapshotStr) : { chatIndex: 0, files: {} }; // Use snapshot from DB
-             */
             const validSnapshot: Snapshot = snapshot || { chatIndex: '', files: {} }; // Ensure snapshot is not undefined
             const summary = validSnapshot.summary;
-
-            const rewindId = searchParams.get('rewindTo');
 
             let startingIdx = -1;
 
@@ -383,6 +382,12 @@ ${value.content}
               if (!isCurrentLoad()) {
                 return;
               }
+            } else if (startingIdx >= 0 && replaceProject) {
+              await restoreSnapshot(validSnapshot, isCurrentLoad);
+
+              if (!isCurrentLoad()) {
+                return;
+              }
             }
 
             if (!isCurrentLoad()) {
@@ -390,8 +395,9 @@ ${value.content}
             }
 
             loadedChatIdRef.current = storedMessages.id;
+            loadedRewindIdRef.current = rewindId;
             setArchivedMessages(archivedMessages);
-            setChatChanged(switchedChat);
+            setChatChanged(replaceProject);
             setInitialMessages(filteredMessages);
 
             setUrlId(storedMessages.urlId);
@@ -462,6 +468,8 @@ ${value.content}
         loadedChatIdRef.current = undefined;
       }
 
+      loadedRewindIdRef.current = null;
+
       setReady(false);
 
       void serializeFilesystemTransition(async () => {
@@ -493,7 +501,7 @@ ${value.content}
     }
 
     return cleanup;
-  }, [loadHistory, mixedId, db, navigate, searchParams]); // Added db, navigate, searchParams dependencies
+  }, [loadHistory, mixedId, requestedRewindId, db, navigate, searchParams]);
 
   const takeSnapshot = useCallback(
     async (chatRecordId: string, chatIdx: string, files: FileMap, chatSummary?: string) => {

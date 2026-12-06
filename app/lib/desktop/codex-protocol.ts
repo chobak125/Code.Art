@@ -294,7 +294,9 @@ export function buildCodexOrchestratedPrompt(input: {
           files.length === 0
             ? '- The workspace currently has 0 project files. Scaffold a complete, production-quality, runnable app (including `package.json`, build config, styles, components, and real logic — preferring React + Vite + TypeScript + Tailwind unless specified otherwise).'
             : `- Existing workspace files (${files.length}): ${files.slice(0, 60).join(', ')}${files.length > 60 ? ' ...' : ''}`,
-          '- NEVER launch persistent dev/watch servers (such as `npm run dev`, `vite`, `vite preview`, or `--watch` commands) inside your shell calls because they hang non-interactive execution; only run bounded checks that terminate cleanly (e.g. `npm install`, `npx tsc --noEmit`, `npm run build`).',
+          '- NEVER launch persistent dev/watch servers (such as `npm run dev`, `vite`, `vite preview`, or `--watch` commands) inside your shell calls because they hang non-interactive execution; only run bounded checks that terminate cleanly (e.g. `npx tsc --noEmit`, `npm run build`).',
+          '- Prefer skipping `npm install` on Windows when Docker Linux preview runs — CodeArt’s isolated Linux preview container automatically runs `npm install` in `/home/project` so native packages (`@rolldown/binding-linux-x64-musl`, `esbuild`, etc.) match the container OS.',
+          '- NEVER include local Windows filesystem paths (`D:\\...`, `C:\\...`), `cd "..."` shell snippets, or `<boltArtifact>`/`<boltAction>` XML tags in your text summary — CodeArt auto-syncs your workspace files and runs the preview automatically.',
           '- Work cleanly end-to-end inside this workspace and finish with a clear Persian summary of implemented files and how to preview/use the app.',
         ].join('\n');
 

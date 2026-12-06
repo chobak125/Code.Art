@@ -1,12 +1,25 @@
 import type { UIMessage } from 'ai';
 import type { ActionFunctionArgs } from 'react-router';
-import { toApiErrorResponse, toMissingCredentialError } from '~/lib/.server/api/errors';
+import { ApiError, toApiErrorResponse, toMissingCredentialError } from '~/lib/.server/api/errors';
 import { readJsonBody } from '~/lib/.server/api/read-body';
 import { REQUEST_LIMITS, enhancerRequestSchema, parseBody } from '~/lib/.server/api/schemas';
 import { prepareGuardedLlmExecution } from '~/lib/.server/billing/request-guard';
 import { streamText } from '~/lib/.server/llm/stream-text';
 import { createMessage } from '~/lib/persistence/messageMigration';
 import { stripIndents } from '~/utils/stripIndent';
+
+const RATE_LIMIT_STREAM_MARKER = '\u0000bolt-prompt-enhancer-rate-limited\u0000';
+
+function isRateLimitError(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) {
+    return false;
+  }
+
+  const statusCode = 'statusCode' in error ? error.statusCode : undefined;
+  const message = 'message' in error && typeof error.message === 'string' ? error.message : '';
+
+  return statusCode === 429 || /rate limit|too many requests|\b429\b/i.test(message);
+}
 
 export async function action(args: ActionFunctionArgs) {
   return enhancerAction(args);
@@ -107,8 +120,40 @@ async function enhancerAction({ context, request }: ActionFunctionArgs) {
       },
     });
 
-    // Return the text stream directly since it's already text data
-    return new Response(result.textStream, {
+    const reader = result.fullStream.getReader();
+    const encoder = new TextEncoder();
+
+    const textStream = new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        try {
+          for (;;) {
+            const { done, value } = await reader.read();
+
+            if (done) {
+              controller.close();
+              return;
+            }
+
+            if (value.type === 'text-delta') {
+              controller.enqueue(encoder.encode(value.text));
+            } else if (value.type === 'error' && isRateLimitError(value.error)) {
+              controller.enqueue(encoder.encode(RATE_LIMIT_STREAM_MARKER));
+              controller.close();
+              await reader.cancel();
+
+              return;
+            }
+          }
+        } catch (error) {
+          controller.error(error);
+        }
+      },
+      cancel(reason) {
+        return reader.cancel(reason);
+      },
+    });
+
+    return new Response(textStream, {
       status: 200,
       headers: {
         'Content-Type': 'text/event-stream',
@@ -118,6 +163,19 @@ async function enhancerAction({ context, request }: ActionFunctionArgs) {
     });
   } catch (error: unknown) {
     await guard.settle({ promptTokens: 0, completionTokens: 0, totalTokens: 0, failed: true });
+
+    if (isRateLimitError(error)) {
+      return toApiErrorResponse(
+        new ApiError('درخواست بهبود پرامپت به محدودیت نرخ (Rate Limit) برخورد کرد. لطفاً کمی بعد دوباره تلاش کنید.', {
+          status: 429,
+          code: 'rate_limited',
+          isRetryable: true,
+          provider: providerName,
+          cause: error,
+        }),
+        providerName,
+      );
+    }
 
     if (error instanceof Error && error.message?.includes('API key')) {
       return toApiErrorResponse(toMissingCredentialError(providerName, error.message));

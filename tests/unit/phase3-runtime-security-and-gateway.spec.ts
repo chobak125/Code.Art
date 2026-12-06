@@ -1,12 +1,19 @@
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { WebContainer } from '@webcontainer/api';
 import { afterEach, describe, expect, it } from 'vitest';
 // eslint-disable-next-line no-restricted-imports
 import { buildDeterministicContainerName, parsePreviewRoute } from '../../server/runtime-gateway.mjs';
-import { dockerOrchestrator, buildContainerName, buildHardenedDockerRunArgs, getDockerRuntimeConfig } from '~/lib/.server/runtime/docker-orchestrator';
+import {
+  dockerOrchestrator,
+  buildContainerName,
+  buildHardenedDockerRunArgs,
+  getDockerRuntimeConfig,
+  reconcileHostNodeModulesForLinux,
+} from '~/lib/.server/runtime/docker-orchestrator';
 import { resolveSafeWorkspacePath } from '~/lib/.server/runtime/workspace-paths';
+import { sanitizeContainerShellCommand } from '~/lib/runtime/action-runner';
 import { FilesStore } from '~/lib/stores/files';
 import { PreviewsStore } from '~/lib/stores/previews';
 
@@ -125,5 +132,30 @@ describe('Phase 3 Docker Runtime Security & Gateway', () => {
     const payload = 'a'.repeat(700 * 1024);
     await dockerOrchestrator.fsWriteFile('quota-owner', 'quota-ws', 'big.txt', payload, false, quotaEnv);
     await dockerOrchestrator.fsWriteFile('quota-owner', 'quota-ws', 'big.txt', payload, false, quotaEnv);
+  });
+
+  it('reconciles Windows-native host node_modules before Linux container install and strips Windows cd prefixes', async () => {
+    const winRoot = mkdtempSync(path.join(os.tmpdir(), 'codeart-win-nm-'));
+    const linuxRoot = mkdtempSync(path.join(os.tmpdir(), 'codeart-linux-nm-'));
+    tempDirs.push(winRoot, linuxRoot);
+
+    mkdirSync(path.join(winRoot, 'node_modules', '@rolldown', 'binding-win32-x64-msvc'), { recursive: true });
+    writeFileSync(path.join(winRoot, 'package-lock.json'), '{"lockfileVersion":3}', 'utf8');
+    writeFileSync(path.join(winRoot, 'package.json'), '{"name":"demo"}', 'utf8');
+
+    expect(await reconcileHostNodeModulesForLinux(winRoot)).toBe(true);
+    expect(existsSync(path.join(winRoot, 'node_modules'))).toBe(false);
+    expect(existsSync(path.join(winRoot, 'package-lock.json'))).toBe(false);
+    expect(existsSync(path.join(winRoot, 'package.json'))).toBe(true);
+
+    mkdirSync(path.join(linuxRoot, 'node_modules', '@rolldown', 'binding-linux-x64-musl'), { recursive: true });
+    writeFileSync(path.join(linuxRoot, 'package-lock.json'), '{"lockfileVersion":3}', 'utf8');
+    expect(await reconcileHostNodeModulesForLinux(linuxRoot)).toBe(false);
+    expect(existsSync(path.join(linuxRoot, 'node_modules'))).toBe(true);
+
+    expect(sanitizeContainerShellCommand('cd "D:\\1405\\Mos\\Code.Art\\data\\workspaces\\1" && npm run dev')).toBe(
+      'npm run dev',
+    );
+    expect(sanitizeContainerShellCommand('npm install --no-audit')).toBe('npm install --no-audit');
   });
 });

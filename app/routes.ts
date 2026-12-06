@@ -16,6 +16,7 @@ export default [
   },
   { file: 'routes/git.tsx', path: '/git' },
   { file: 'routes/starter.tsx', path: '/starter' },
+  { file: 'routes/well-known.chrome-devtools.ts', path: '/.well-known/appspecific/com.chrome.devtools.json' },
   { file: 'routes/login.tsx', path: '/login' },
   { file: 'routes/register.tsx', path: '/register' },
   { file: 'routes/pricing.tsx', path: '/pricing' },

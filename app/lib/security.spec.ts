@@ -199,4 +199,40 @@ describe('security middleware', () => {
       expect(response.headers.get('X-Frame-Options')).toBe('DENY');
     });
   });
+
+  describe('CORS origin validation', () => {
+    const context = { clientAddress: '10.0.0.2' };
+
+    it('rejects untrusted cross-origin requests with 403 and allows Electron loopback origins', async () => {
+      const denied = await withSecurity(async () => new Response('ok', { status: 200 }), {
+        allowedMethods: ['GET'],
+      })({
+        request: new Request('https://codeart.example.com/api/thing', {
+          method: 'GET',
+          headers: { origin: 'https://evil.example.net' },
+        }),
+        context,
+        params: {},
+      } as never);
+
+      expect(denied.status).toBe(403);
+
+      const allowedElectron = await withSecurity(async () => new Response('ok', { status: 200 }), {
+        allowedMethods: ['GET'],
+      })({
+        request: new Request('http://127.0.0.1:5173/api/thing', {
+          method: 'GET',
+          headers: {
+            origin: 'http://localhost:5173',
+            'x-codeart-client': 'electron',
+          },
+        }),
+        context,
+        params: {},
+      } as never);
+
+      expect(allowedElectron.status).toBe(200);
+      expect(allowedElectron.headers.get('Access-Control-Allow-Origin')).toBe('http://localhost:5173');
+    });
+  });
 });

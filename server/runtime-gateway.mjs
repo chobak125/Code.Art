@@ -88,6 +88,7 @@ export async function resolveGatewayOwner(req, env = process.env) {
   }
 
   const authHeader = req.headers.authorization;
+
   let token = null;
 
   if (authHeader && authHeader.toLowerCase().startsWith('bearer ')) {
@@ -108,6 +109,7 @@ export async function resolveGatewayOwner(req, env = process.env) {
 
   try {
     const pool = await getGatewayPgPool(dsn);
+
     const res = await pool.query(
       `SELECT u.id
        FROM sessions s
@@ -186,6 +188,7 @@ export async function handlePreviewHttpRequest(req, res, env = process.env) {
     res.statusCode = 401;
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.end(JSON.stringify({ error: true, message: 'برای مشاهده پیش‌نمایش پروژه وارد حساب کاربری خود شوید.' }));
+
     return true;
   }
 
@@ -197,6 +200,7 @@ export async function handlePreviewHttpRequest(req, res, env = process.env) {
     res.end(
       '<!doctype html><html lang="fa" dir="rtl"><body style="font-family:sans-serif;padding:24px;background:#111;color:#eee;"><h3>سرور پیش‌نمایش روی این پورت آماده نیست</h3><p>لطفاً منتظر بمانید تا سرور توسعه درون کانتینر Docker اجرا شود و سپس دوباره تلاش کنید.</p></body></html>',
     );
+
     return true;
   }
 
@@ -244,6 +248,7 @@ export async function handlePreviewHttpRequest(req, res, env = process.env) {
 
       if (contentType.includes('text/html') && (!contentEncoding || contentEncoding === 'identity')) {
         const chunks = [];
+
         let totalLen = 0;
 
         proxyRes.on('data', (chunk) => {
@@ -258,10 +263,12 @@ export async function handlePreviewHttpRequest(req, res, env = process.env) {
           if (totalLen > 2 * 1024 * 1024) {
             res.writeHead(proxyRes.statusCode || 200, headers);
             res.end(Buffer.concat(chunks));
+
             return;
           }
 
           let html = Buffer.concat(chunks).toString('utf8');
+
           const tag = '<script src="/inspector-script.js" defer></script>';
 
           if (!html.includes('/inspector-script.js')) {
@@ -317,6 +324,7 @@ function writeResizeSequence(ptyProcess, cols, rows) {
 function runDockerSimple(args) {
   return new Promise((resolve) => {
     const child = spawn('docker', args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+
     let stdout = '';
     let stderr = '';
     child.stdout.on('data', (d) => {
@@ -409,12 +417,11 @@ async function attachPtyWebSocket(ws, containerName, initialCols, initialRows, e
 
   const cols = Math.max(20, Math.min(400, Number(initialCols) || 80));
   const rows = Math.max(5, Math.min(200, Number(initialRows) || 24));
-  const ps1Value = enableOsc
-    ? '\x1b]654;exit=0:$?\x07\x1b]654;prompt\x07/home/project $ '
-    : '/home/project $ ';
+
+  const ps1Value = enableOsc ? '\x1b]654;exit=0:$?\x07\x1b]654;prompt\x07/home/project $ ' : '/home/project $ ';
 
   const envLoadPrefix =
-    'if [ -f /home/project/.env ]; then set -a; . /home/project/.env 2>/dev/null || true; set +a; fi; ';
+    'if ls /home/project/node_modules/.bin/*.cmd /home/project/node_modules/*win32* /home/project/node_modules/@*/*win32* >/dev/null 2>&1; then echo "[CodeArt] Cleaning Windows host node_modules so Linux native dependencies install cleanly..."; rm -rf /home/project/node_modules /home/project/package-lock.json; fi; if [ -f /home/project/.env ]; then set -a; . /home/project/.env 2>/dev/null || true; set +a; fi; ';
   const shellEntry = hasPty
     ? `${envLoadPrefix}exec python3 -c '${pyBootstrap.replace(/'/g, "'\"'\"'")}' ${cols} ${rows}`
     : `${envLoadPrefix}exec /bin/sh -i`;
@@ -455,8 +462,10 @@ async function attachPtyWebSocket(ws, containerName, initialCols, initialRows, e
       return;
     }
 
-    // Without a kernel PTY line discipline, literal Ctrl-C (\x03) on stdin corrupts BusyBox ash input;
-    // translate it into a clean newline so PS1 prompt re-emits safely.
+    /*
+     * Without a kernel PTY line discipline, literal Ctrl-C (\x03) on stdin corrupts BusyBox ash input;
+     * translate it into a clean newline so PS1 prompt re-emits safely.
+     */
     const normalized = !hasPty ? rawText.replace(/\x03/g, '\n') : rawText;
 
     if (normalized) {
@@ -517,6 +526,7 @@ export function attachRuntimeWebSocketGateway(httpServer, env = process.env) {
       if (!owner) {
         socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
         socket.destroy();
+
         return;
       }
 
@@ -533,6 +543,7 @@ export function attachRuntimeWebSocketGateway(httpServer, env = process.env) {
           }
         });
       });
+
       return;
     }
 
@@ -544,6 +555,7 @@ export function attachRuntimeWebSocketGateway(httpServer, env = process.env) {
       if (!owner) {
         socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
         socket.destroy();
+
         return;
       }
 
@@ -556,6 +568,7 @@ export function attachRuntimeWebSocketGateway(httpServer, env = process.env) {
       if (!hostPort) {
         socket.write('HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n');
         socket.destroy();
+
         return;
       }
 
@@ -586,6 +599,7 @@ export function attachRuntimeWebSocketGateway(httpServer, env = process.env) {
 
       upstream.on('error', () => socket.destroy());
       socket.on('error', () => upstream.destroy());
+
       return;
     }
 

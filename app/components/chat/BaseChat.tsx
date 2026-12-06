@@ -1,7 +1,6 @@
 import { useStore } from '@nanostores/react';
 import * as Tooltip from '@radix-ui/react-tooltip';
 import type { UIMessage } from 'ai';
-import Cookies from 'js-cookie';
 import React, { lazy, Suspense, type RefCallback, useEffect, useState } from 'react';
 import { ClientOnly } from 'remix-utils/client-only';
 import { getApiKeysFromCookies } from './APIKeyManager';
@@ -23,6 +22,7 @@ import { Menu } from '~/components/sidebar/Menu.client';
 import type { ElementInfo } from '~/components/workbench/Inspector';
 import { WorkbenchReopenButton } from '~/components/workbench/WorkbenchReopenButton';
 import { API_KEYS_UPDATED_EVENT, type ApiKeysUpdatedDetail } from '~/lib/api/apiKeys';
+import { removeSecureCookie, setSecureCookie } from '~/lib/api/secure-cookies';
 import { CODEX_CLI_MODELS, desktopStore, syncDesktopApiKeysToVault, webCodexStore } from '~/lib/desktop/codex-client';
 
 const LazyWorkbench = lazy(() =>
@@ -218,7 +218,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
           setApiKeys(parsedApiKeys);
         } catch (error) {
           console.error('Error loading API keys from cookies:', error);
-          Cookies.remove('apiKeys');
+          removeSecureCookie('apiKeys');
         }
 
         setIsModelLoading('all');
@@ -258,7 +258,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
     const onApiKeysChange = async (providerName: string, apiKey: string) => {
       const newApiKeys = { ...apiKeys, [providerName]: apiKey };
       setApiKeys(newApiKeys);
-      Cookies.set('apiKeys', JSON.stringify(newApiKeys));
+      setSecureCookie('apiKeys', JSON.stringify(newApiKeys));
       void syncDesktopApiKeysToVault(newApiKeys);
 
       setIsModelLoading(providerName);

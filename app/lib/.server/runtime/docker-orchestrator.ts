@@ -109,6 +109,66 @@ export type DockerRunnerFn = (
 
 const IGNORED_WATCH_DIRS = new Set(['node_modules', '.git', '.next', 'dist', 'build', '.cache']);
 
+/**
+ * Detects whether a host workspace `node_modules` directory was populated by Windows
+ * (`*.cmd`/`.ps1` shims or `*-win32*` native addon bindings) and clears both `node_modules`
+ * and `package-lock.json` so Linux sandbox containers install Linux/musl native bindings cleanly
+ * (avoids npm optional-dependencies bug #4828 for Rolldown/Vite/Esbuild).
+ */
+export async function reconcileHostNodeModulesForLinux(hostDir: string): Promise<boolean> {
+  const nodeModulesDir = path.join(hostDir, 'node_modules');
+  const nmStat = await fs.stat(nodeModulesDir).catch(() => null);
+
+  if (!nmStat?.isDirectory()) {
+    return false;
+  }
+
+  let hasWindowsArtifacts = false;
+
+  const binEntries = await fs.readdir(path.join(nodeModulesDir, '.bin')).catch(() => []);
+
+  if (binEntries.some((entry) => /\.(cmd|ps1)$/i.test(entry))) {
+    hasWindowsArtifacts = true;
+  }
+
+  if (!hasWindowsArtifacts) {
+    const topEntries = await fs.readdir(nodeModulesDir, { withFileTypes: true }).catch(() => []);
+
+    for (const entry of topEntries) {
+      if (!entry.isDirectory()) {
+        continue;
+      }
+
+      if (/win32/i.test(entry.name)) {
+        hasWindowsArtifacts = true;
+        break;
+      }
+
+      if (entry.name.startsWith('@')) {
+        const scopedEntries = await fs.readdir(path.join(nodeModulesDir, entry.name)).catch(() => []);
+
+        if (scopedEntries.some((sub) => /win32/i.test(sub))) {
+          hasWindowsArtifacts = true;
+          break;
+        }
+      }
+    }
+  }
+
+  if (!hasWindowsArtifacts) {
+    return false;
+  }
+
+  logger.info(
+    `Detected Windows-native node_modules in "${hostDir}"; removing node_modules and package-lock.json so Linux container installs native bindings cleanly.`,
+  );
+
+  await fs.rm(nodeModulesDir, { recursive: true, force: true }).catch(() => undefined);
+  await fs.rm(path.join(hostDir, 'package-lock.json'), { force: true }).catch(() => undefined);
+
+  return true;
+}
+
 export function getDockerRuntimeConfig(env?: RuntimeEnv): DockerRuntimeConfig {
   const rawMode = resolveRuntimeEnvVar('CODEART_RUNTIME_BACKEND', env)?.trim().toLowerCase();
   const mode = rawMode === 'docker' ? 'docker' : 'webcontainer';
@@ -383,6 +443,7 @@ class DockerWorkspaceOrchestrator extends EventEmitter {
     const ownerHash = createHash('sha256').update(ownerKey).digest('hex').slice(0, 16);
 
     await fs.mkdir(hostDir, { recursive: true });
+    await reconcileHostNodeModulesForLinux(hostDir);
 
     // Ensure non-root UID 1000 inside Linux containers can write to freshly created workspace directory
     if (process.platform !== 'win32') {
@@ -969,6 +1030,7 @@ class DockerWorkspaceOrchestrator extends EventEmitter {
   }): Promise<ChildProcess> {
     const record = await this.ensureWorkspaceContainer(input.ownerKey, input.workspaceId, input.env);
     record.lastActivityAt = Date.now();
+    await reconcileHostNodeModulesForLinux(record.hostDir);
 
     const resolvedCwd = input.cwd
       ? resolveSafeWorkspacePath(record.hostDir, input.cwd).containerPath

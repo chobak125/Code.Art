@@ -206,6 +206,7 @@ export const AssistantMessage = memo(
                   {onRewind && (
                     <WithTooltip tooltip="بازگشت به این مرحله">
                       <button
+                        aria-label="بازگشت به این مرحله"
                         onClick={() => onRewind(messageId)}
                         key="i-ph:arrow-u-up-left"
                         className="i-ph:arrow-u-up-left text-xl text-bolt-elements-textSecondary hover:text-bolt-elements-textPrimary transition-colors"

@@ -231,6 +231,9 @@ export async function createProjectMcpBridge() {
   const server = new McpServer({ name: 'bolt-project', version: '1.0.0' });
   const fileRevisionsReadByModel = new Map<string, string>();
 
+  const unknownProcess = (processId: string) =>
+    failure(new Error(`Unknown process: ${processId}. Copy the exact processId from the project_run_command result.`));
+
   server.registerTool(
     'project_read_file',
     { description: projectToolDefinitions.project_read_file.description, inputSchema: { path: z.string().min(1) } },
@@ -701,7 +704,12 @@ export async function createProjectMcpBridge() {
             throw error;
           }
 
-          const processId = crypto.randomUUID();
+          let processId = `p-${crypto.randomUUID().slice(0, 8)}`;
+
+          while (processes.has(processId)) {
+            processId = `p-${crypto.randomUUID().slice(0, 8)}`;
+          }
+
           workbenchStore.toggleTerminal(true);
           workbenchStore.writeToBoltTerminal(`\r\n$ ${command}\r\n`);
 
@@ -779,7 +787,7 @@ export async function createProjectMcpBridge() {
       const record = processes.get(processId);
 
       if (!record) {
-        return failure(new Error(`Unknown process: ${processId}`));
+        return unknownProcess(processId);
       }
 
       await waitForProcess(record, 1000);
@@ -799,7 +807,7 @@ export async function createProjectMcpBridge() {
       const record = processes.get(processId);
 
       if (!record) {
-        return failure(new Error(`Unknown process: ${processId}`));
+        return unknownProcess(processId);
       }
 
       if (record.exitCode === undefined) {

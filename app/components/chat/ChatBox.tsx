@@ -11,6 +11,7 @@ import { RulesSkillsModal } from './RulesSkillsModal';
 import { ScreenshotStateManager } from './ScreenshotStateManager';
 import { SendButton } from './SendButton.client';
 import { SupabaseConnection } from './SupabaseConnection';
+import { TerminalContextAttachments } from './TerminalContextAttachments';
 import { ToolAccessMenu } from './ToolAccessMenu';
 import { ModelSelector } from '~/components/chat/ModelSelector';
 import { SpeechRecognitionButton } from '~/components/chat/SpeechRecognition';
@@ -26,6 +27,7 @@ import { netlifyConnection } from '~/lib/stores/netlify';
 import { rulesSkillsStore } from '~/lib/stores/rulesSkills';
 import { LOCAL_PROVIDERS } from '~/lib/stores/settings';
 import { supabaseConnection } from '~/lib/stores/supabase';
+import { terminalContextAttachments } from '~/lib/stores/terminalContext';
 import { vercelConnection } from '~/lib/stores/vercel';
 import type { DesignScheme } from '~/types/design-scheme';
 import type { ProviderInfo } from '~/types/model';
@@ -86,6 +88,7 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
   const serverTools = useMCPStore((state) => state.serverTools);
   const rulesSkillsState = useStore(rulesSkillsStore);
   const [isRulesModalOpen, setIsRulesModalOpen] = React.useState(false);
+  const attachedTerminalContexts = useStore(terminalContextAttachments);
 
   const activeRulesCount = rulesSkillsState.items.filter(
     (item) =>
@@ -244,6 +247,7 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
           props.setImageDataList?.(props.imageDataList.filter((_, i) => i !== index));
         }}
       />
+      <TerminalContextAttachments />
       <ClientOnly>
         {() => (
           <ScreenshotStateManager
@@ -318,7 +322,7 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
 
               event.preventDefault();
 
-              if (props.isStreaming) {
+              if (props.isStreaming || props.enhancingPrompt) {
                 props.handleStop?.();
                 return;
               }
@@ -350,16 +354,24 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
         <ClientOnly>
           {() => (
             <SendButton
-              show={props.input.length > 0 || Boolean(props.isStreaming) || props.uploadedFiles.length > 0}
-              isStreaming={props.isStreaming}
-              disabled={!props.isStreaming && (!props.providerList || props.providerList.length === 0)}
+              show={
+                props.input.length > 0 ||
+                Boolean(props.isStreaming) ||
+                Boolean(props.enhancingPrompt) ||
+                props.uploadedFiles.length > 0 ||
+                attachedTerminalContexts.length > 0
+              }
+              isStreaming={props.isStreaming || props.enhancingPrompt}
+              disabled={
+                !props.isStreaming && !props.enhancingPrompt && (!props.providerList || props.providerList.length === 0)
+              }
               onClick={(event) => {
-                if (props.isStreaming) {
+                if (props.isStreaming || props.enhancingPrompt) {
                   props.handleStop?.();
                   return;
                 }
 
-                if (props.input.length > 0 || props.uploadedFiles.length > 0) {
+                if (props.input.length > 0 || props.uploadedFiles.length > 0 || attachedTerminalContexts.length > 0) {
                   props.handleSendMessage?.(event);
                 }
               }}

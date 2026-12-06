@@ -1,9 +1,17 @@
 import { useStore } from '@nanostores/react';
+import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
+import type { Terminal as XTerm } from '@xterm/xterm';
 import React, { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { Panel, type PanelImperativeHandle } from 'react-resizable-panels';
 import { Terminal, type TerminalRef } from './Terminal';
 import { TerminalManager } from './TerminalManager';
 import { IconButton } from '~/components/ui/IconButton';
+import {
+  addTerminalContext,
+  terminalCommandHistory,
+  type TerminalCommandRecord,
+  type TerminalContextKind,
+} from '~/lib/stores/terminalContext';
 import { themeStore } from '~/lib/stores/theme';
 import { workbenchStore } from '~/lib/stores/workbench';
 import { classNames } from '~/utils/classNames';
@@ -20,6 +28,7 @@ const MINIMIZED_TERMINAL_HEIGHT = 34;
 export const TerminalTabs = memo(() => {
   const showTerminal = useStore(workbenchStore.showTerminal);
   const theme = useStore(themeStore);
+  const commandHistory = useStore(terminalCommandHistory);
 
   const terminalRefs = useRef<Map<number, TerminalRef>>(new Map());
   const terminalPanelRef = useRef<PanelImperativeHandle>(null);
@@ -211,10 +220,15 @@ export const TerminalTabs = memo(() => {
                   if (activeTerminal === 0) {
                     workbenchStore.attachBoltTerminal(terminal);
                   } else {
-                    workbenchStore.attachTerminal(terminal);
+                    workbenchStore.attachTerminal(terminal, `ترمینال ${activeTerminal}`);
                   }
                 }
               }}
+            />
+            <TerminalContextMenu
+              terminalName={activeTerminal === 0 ? 'ترمینال CodeArt' : `ترمینال ${activeTerminal}`}
+              getTerminal={() => terminalRefs.current.get(activeTerminal)?.getTerminal()}
+              commands={commandHistory}
             />
             <IconButton
               className="ms-auto"
@@ -270,7 +284,7 @@ export const TerminalTabs = memo(() => {
                         terminalRefs.current.set(index, ref);
                       }
                     }}
-                    onTerminalReady={(terminal) => workbenchStore.attachTerminal(terminal)}
+                    onTerminalReady={(terminal) => workbenchStore.attachTerminal(terminal, `ترمینال ${index}`)}
                     onTerminalResize={(cols, rows) => workbenchStore.onTerminalResize(cols, rows)}
                     theme={theme}
                   />
@@ -287,3 +301,124 @@ export const TerminalTabs = memo(() => {
     </Panel>
   );
 });
+
+function TerminalContextMenu({
+  terminalName,
+  getTerminal,
+  commands,
+}: {
+  terminalName: string;
+  getTerminal: () => XTerm | undefined;
+  commands: TerminalCommandRecord[];
+}) {
+  const attachBuffer = (kind: Extract<TerminalContextKind, 'last-lines' | 'session' | 'selection'>) => {
+    const terminal = getTerminal();
+
+    if (!terminal) {
+      return;
+    }
+
+    let text = '';
+
+    if (kind === 'selection') {
+      text = terminal.getSelection();
+    } else {
+      const buffer = terminal.buffer.active;
+
+      const lines = Array.from(
+        { length: buffer.length },
+        (_, index) => buffer.getLine(index)?.translateToString(true) ?? '',
+      );
+      text = (kind === 'last-lines' ? lines.slice(-100) : lines).join('\n');
+    }
+
+    addTerminalContext({ terminalName, kind, text });
+  };
+
+  const attachCommand = (command: (typeof commands)[number], isError = false) => {
+    addTerminalContext({
+      terminalName: command.terminalName,
+      kind: isError ? 'error' : 'command',
+      command: command.command,
+      exitCode: command.exitCode,
+      text: command.output,
+    });
+  };
+
+  const failedCommand = commands[0]?.exitCode !== 0 ? commands[0] : undefined;
+
+  return (
+    <DropdownMenu.Root>
+      <DropdownMenu.Trigger asChild>
+        <button
+          type="button"
+          title="افزودن خروجی ترمینال به گفتگو"
+          aria-label={`افزودن خروجی ${terminalName} به گفتگو`}
+          className="rounded-md p-1.5 text-bolt-elements-textTertiary hover:bg-bolt-elements-item-backgroundActive hover:text-bolt-elements-textPrimary"
+        >
+          <span className="i-ph:paperclip text-base" />
+        </button>
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content
+          align="start"
+          sideOffset={5}
+          className="z-50 max-h-[70vh] min-w-[220px] overflow-y-auto rounded-lg border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 p-1 shadow-lg"
+        >
+          {failedCommand && (
+            <DropdownMenu.Item
+              className="cursor-pointer rounded-md px-3 py-2 text-sm text-red-400 outline-none hover:bg-bolt-elements-item-backgroundActive focus:bg-bolt-elements-item-backgroundActive"
+              onSelect={() => attachCommand(failedCommand, true)}
+            >
+              <span className="i-ph:warning-circle me-2 inline-block" />
+              ارسال خطا به گفتگو
+            </DropdownMenu.Item>
+          )}
+          <ContextMenuItem onSelect={() => attachBuffer('last-lines')}>پیوست ۱۰۰ خط آخر</ContextMenuItem>
+          <ContextMenuItem onSelect={() => attachBuffer('session')}>پیوست کل خروجی ترمینال</ContextMenuItem>
+          <DropdownMenu.Item
+            className="cursor-pointer rounded-md px-3 py-2 text-sm text-bolt-elements-textPrimary outline-none hover:bg-bolt-elements-item-backgroundActive focus:bg-bolt-elements-item-backgroundActive"
+            onSelect={() => attachBuffer('selection')}
+          >
+            پیوست بخش انتخاب‌شده
+          </DropdownMenu.Item>
+          {commands.length > 0 && (
+            <>
+              <DropdownMenu.Separator className="my-1 h-px bg-bolt-elements-borderColor" />
+              <div className="px-3 py-1 text-xs text-bolt-elements-textTertiary">دستورهای اخیر</div>
+              {commands.slice(0, 10).map((command) => (
+                <DropdownMenu.Item
+                  key={command.id}
+                  className="cursor-pointer rounded-md px-3 py-2 text-sm text-bolt-elements-textPrimary outline-none hover:bg-bolt-elements-item-backgroundActive focus:bg-bolt-elements-item-backgroundActive"
+                  onSelect={() => attachCommand(command)}
+                >
+                  <span
+                    className={
+                      command.exitCode === 0
+                        ? 'i-ph:terminal me-2 inline-block'
+                        : 'i-ph:warning me-2 inline-block text-red-400'
+                    }
+                  />
+                  <span dir="ltr" className="inline-block max-w-[240px] truncate align-bottom">
+                    {command.command} {command.exitCode === 0 ? '' : `(exit ${command.exitCode})`}
+                  </span>
+                </DropdownMenu.Item>
+              ))}
+            </>
+          )}
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
+  );
+}
+
+function ContextMenuItem({ children, onSelect }: { children: React.ReactNode; onSelect: () => void }) {
+  return (
+    <DropdownMenu.Item
+      className="cursor-pointer rounded-md px-3 py-2 text-sm text-bolt-elements-textPrimary outline-none hover:bg-bolt-elements-item-backgroundActive focus:bg-bolt-elements-item-backgroundActive"
+      onSelect={onSelect}
+    >
+      {children}
+    </DropdownMenu.Item>
+  );
+}

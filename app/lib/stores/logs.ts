@@ -1,5 +1,6 @@
 import Cookies from 'js-cookie';
 import { atom, map } from 'nanostores';
+import { setSecureCookie } from '~/lib/api/secure-cookies';
 import { createScopedLogger } from '~/utils/logger';
 
 const logger = createScopedLogger('LogStore');
@@ -98,7 +99,7 @@ class LogStore {
 
   private _saveLogs() {
     const currentLogs = this._logs.get();
-    Cookies.set('eventLogs', JSON.stringify(currentLogs));
+    setSecureCookie('eventLogs', JSON.stringify(currentLogs));
   }
 
   private _saveReadLogs() {
