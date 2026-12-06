@@ -313,6 +313,73 @@ export async function ensureContainerLoopbackBridge(ownerKey, workspaceId, conta
   return res.exitCode === 0;
 }
 
+export function rewritePreviewModuleImports(code, previewBasePrefix, isViteClient = false) {
+  let rewritten = code
+    .replace(
+      /(^|[;\n\r{}(),])\s*(import(?:\s+|(?=[{*"']))(?:[^;"'\n]*?\bfrom\s*)?|export\s*(?:\*|\{[^;"'\n]*\})\s*from\s*)(["'])\/(?!\/|preview\/)/g,
+      `$1$2$3${previewBasePrefix}/`,
+    )
+    .replace(/(?<![.\w$])(\bimport\s*\(\s*)(["'])\/(?!\/|preview\/)/g, `$1$2${previewBasePrefix}/`);
+
+  if (isViteClient) {
+    rewritten = rewritten
+      .replace(
+        /\$\{hmrPort \|\| importMetaUrl\.port\}\$\{"\/"\}/g,
+        '${hmrPort || importMetaUrl.port}${"' + previewBasePrefix + '/"}',
+      )
+      .replace(
+        /const directSocketHost = "[^"]*\/";/,
+        'const directSocketHost = `${importMetaUrl.host}' + previewBasePrefix + '/`;',
+      )
+      .replace(/const base = "\/" \|\| "\/";/, `const base = "${previewBasePrefix}/";`);
+  }
+
+  return rewritten;
+}
+
+export function rewritePreviewCssUrls(css, previewBasePrefix) {
+  return css.replace(/url\(\s*(["']?)\/(?!\/|preview\/)/g, `url($1${previewBasePrefix}/`);
+}
+
+export function rewritePreviewHtml(html, previewBasePrefix) {
+  let out = html.replace(
+    /\b(src|href|action|poster)=(["'])\/(?!\/|preview\/|inspector-script\.js\b)/gi,
+    `$1=$2${previewBasePrefix}/`,
+  );
+
+  out = out.replace(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi, (full, attrs, body) => {
+    if (!/\btype\s*=\s*["']?module\b/i.test(attrs)) {
+      return full;
+    }
+
+    return `<script${attrs}>${rewritePreviewModuleImports(body, previewBasePrefix)}</script>`;
+  });
+
+  if (!/<base\b/i.test(out)) {
+    const baseTag = `<base href="${previewBasePrefix}/">`;
+
+    if (/<head[^>]*>/i.test(out)) {
+      out = out.replace(/<head[^>]*>/i, (m) => `${m}${baseTag}`);
+    } else {
+      out = `${baseTag}${out}`;
+    }
+  }
+
+  const tag = '<script src="/inspector-script.js" defer></script>';
+
+  if (!out.includes('/inspector-script.js')) {
+    if (out.includes('</body>')) {
+      out = out.replace('</body>', `${tag}</body>`);
+    } else if (out.includes('</head>')) {
+      out = out.replace('</head>', `${tag}</head>`);
+    } else {
+      out += tag;
+    }
+  }
+
+  return out;
+}
+
 export async function handlePreviewHttpRequest(req, res, env = process.env) {
   if (!req.url) {
     return false;
@@ -394,53 +461,55 @@ export async function handlePreviewHttpRequest(req, res, env = process.env) {
 
         const contentType = String(headers['content-type'] || '');
         const contentEncoding = String(headers['content-encoding'] || '');
+        const isHtml = contentType.includes('text/html');
 
-        if (contentType.includes('text/html') && (!contentEncoding || contentEncoding === 'identity')) {
+        const isJs =
+          contentType.includes('javascript') ||
+          contentType.includes('ecmascript') ||
+          route.forwardPath.endsWith('.mjs') ||
+          route.forwardPath.endsWith('.js') ||
+          route.forwardPath.endsWith('.ts') ||
+          route.forwardPath.endsWith('.tsx');
+
+        const isCss = contentType.includes('text/css');
+
+        if (
+          proxyRes.statusCode !== 204 &&
+          proxyRes.statusCode !== 304 &&
+          (isHtml || isJs || isCss) &&
+          (!contentEncoding || contentEncoding === 'identity')
+        ) {
           const chunks = [];
 
           let totalLen = 0;
 
+          const MAX_REWRITE_BYTES = 4 * 1024 * 1024;
+
           proxyRes.on('data', (chunk) => {
             totalLen += chunk.length;
 
-            if (totalLen <= 2 * 1024 * 1024) {
+            if (totalLen <= MAX_REWRITE_BYTES) {
               chunks.push(chunk);
             }
           });
 
           proxyRes.on('end', () => {
-            if (totalLen > 2 * 1024 * 1024) {
+            if (totalLen > MAX_REWRITE_BYTES) {
               res.writeHead(proxyRes.statusCode || 200, headers);
               res.end(Buffer.concat(chunks));
 
               return;
             }
 
-            let html = Buffer.concat(chunks).toString('utf8');
+            const rawText = Buffer.concat(chunks).toString('utf8');
 
-            if (!/<base\b/i.test(html)) {
-              const baseTag = `<base href="${previewBasePrefix}/">`;
+            const rewrittenText = isHtml
+              ? rewritePreviewHtml(rawText, previewBasePrefix)
+              : isJs
+                ? rewritePreviewModuleImports(rawText, previewBasePrefix, route.forwardPath === '/@vite/client')
+                : rewritePreviewCssUrls(rawText, previewBasePrefix);
 
-              if (/<head[^>]*>/i.test(html)) {
-                html = html.replace(/<head[^>]*>/i, (m) => `${m}${baseTag}`);
-              } else {
-                html = `${baseTag}${html}`;
-              }
-            }
-
-            const tag = '<script src="/inspector-script.js" defer></script>';
-
-            if (!html.includes('/inspector-script.js')) {
-              if (html.includes('</body>')) {
-                html = html.replace('</body>', `${tag}</body>`);
-              } else if (html.includes('</head>')) {
-                html = html.replace('</head>', `${tag}</head>`);
-              } else {
-                html += tag;
-              }
-            }
-
-            const outBuf = Buffer.from(html, 'utf8');
+            const outBuf = Buffer.from(rewrittenText, 'utf8');
             delete headers['transfer-encoding'];
             headers['content-length'] = String(outBuf.byteLength);
             res.writeHead(proxyRes.statusCode || 200, headers);

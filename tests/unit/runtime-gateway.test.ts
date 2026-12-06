@@ -26,7 +26,13 @@ vi.mock('node:child_process', () => ({
   },
 }));
 
-const { handlePreviewHttpRequest, resolvePreviewRequestTarget } = await import('../../server/runtime-gateway.mjs');
+const {
+  handlePreviewHttpRequest,
+  resolvePreviewRequestTarget,
+  rewritePreviewCssUrls,
+  rewritePreviewHtml,
+  rewritePreviewModuleImports,
+} = await import('../../server/runtime-gateway.mjs');
 
 describe('runtime-gateway preview routing and COEP headers', () => {
   let upstreamServer: http.Server;
@@ -174,5 +180,42 @@ describe('runtime-gateway preview routing and COEP headers', () => {
     expect(mockRes.statusCode).toBe(401);
     expect(mockRes.headers.get('cross-origin-embedder-policy')).toBe('credentialless');
     expect(mockRes.headers.get('cross-origin-resource-policy')).toBe('cross-origin');
+  });
+
+  it('rewrites multi-hop Vite HTML, JS module imports, CSS urls, and @vite/client HMR base under /preview/<ws>/<port>', () => {
+    const prefix = '/preview/ws-1/5173';
+
+    const html = rewritePreviewHtml(
+      '<!doctype html><html><head><script type="module">import { injectIntoGlobalHook } from "/@react-refresh";</script><script type="module" src="/@vite/client"></script></head><body><script type="module" src="/src/main.tsx"></script></body></html>',
+      prefix,
+    );
+
+    expect(html).toContain(`import { injectIntoGlobalHook } from "${prefix}/@react-refresh"`);
+    expect(html).toContain(`src="${prefix}/@vite/client"`);
+    expect(html).toContain(`src="${prefix}/src/main.tsx"`);
+
+    const js = rewritePreviewModuleImports(
+      'import __r from "/node_modules/.vite/deps/react.js?v=1";\nimport "/src/styles.css";\nexport { App } from "/src/App.tsx";\nconst load = () => import("/chunks/a.js");',
+      prefix,
+    );
+
+    expect(js).toContain(`import __r from "${prefix}/node_modules/.vite/deps/react.js?v=1"`);
+    expect(js).toContain(`import "${prefix}/src/styles.css"`);
+    expect(js).toContain(`export { App } from "${prefix}/src/App.tsx"`);
+    expect(js).toContain(`import("${prefix}/chunks/a.js")`);
+
+    const viteClient = rewritePreviewModuleImports(
+      'import "/node_modules/vite/dist/client/env.mjs";\nconst socketHost = `${importMetaUrl.hostname}:${hmrPort || importMetaUrl.port}${"/"}`;\nconst directSocketHost = "localhost:5173/";\nconst base = "/" || "/";',
+      prefix,
+      true,
+    );
+
+    expect(viteClient).toContain(`import "${prefix}/node_modules/vite/dist/client/env.mjs"`);
+    expect(viteClient).toContain(`${prefix}/`);
+    expect(viteClient).toContain(`const base = "${prefix}/";`);
+
+    expect(rewritePreviewCssUrls("body{background:url('/assets/bg.png')}", prefix)).toBe(
+      `body{background:url('${prefix}/assets/bg.png')}`,
+    );
   });
 });
