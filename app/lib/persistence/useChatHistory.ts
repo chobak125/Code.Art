@@ -389,13 +389,6 @@ ${value.content}
               return;
             }
 
-            // Restore server disk workspace files (e.g., CodexCLI / Docker builds) across page refreshes
-            await syncServerWorkspaceToEditor(storedMessages.id);
-
-            if (!isCurrentLoad()) {
-              return;
-            }
-
             loadedChatIdRef.current = storedMessages.id;
             setArchivedMessages(archivedMessages);
             setChatChanged(switchedChat);
@@ -405,6 +398,9 @@ ${value.content}
             description.set(storedMessages.description);
             chatId.set(storedMessages.id);
             chatMetadata.set(storedMessages.metadata);
+
+            // Restore server disk workspace files (e.g., CodexCLI / Docker builds) asynchronously so chat mounts immediately
+            void syncServerWorkspaceToEditor(storedMessages.id);
           } else {
             navigate('/', { replace: true });
           }

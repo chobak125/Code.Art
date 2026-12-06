@@ -477,6 +477,7 @@ export async function syncServerWorkspaceToEditor(workspaceId?: string): Promise
   try {
     const res = await fetch(`/api/runtime/workspace?workspaceId=${encodeURIComponent(targetId)}&snapshot=1`, {
       credentials: 'same-origin',
+      signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? AbortSignal.timeout(5000) : undefined,
     });
 
     if (!res.ok) {

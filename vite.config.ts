@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { reactRouter } from '@react-router/dev/vite';
 import * as dotenv from 'dotenv';
 import UnoCSS from 'unocss/vite';
@@ -15,7 +16,14 @@ export default defineConfig((config) => {
       'process.env.NODE_ENV': JSON.stringify(process.env.NODE_ENV),
     },
     resolve: {
-      tsconfigPaths: true,
+      alias: {
+        '~': path.resolve(process.cwd(), 'app'),
+      },
+    },
+    server: {
+      watch: {
+        ignored: ['**/data/**', '**/build/**', '**/.git/**'],
+      },
     },
     build: {
       target: 'esnext',
