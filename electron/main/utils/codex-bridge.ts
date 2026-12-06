@@ -405,8 +405,14 @@ export function buildCodexExecArgs(input: {
   fullAuto?: boolean;
   chatMode?: 'build' | 'discuss';
   useStdin?: boolean;
+  workspaceDir?: string;
+  bypassSandbox?: boolean;
 }): string[] {
   const args = ['exec', '--skip-git-repo-check', '--json'];
+
+  if (input.workspaceDir) {
+    args.push('-C', input.workspaceDir);
+  }
 
   if (input.model && input.model !== 'codex-auto') {
     args.push('--model', input.model);
@@ -415,7 +421,11 @@ export function buildCodexExecArgs(input: {
   if (input.chatMode === 'discuss') {
     args.push('-s', 'read-only', '-c', 'approval_policy=never');
   } else if (input.fullAuto !== false) {
-    args.push('-s', 'workspace-write', '-c', 'approval_policy=never');
+    if (input.bypassSandbox) {
+      args.push('--dangerously-bypass-approvals-and-sandbox');
+    } else {
+      args.push('-s', 'workspace-write', '-c', 'approval_policy=never');
+    }
   }
 
   if (input.useStdin || !input.prompt) {
@@ -503,6 +513,8 @@ export function spawnCodexExec(input: {
     fullAuto: input.fullAuto,
     chatMode: input.chatMode,
     useStdin: true,
+    workspaceDir: safeDir,
+    bypassSandbox: process.platform === 'win32' || process.env.CODEART_CODEX_BYPASS_SANDBOX !== 'false',
   });
 
   const child = spawn('codex', args, {

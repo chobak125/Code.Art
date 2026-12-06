@@ -77,7 +77,7 @@ export async function action({ request, context }: ActionFunctionArgs) {
   const modeDirective =
     parsedBody.chatMode === 'discuss'
       ? '[MODE: DISCUSS ONLY — Answer thoughtfully and clearly in Persian (unless English is requested) without modifying project files.]'
-      : '[MODE: BUILD — Write clean, complete production files directly in the current workspace directory and summarize changes clearly in Persian.]';
+      : '[MODE: BUILD — You have full file write and shell execution access inside the current workspace directory (`-C` root). Never modify files outside the workspace directory. Implement complete, runnable project files directly inside this workspace and summarize your changes clearly in Persian.]';
 
   const fullPrompt = [modeDirective, compiledRulesPrompt, parsedBody.prompt].filter(Boolean).join('\n\n');
 

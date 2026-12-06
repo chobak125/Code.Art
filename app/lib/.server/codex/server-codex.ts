@@ -516,11 +516,16 @@ export async function createWebCodexStream(input: {
 
   const runKey = `${input.ownerKey}:${input.workspaceId}:${Date.now()}`;
 
+  const bypassSandbox =
+    process.platform === 'win32' || resolveRuntimeEnvVar('CODEART_CODEX_BYPASS_SANDBOX', input.env) !== 'false';
+
   const args = buildCodexExecArgs({
     model: input.model,
     fullAuto: input.chatMode !== 'discuss',
     chatMode: input.chatMode || 'build',
     useStdin: true,
+    workspaceDir,
+    bypassSandbox,
   });
 
   const encoder = new TextEncoder();

@@ -1062,7 +1062,7 @@ export const ChatImpl = memo(
             createMessage({
               id: assistantMsgId,
               role: 'assistant',
-              text: 'در حال پردازش با اکانت ChatGPT (Codex CLI)...',
+              text: '',
             }),
           ] as unknown as UIMessage[];
 
@@ -1193,7 +1193,7 @@ export const ChatImpl = memo(
         const baseMessages = [
           ...messages,
           createMessage({ id: userMsgId, role: 'user', text: userText }),
-          createMessage({ id: assistantMsgId, role: 'assistant', text: 'در حال پردازش با Codex CLI محلی...' }),
+          createMessage({ id: assistantMsgId, role: 'assistant', text: '' }),
         ] as unknown as UIMessage[];
 
         setMessages(baseMessages);

@@ -117,6 +117,24 @@ describe('Phase 5 CodeArt Desktop Electron & Codex CLI Integration', () => {
     const autoArgs = buildCodexExecArgs({ prompt: 'Fix test', model: 'codex-auto', fullAuto: false });
     expect(autoArgs).toEqual(['exec', '--skip-git-repo-check', '--json', 'Fix test']);
 
+    const winBypassArgs = buildCodexExecArgs({
+      model: 'gpt-5.6-luna',
+      workspaceDir: 'D:\\ws\\demo',
+      bypassSandbox: true,
+      useStdin: true,
+    });
+    expect(winBypassArgs).toEqual([
+      'exec',
+      '--skip-git-repo-check',
+      '--json',
+      '-C',
+      'D:\\ws\\demo',
+      '--model',
+      'gpt-5.6-luna',
+      '--dangerously-bypass-approvals-and-sandbox',
+      '-',
+    ]);
+
     expect(
       extractTextFromCodexJsonLine(
         JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: 'ساخت کامپوننت انجام شد.' } }),
