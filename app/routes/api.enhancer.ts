@@ -43,7 +43,7 @@ async function enhancerAction({ context, request }: ActionFunctionArgs) {
     return guard;
   }
 
-  const { apiKeys, providerSettings } = guard;
+  const { apiKeys, providerSettings, serverEnv } = guard;
 
   try {
     const result = await streamText({
@@ -82,7 +82,7 @@ async function enhancerAction({ context, request }: ActionFunctionArgs) {
           `,
         }) as unknown as Omit<UIMessage, 'id'>,
       ],
-      env: context.cloudflare?.env as any,
+      env: serverEnv as any,
       apiKeys,
       providerSettings,
       options: {

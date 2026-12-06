@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { BillingError } from './credits';
+import { listServerProviderKeyStatuses } from './server-keys';
 import { toPublicUser } from '~/lib/.server/auth/users';
 import { ensureDatabaseReady, type RuntimeEnv } from '~/lib/.server/db/client';
 import type { PlanRow, PublicUser, UserRole, UserRow } from '~/lib/.server/db/types';
@@ -7,7 +8,7 @@ import type { PlanRow, PublicUser, UserRole, UserRow } from '~/lib/.server/db/ty
 export async function getAdminOverview(env?: RuntimeEnv) {
   const db = await ensureDatabaseReady(env);
 
-  const [usersRes, plansRes, usageRes, statsRes] = await Promise.all([
+  const [usersRes, plansRes, usageRes, statsRes, providerKeys] = await Promise.all([
     db.query<UserRow>(`SELECT * FROM users ORDER BY created_at DESC LIMIT 200`),
     db.query<PlanRow>(`SELECT * FROM plans ORDER BY sort_order ASC, created_at ASC`),
     db.query<{
@@ -41,6 +42,7 @@ export async function getAdminOverview(env?: RuntimeEnv) {
          (SELECT COALESCE(SUM(total_tokens), 0) FROM usage_logs)::text AS total_tokens,
          (SELECT COALESCE(SUM(amount_rials), 0) FROM payment_orders WHERE status = 'paid')::text AS total_paid_rials`,
     ),
+    listServerProviderKeyStatuses(env),
   ]);
 
   const statsRow = statsRes.rows[0];
@@ -49,6 +51,7 @@ export async function getAdminOverview(env?: RuntimeEnv) {
     users: usersRes.rows.map(toPublicUser),
     plans: plansRes.rows,
     recentUsage: usageRes.rows,
+    providerKeys,
     stats: {
       totalUsers: Number(statsRow?.total_users || 0),
       totalChats: Number(statsRow?.total_chats || 0),

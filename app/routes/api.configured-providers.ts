@@ -1,5 +1,5 @@
 import type { LoaderFunction } from 'react-router';
-
+import { getEffectiveServerEnvWithDbKeys } from '~/lib/.server/billing/server-keys';
 import { LLMManager } from '~/lib/modules/llm/manager';
 import { LOCAL_PROVIDERS } from '~/lib/stores/settings';
 
@@ -15,7 +15,8 @@ interface ConfiguredProvider {
  */
 export const loader: LoaderFunction = async ({ context }) => {
   try {
-    const llmManager = LLMManager.getInstance(context?.cloudflare?.env as any);
+    const effectiveEnv = await getEffectiveServerEnvWithDbKeys(context?.cloudflare?.env as any);
+    const llmManager = LLMManager.getInstance(effectiveEnv);
     const configuredProviders: ConfiguredProvider[] = [];
 
     // Check each local provider for environment configuration
@@ -34,11 +35,7 @@ export const loader: LoaderFunction = async ({ context }) => {
          */
         if (config.baseUrlKey) {
           const baseUrlEnvVar = config.baseUrlKey;
-          const cloudflareEnv = (context?.cloudflare?.env as Record<string, any>)?.[baseUrlEnvVar];
-          const processEnv = process.env[baseUrlEnvVar];
-          const managerEnv = llmManager.env[baseUrlEnvVar];
-
-          const envBaseUrl = cloudflareEnv || processEnv || managerEnv;
+          const envBaseUrl = effectiveEnv[baseUrlEnvVar] || llmManager.env[baseUrlEnvVar];
 
           /*
            * Only consider configured if environment variable is explicitly set
@@ -62,10 +59,7 @@ export const loader: LoaderFunction = async ({ context }) => {
         if (config.apiTokenKey && !isConfigured) {
           const apiTokenEnvVar = config.apiTokenKey;
 
-          const envApiToken =
-            (context?.cloudflare?.env as Record<string, any>)?.[apiTokenEnvVar] ||
-            process.env[apiTokenEnvVar] ||
-            llmManager.env[apiTokenEnvVar];
+          const envApiToken = effectiveEnv[apiTokenEnvVar] || llmManager.env[apiTokenEnvVar];
 
           // Only consider configured if API key is set and not a placeholder
           const isValidApiToken =

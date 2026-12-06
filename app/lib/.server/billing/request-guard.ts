@@ -1,5 +1,6 @@
 import { BillingError, type CreditReservation, reserveCreditsForRequest, settleCreditReservation } from './credits';
 import { estimateReservationCredits } from './pricing';
+import { getEffectiveServerEnvWithDbKeys } from './server-keys';
 import { resolvePlatformPolicy } from '~/lib/.server/auth/platform-policy';
 import { getSessionFromRequest } from '~/lib/.server/auth/session';
 import type { RuntimeEnv } from '~/lib/.server/db/client';
@@ -12,6 +13,7 @@ const logger = createScopedLogger('billing.guard');
 export interface PreparedLlmExecution {
   apiKeys: Record<string, string>;
   providerSettings: Record<string, any>;
+  serverEnv: Record<string, string>;
   canUsePersonalApiKeys: boolean;
   billedMode: BilledMode;
   userId?: string;
@@ -62,11 +64,13 @@ export async function prepareGuardedLlmExecution(input: {
   const session = await getSessionFromRequest(input.request, input.env);
   const policy = resolvePlatformPolicy(session, input.request, input.env);
   const effectiveApiKeys = policy.canUsePersonalApiKeys ? rawApiKeys : {};
+  const serverEnv = await getEffectiveServerEnvWithDbKeys(input.env);
 
   if (!policy.billingEnforced) {
     return {
       apiKeys: effectiveApiKeys,
       providerSettings,
+      serverEnv,
       canUsePersonalApiKeys: policy.canUsePersonalApiKeys,
       billedMode: 'open',
       settle: async () => undefined,
@@ -173,6 +177,7 @@ export async function prepareGuardedLlmExecution(input: {
   return {
     apiKeys: effectiveApiKeys,
     providerSettings,
+    serverEnv,
     canUsePersonalApiKeys: policy.canUsePersonalApiKeys,
     billedMode: reservation.billedMode,
     userId: session.user.id,

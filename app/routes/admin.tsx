@@ -20,9 +20,19 @@ interface AdminPlanRow {
   sort_order: number;
 }
 
+interface ServerProviderKeyItem {
+  provider: string;
+  envVarName: string;
+  configured: boolean;
+  source: 'database' | 'env' | 'none';
+  maskedPreview: string | null;
+  updatedAt: string | null;
+}
+
 interface AdminOverviewData {
   users: ClientUser[];
   plans: AdminPlanRow[];
+  providerKeys: ServerProviderKeyItem[];
   stats: {
     totalUsers: number;
     totalChats: number;
@@ -64,6 +74,66 @@ export default function AdminDashboardPage() {
 
   const [busyPlanId, setBusyPlanId] = useState<string | null>(null);
   const [busyUserId, setBusyUserId] = useState<string | null>(null);
+  const [providerKeyInputs, setProviderKeyInputs] = useState<Record<string, string>>({});
+  const [busyProvider, setBusyProvider] = useState<string | null>(null);
+
+  const handleSaveProviderKey = async (provider: string) => {
+    const keyVal = (providerKeyInputs[provider] || '').trim();
+
+    if (keyVal.length < 6) {
+      toast.error('لطفاً یک کلید API معتبر وارد کنید.');
+      return;
+    }
+
+    setBusyProvider(provider);
+
+    try {
+      const res = await fetch('/api/admin/overview', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'upsert_provider_key', provider, apiKey: keyVal }),
+      });
+
+      const body = (await res.json()) as { error?: boolean; message?: string; providerKeys?: ServerProviderKeyItem[] };
+
+      if (!res.ok || body.error) {
+        toast.error(body.message || 'خطا در ذخیره کلید سرور');
+        return;
+      }
+
+      setProviderKeyInputs((prev) => ({ ...prev, [provider]: '' }));
+      setData((prev) => (prev && body.providerKeys ? { ...prev, providerKeys: body.providerKeys } : prev));
+      toast.success(`کلید API سرویس ${provider} روی سرور ذخیره و فعال شد.`);
+    } finally {
+      setBusyProvider(null);
+    }
+  };
+
+  const handleDeleteProviderKey = async (provider: string) => {
+    setBusyProvider(provider);
+
+    try {
+      const res = await fetch('/api/admin/overview', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'delete_provider_key', provider }),
+      });
+
+      const body = (await res.json()) as { error?: boolean; message?: string; providerKeys?: ServerProviderKeyItem[] };
+
+      if (!res.ok || body.error) {
+        toast.error(body.message || 'خطا در حذف کلید سرور');
+        return;
+      }
+
+      setData((prev) => (prev && body.providerKeys ? { ...prev, providerKeys: body.providerKeys } : prev));
+      toast.info(`کلید ذخیره‌شده در پنل برای ${provider} حذف شد.`);
+    } finally {
+      setBusyProvider(null);
+    }
+  };
 
   const loadOverview = async () => {
     setLoading(true);
@@ -308,6 +378,77 @@ export default function AdminDashboardPage() {
                     </div>
                   </div>
                 </div>
+
+                <section className="rounded-xl border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 p-5 space-y-4">
+                  <div>
+                    <h2 className="text-lg font-bold">کلیدهای API سراسری سرور (برای کاربران اشتراکی و با اعتبار)</h2>
+                    <p className="text-xs text-bolt-elements-textSecondary mt-1">
+                      کلیدهایی که اینجا ثبت می‌کنید به‌صورت رمزنگاری‌شده در دیتابیس ذخیره می‌شوند و تمام کاربران دارای
+                      اشتراک یا اعتبار بدون نیاز به کلید شخصی از آن‌ها استفاده خواهند کرد (در مقابل، کاربرانی که کلید
+                      شخصی خودشان را در محیط چت وارد کنند بدون کسر اعتبار از کلید خودشان استفاده می‌کنند).
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {(data.providerKeys || []).map((item) => (
+                      <div
+                        key={item.provider}
+                        className="p-3.5 rounded-lg border border-bolt-elements-borderColor bg-bolt-elements-background-depth-1 space-y-2.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div>
+                            <div className="font-semibold text-sm">{item.provider}</div>
+                            <div className="text-[11px] font-mono text-bolt-elements-textSecondary" dir="ltr">
+                              {item.envVarName}
+                            </div>
+                          </div>
+                          {item.source === 'database' ? (
+                            <span className="px-2 py-0.5 rounded-full text-[11px] bg-emerald-500/15 text-emerald-500">
+                              فعال در پنل ادمین ({item.maskedPreview})
+                            </span>
+                          ) : item.source === 'env' ? (
+                            <span className="px-2 py-0.5 rounded-full text-[11px] bg-sky-500/15 text-sky-400">
+                              فعال از فایل .env ({item.maskedPreview})
+                            </span>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded-full text-[11px] bg-zinc-500/15 text-bolt-elements-textSecondary">
+                              تنظیم نشده
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="password"
+                            dir="ltr"
+                            placeholder="کلید جدید API را وارد کنید..."
+                            value={providerKeyInputs[item.provider] || ''}
+                            onChange={(e) =>
+                              setProviderKeyInputs((prev) => ({ ...prev, [item.provider]: e.target.value }))
+                            }
+                            className="flex-1 px-2.5 py-1.5 rounded border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 text-xs font-mono"
+                          />
+                          <button
+                            type="button"
+                            disabled={busyProvider === item.provider}
+                            onClick={() => void handleSaveProviderKey(item.provider)}
+                            className="px-3 py-1.5 rounded bg-purple-600 hover:bg-purple-700 text-white text-xs font-medium disabled:opacity-50"
+                          >
+                            ذخیره
+                          </button>
+                          {item.source === 'database' && (
+                            <button
+                              type="button"
+                              disabled={busyProvider === item.provider}
+                              onClick={() => void handleDeleteProviderKey(item.provider)}
+                              className="px-2.5 py-1.5 rounded border border-red-500/40 text-red-400 hover:bg-red-500/10 text-xs disabled:opacity-50"
+                            >
+                              حذف
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </section>
 
                 <section className="rounded-xl border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 p-5 space-y-4">
                   <h2 className="text-lg font-bold">مدیریت کاربران و اعتبار</h2>

@@ -160,17 +160,21 @@ export const APIKeyManager: React.FC<APIKeyManagerProps> = ({ provider, apiKey, 
               {apiKey ? (
                 <>
                   <div className="i-ph:check-circle-fill text-green-500 w-4 h-4" />
-                  <span className="text-xs text-green-500">تنظیم‌شده در مرورگر</span>
+                  <span className="text-xs text-green-500">کلید شخصی شما فعال است (بدون کسر اعتبار سرور)</span>
                 </>
               ) : isEnvKeySet ? (
                 <>
                   <div className="i-ph:check-circle-fill text-green-500 w-4 h-4" />
-                  <span className="text-xs text-green-500">تنظیم‌شده روی سرور</span>
+                  <span className="text-xs text-green-500">
+                    کلید سرور فعال است (مصرف از اعتبار حساب — یا کلید شخصی وارد کنید)
+                  </span>
                 </>
               ) : (
                 <>
                   <div className="i-ph:x-circle-fill text-red-500 w-4 h-4" />
-                  <span className="text-xs text-red-500">تنظیم نشده</span>
+                  <span className="text-xs text-red-500">
+                    تنظیم نشده (کلید شخصی وارد کنید یا در پنل مدیریت کلید سرور بگذارید)
+                  </span>
                 </>
               )}
             </div>

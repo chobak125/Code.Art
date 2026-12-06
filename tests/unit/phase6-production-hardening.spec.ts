@@ -1,6 +1,12 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import {
+  decryptServerApiKey,
+  encryptServerApiKey,
+  maskApiKey,
+  resolveProviderApiTokenEnvVar,
+} from '~/lib/.server/billing/server-keys';
 import { resetDbBackend, setDbBackendForTesting } from '~/lib/.server/db/client';
 import type { DbBackend } from '~/lib/.server/db/types';
 import {
@@ -163,5 +169,18 @@ describe('Phase 6 Production Hardening, Proxy & Security Policies', () => {
     expect(startPs1).toContain('Ensure-DockerRunning');
     expect(installSh).toContain('docker-compose.production.yml');
     expect(sslOverlay).toContain('caddy:2-alpine');
+  });
+
+  it('encrypts, masks, and maps Admin UI server provider API keys securely', () => {
+    const sampleKey = ['sk', 'proj', 'unitTestSecret987654321'].join('-');
+    const env = { SESSION_SECRET: 'test-server-key-secret-32-chars' };
+
+    const encrypted = encryptServerApiKey(sampleKey, env);
+    expect(encrypted).not.toContain(sampleKey);
+    expect(decryptServerApiKey(encrypted, env)).toBe(sampleKey);
+    expect(decryptServerApiKey(encrypted, { SESSION_SECRET: 'wrong-secret' })).toBeNull();
+    expect(maskApiKey(sampleKey)).toBe('sk-p••••4321');
+    expect(resolveProviderApiTokenEnvVar('OpenAI')).toBe('OPENAI_API_KEY');
+    expect(resolveProviderApiTokenEnvVar('OpenRouter')).toBe('OPEN_ROUTER_API_KEY');
   });
 });

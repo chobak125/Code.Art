@@ -1,4 +1,5 @@
 import { resolveEffectiveApiKeysForRequest } from '~/lib/.server/billing/request-guard';
+import { getEffectiveServerEnvWithDbKeys } from '~/lib/.server/billing/server-keys';
 import { LLMManager } from '~/lib/modules/llm/manager';
 import type { ModelInfo } from '~/lib/modules/llm/types';
 import type { ProviderInfo } from '~/types/model';
@@ -44,7 +45,8 @@ export async function loader({
     };
   };
 }): Promise<Response> {
-  const llmManager = LLMManager.getInstance(context.cloudflare?.env);
+  const serverEnv = await getEffectiveServerEnvWithDbKeys(context.cloudflare?.env);
+  const llmManager = LLMManager.getInstance(serverEnv);
 
   // Get effective API keys and provider settings (personal keys stripped when disallowed)
   const { apiKeys, providerSettings } = await resolveEffectiveApiKeysForRequest(
@@ -66,7 +68,7 @@ export async function loader({
       modelList = await llmManager.getModelListFromProvider(provider, {
         apiKeys,
         providerSettings,
-        serverEnv: context.cloudflare?.env,
+        serverEnv,
       });
     }
   } else {
@@ -74,7 +76,7 @@ export async function loader({
     modelList = await llmManager.updateModelList({
       apiKeys,
       providerSettings,
-      serverEnv: context.cloudflare?.env,
+      serverEnv,
       enabledProviderNames,
     });
   }

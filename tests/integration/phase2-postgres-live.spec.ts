@@ -9,6 +9,13 @@ import {
   reserveCreditsForRequest,
   settleCreditReservation,
 } from '~/lib/.server/billing/credits';
+import { prepareGuardedLlmExecution } from '~/lib/.server/billing/request-guard';
+import {
+  deleteServerProviderKey,
+  getEffectiveServerEnvWithDbKeys,
+  listServerProviderKeyStatuses,
+  upsertServerProviderKey,
+} from '~/lib/.server/billing/server-keys';
 import { createZarinpalPaymentOrder, verifyZarinpalPaymentOrder } from '~/lib/.server/billing/zarinpal';
 import { ensureDatabaseReady, resetDbBackend } from '~/lib/.server/db/client';
 import {
@@ -247,5 +254,41 @@ describe.skipIf(!LIVE_PG_URL)('Phase 2 Live PostgreSQL 16 Integration', () => {
     const overview = await getAdminOverview(env);
     expect(overview.stats.totalUsers).toBeGreaterThanOrEqual(3);
     expect(overview.plans.some((p) => p.slug === 'vip-gold')).toBe(true);
+
+    // Admin server provider API key encryption, injection & web BYOK zero-credit exemption
+    const testServerOpenAiKey = ['sk', 'live-admin-db', 'abcdef123456'].join('-');
+    await upsertServerProviderKey({ provider: 'OpenAI', apiKey: testServerOpenAiKey, adminUserId: admin.id }, env);
+
+    const effectiveEnv = await getEffectiveServerEnvWithDbKeys(env);
+    expect(effectiveEnv.OPENAI_API_KEY).toBe(testServerOpenAiKey);
+
+    const statuses = await listServerProviderKeyStatuses(env);
+    const openAiStatus = statuses.find((s) => s.provider === 'OpenAI');
+    expect(openAiStatus?.configured).toBe(true);
+    expect(openAiStatus?.source).toBe('database');
+
+    const bobSession = await createSession(bob.id, 'web', env);
+    const webByokReq = new Request('http://127.0.0.1:5173/api/chat', {
+      headers: {
+        Cookie: `codeart_session=${encodeURIComponent(bobSession.token)}; apiKeys=${encodeURIComponent(JSON.stringify({ OpenAI: 'sk-user-personal-123456' }))}`,
+      },
+    });
+    const byokGuard = await prepareGuardedLlmExecution({
+      request: webByokReq,
+      env,
+      provider: 'OpenAI',
+      model: 'gpt-4o',
+    });
+    expect(byokGuard).not.toBeInstanceOf(Response);
+
+    if (!(byokGuard instanceof Response)) {
+      expect(byokGuard.billedMode).toBe('byok');
+      expect(byokGuard.apiKeys.OpenAI).toBe('sk-user-personal-123456');
+      expect(byokGuard.serverEnv.OPENAI_API_KEY).toBe(testServerOpenAiKey);
+    }
+
+    await deleteServerProviderKey('OpenAI', env);
+    const afterDeleteStatuses = await listServerProviderKeyStatuses(env);
+    expect(afterDeleteStatuses.find((s) => s.provider === 'OpenAI')?.source).not.toBe('database');
   });
 });

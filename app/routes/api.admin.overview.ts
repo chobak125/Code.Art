@@ -9,6 +9,11 @@ import {
   getAdminOverview,
 } from '~/lib/.server/billing/admin-repo';
 import { BillingError } from '~/lib/.server/billing/credits';
+import {
+  deleteServerProviderKey,
+  listServerProviderKeyStatuses,
+  upsertServerProviderKey,
+} from '~/lib/.server/billing/server-keys';
 import { isDatabaseConfigured, type RuntimeEnv } from '~/lib/.server/db/client';
 
 const adminActionSchema = z.discriminatedUnion('action', [
@@ -36,6 +41,15 @@ const adminActionSchema = z.discriminatedUnion('action', [
     isActive: z.boolean().default(true),
     features: z.array(z.string().trim().min(1)).default([]),
     sortOrder: z.number().int().min(0).max(999).default(10),
+  }),
+  z.object({
+    action: z.literal('upsert_provider_key'),
+    provider: z.string().trim().min(2).max(64),
+    apiKey: z.string().trim().min(6).max(512),
+  }),
+  z.object({
+    action: z.literal('delete_provider_key'),
+    provider: z.string().trim().min(2).max(64),
   }),
 ]);
 
@@ -92,6 +106,25 @@ export async function action({ request, context }: ActionFunctionArgs) {
       const plan = await adminUpsertPlan(parsed.data, env);
 
       return Response.json({ plan });
+    }
+
+    if (parsed.data.action === 'upsert_provider_key') {
+      await upsertServerProviderKey(
+        {
+          provider: parsed.data.provider,
+          apiKey: parsed.data.apiKey,
+          adminUserId: admin.user.id,
+        },
+        env,
+      );
+
+      return Response.json({ providerKeys: await listServerProviderKeyStatuses(env) });
+    }
+
+    if (parsed.data.action === 'delete_provider_key') {
+      await deleteServerProviderKey(parsed.data.provider, env);
+
+      return Response.json({ providerKeys: await listServerProviderKeyStatuses(env) });
     }
 
     if (parsed.data.userId === admin.user.id && parsed.data.isActive === false) {

@@ -105,7 +105,7 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
     return guard;
   }
 
-  const { apiKeys } = guard;
+  const { apiKeys, serverEnv } = guard;
   const providerSettings: Record<string, IProviderSetting> = guard.providerSettings;
 
   /*
@@ -198,7 +198,7 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
 
           summary = await createSummary({
             messages: [...processedMessages],
-            env: context.cloudflare?.env,
+            env: serverEnv as any,
             apiKeys,
             providerSettings,
             promptId,
@@ -245,7 +245,7 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
           console.log(`Messages count: ${processedMessages.length}`);
           filteredFiles = await selectContext({
             messages: [...processedMessages],
-            env: context.cloudflare?.env,
+            env: serverEnv as any,
             apiKeys,
             files: files ?? {},
             providerSettings,
@@ -519,7 +519,7 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
 
             const result = await streamText({
               messages: [...processedMessages],
-              env: context.cloudflare?.env,
+              env: serverEnv as any,
               options,
               apiKeys,
               files,
@@ -573,7 +573,7 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
 
         const result = await streamText({
           messages: [...processedMessages],
-          env: context.cloudflare?.env,
+          env: serverEnv as any,
           options,
           apiKeys,
           files,

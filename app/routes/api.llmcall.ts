@@ -112,7 +112,7 @@ async function llmCallAction({ context, request }: ActionFunctionArgs) {
     return guard;
   }
 
-  const { apiKeys, providerSettings } = guard;
+  const { apiKeys, providerSettings, serverEnv } = guard;
 
   if (streamOutput) {
     try {
@@ -135,7 +135,7 @@ async function llmCallAction({ context, request }: ActionFunctionArgs) {
            */
           createMessage({ role: 'user', text: `${message}` }) as unknown as Omit<UIMessage, 'id'>,
         ],
-        env: context.cloudflare?.env as any,
+        env: serverEnv as any,
         apiKeys,
         providerSettings,
         model,
@@ -163,7 +163,7 @@ async function llmCallAction({ context, request }: ActionFunctionArgs) {
     }
   } else {
     try {
-      const models = await getModelList({ apiKeys, providerSettings, serverEnv: context.cloudflare?.env as any });
+      const models = await getModelList({ apiKeys, providerSettings, serverEnv });
       const modelDetails = models.find((m: ModelInfo) => m.name === model);
 
       if (!modelDetails) {
@@ -223,7 +223,7 @@ async function llmCallAction({ context, request }: ActionFunctionArgs) {
         ],
         model: providerInfo.getModelInstance({
           model: modelDetails.name,
-          serverEnv: context.cloudflare?.env as any,
+          serverEnv: serverEnv as any,
           apiKeys,
           providerSettings,
         }),

@@ -148,12 +148,17 @@ const CloudProvidersTab = () => {
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.3 }}
       >
-        {!auth.policy.canUsePersonalApiKeys && (
-          <div className="p-4 rounded-xl border border-blue-500/30 bg-blue-500/10 text-xs sm:text-sm text-blue-600 dark:text-blue-300">
-            در نسخه تحت وب اشتراکی، کلیدهای API ارائه‌دهندگان ابری توسط سرور مرکزی CodeArt مدیریت می‌شوند و مصرف بر اساس
-            اعتبار حساب محاسبه می‌گردد. وارد کردن کلید شخصی در نسخه دسکتاپ یا حساب مدیر فعال است.
+        <div className="p-4 rounded-xl border border-blue-500/30 bg-blue-500/10 text-xs sm:text-sm text-blue-600 dark:text-blue-300 space-y-1">
+          <div>
+            {auth.policy.canUsePersonalApiKeys
+              ? 'در CodeArt می‌توانید بین دو حالت انتخاب کنید: کلیدهای سراسری سرور (مصرف از اشتراک یا اعتبار حساب) یا وارد کردن کلید API شخصی خودتان (بدون کسر اعتبار از حساب).'
+              : 'در این سایت، کلیدهای API ارائه‌دهندگان ابری توسط سرور مرکزی CodeArt مدیریت می‌شوند و مصرف بر اساس اشتراک/اعتبار حساب محاسبه می‌گردد.'}
           </div>
-        )}
+          <div className="text-xs opacity-90">
+            برای اتصال مستقیم به اشتراک ChatGPT Plus / Pro (از طریق Codex CLI بدون نیاز به کلید API جداگانه) می‌توانید
+            از اپلیکیشن دسکتاپ CodeArt نیز استفاده کنید.
+          </div>
+        </div>
 
         <div className="flex items-center justify-between gap-4 mt-8 mb-4">
           <div className="flex items-center gap-2">

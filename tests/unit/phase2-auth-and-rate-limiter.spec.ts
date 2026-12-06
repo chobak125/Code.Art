@@ -67,8 +67,15 @@ describe('Phase 2 Auth Password, Session & Policy', () => {
     );
 
     expect(webUserPolicy.billingEnforced).toBe(true);
-    expect(webUserPolicy.canUsePersonalApiKeys).toBe(false);
+    expect(webUserPolicy.canUsePersonalApiKeys).toBe(true);
     expect(webUserPolicy.creditsExempt).toBe(false);
+
+    const lockedWebPolicy = resolvePlatformPolicy(
+      { ...regularUserSession, clientType: 'web' },
+      new Request('http://localhost/api/chat'),
+      { ...env, CODEART_ALLOW_WEB_BYOK: 'false' },
+    );
+    expect(lockedWebPolicy.canUsePersonalApiKeys).toBe(false);
 
     const spoofedUnauthReq = resolvePlatformPolicy(
       null,

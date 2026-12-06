@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
 import { runPhase2Migrations } from './migrations/001_phase2_init';
 import { runPhase4Migrations } from './migrations/002_phase4_project_databases';
+import { runPhase6ServerKeysMigration } from './migrations/003_phase6_server_provider_keys';
 import type { DbBackend, DbExecutor, DbQueryResult } from './types';
 import { hashPassword } from '~/lib/.server/auth/password';
 import { createScopedLogger } from '~/utils/logger';
@@ -173,6 +174,7 @@ export async function ensureDatabaseReady(env?: RuntimeEnv): Promise<DbBackend> 
       if (testingOverrideBackend) {
         await runPhase2Migrations(backend);
         await runPhase4Migrations(backend);
+        await runPhase6ServerKeysMigration(backend);
         await seedBootstrapAdmin(backend, env);
       } else {
         // Serialize concurrent process/worker startups on fresh PostgreSQL schemas
@@ -180,6 +182,7 @@ export async function ensureDatabaseReady(env?: RuntimeEnv): Promise<DbBackend> 
           await tx.query('SELECT pg_advisory_xact_lock(8429001)');
           await runPhase2Migrations(tx);
           await runPhase4Migrations(tx);
+          await runPhase6ServerKeysMigration(tx);
           await seedBootstrapAdmin(tx, env);
         });
       }

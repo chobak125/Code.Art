@@ -39,16 +39,21 @@ export function resolvePlatformPolicy(
   const user: PublicUser | null = session?.user ?? null;
   const isAdmin = user?.role === 'admin';
   const allowDesktopByok = resolveEnvVar('CODEART_ALLOW_DESKTOP_BYOK', env)?.trim().toLowerCase() !== 'false';
+  const allowWebByok = resolveEnvVar('CODEART_ALLOW_WEB_BYOK', env)?.trim().toLowerCase() !== 'false';
 
   /*
    * Personal API key entry (BYOK) rules:
    * 1. When billing is NOT enforced (open mode / no DB), BYOK works as before.
-   * 2. Admins always have direct access and can optionally use BYOK.
-   * 3. Desktop Electron clients with an explicit desktop session can use BYOK.
-   * 4. Regular Web users in subscription/credits mode use server-managed API keys only.
+   * 2. Admins always have direct access and can use BYOK or server keys.
+   * 3. Authenticated Desktop Electron users and authenticated Web users can enter
+   *    their own personal API keys (billing automatically runs in zero-credit `byok` mode),
+   *    or leave them empty to spend credits on server-managed Admin API keys.
+   * 4. Set CODEART_ALLOW_WEB_BYOK=false to restrict web clients strictly to server keys.
    */
   const canUsePersonalApiKeys =
-    !billingEnforced || isAdmin || (clientType === 'desktop' && Boolean(session) && allowDesktopByok);
+    !billingEnforced ||
+    isAdmin ||
+    (Boolean(session) && ((clientType === 'desktop' && allowDesktopByok) || (clientType === 'web' && allowWebByok)));
 
   const creditsExempt = !billingEnforced || isAdmin;
 

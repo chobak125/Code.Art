@@ -243,7 +243,14 @@ describe('Phase 5 CodeArt Desktop Electron & Codex CLI Integration', () => {
 
     const webPolicy = resolvePlatformPolicy({ ...desktopSession, clientType: 'web' }, new Request('http://localhost:5173/api/chat'), env);
     expect(webPolicy.clientType).toBe('web');
-    expect(webPolicy.canUsePersonalApiKeys).toBe(false);
+    expect(webPolicy.canUsePersonalApiKeys).toBe(true);
+
+    const restrictedWebPolicy = resolvePlatformPolicy(
+      { ...desktopSession, clientType: 'web' },
+      new Request('http://localhost:5173/api/chat'),
+      { ...env, CODEART_ALLOW_WEB_BYOK: 'false' },
+    );
+    expect(restrictedWebPolicy.canUsePersonalApiKeys).toBe(false);
   });
 
   it('pushes non-binary non-secret local workspace files to server container while skipping .env secrets', async () => {
