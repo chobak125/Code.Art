@@ -1,0 +1,27 @@
+# Optional Caddy Automatic HTTPS Overlay for VPS Production with a real domain.
+# Used automatically by deploy/install-server.sh when DOMAIN_NAME is provided.
+services:
+  nginx:
+    profiles:
+      - disabled-when-caddy-active
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: codeart-caddy
+    restart: unless-stopped
+    depends_on:
+      app-prod:
+        condition: service_healthy
+    ports:
+      - '80:80'
+      - '443:443'
+    volumes:
+      - ./deploy/caddy/Caddyfile.active:/etc/caddy/Caddyfile:ro
+      - codeart_caddy_data:/data
+      - codeart_caddy_config:/config
+    networks:
+      - codeart-edge
+
+volumes:
+  codeart_caddy_data:
+  codeart_caddy_config:

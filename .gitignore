@@ -27,6 +27,8 @@ dist-ssr
 /build
 .env.local
 .env
+.env.production.bak.*
+deploy/caddy/Caddyfile.active
 .dev.vars
 *.vars
 .wrangler

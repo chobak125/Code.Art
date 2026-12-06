@@ -153,5 +153,15 @@ describe('Phase 6 Production Hardening, Proxy & Security Policies', () => {
     expect(envExample).toContain('OPENAI_LIKE_API_KEY=your_openai_like_api_key_here');
     expect(envExample).not.toMatch(/OPENAI_LIKE_API_KEY=sk-[A-Za-z0-9]{10,}/);
     expect(pkg.author?.name).toBe('CodeArt Team');
+
+    const startLocalBat = readFileSync(path.join(root, 'Start-CodeArt-Local.bat'), 'utf8');
+    const startPs1 = readFileSync(path.join(root, 'scripts', 'start-local.ps1'), 'utf8');
+    const installSh = readFileSync(path.join(root, 'deploy', 'install-server.sh'), 'utf8');
+    const sslOverlay = readFileSync(path.join(root, 'deploy', 'docker-compose.ssl.yml'), 'utf8');
+
+    expect(startLocalBat).toContain('scripts\\start-local.ps1');
+    expect(startPs1).toContain('Ensure-DockerRunning');
+    expect(installSh).toContain('docker-compose.production.yml');
+    expect(sslOverlay).toContain('caddy:2-alpine');
   });
 });
