@@ -1,4 +1,4 @@
-param(
+﻿param(
   [ValidateSet('menu', 'web', 'desktop', 'prod', 'stop')]
   [string]$Mode = 'menu'
 )
