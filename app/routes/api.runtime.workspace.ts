@@ -1,8 +1,10 @@
 import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router';
 import { readJsonBody } from '~/lib/.server/api/read-body';
+import { readWorkspaceFilesSnapshot } from '~/lib/.server/codex/server-codex';
 import type { RuntimeEnv } from '~/lib/.server/db/client';
 import { dockerOrchestrator, getDockerRuntimeConfig } from '~/lib/.server/runtime/docker-orchestrator';
 import { resolveWorkspaceOwner } from '~/lib/.server/runtime/workspace-auth';
+import { getWorkspaceHostDir } from '~/lib/.server/runtime/workspace-paths';
 
 export async function loader({ request, context }: LoaderFunctionArgs) {
   const env = context.cloudflare?.env as RuntimeEnv | undefined;
@@ -15,6 +17,13 @@ export async function loader({ request, context }: LoaderFunctionArgs) {
   const url = new URL(request.url);
   const workspaceId = url.searchParams.get('workspaceId') || 'default';
   const tracked = dockerOrchestrator.getTrackedWorkspace(owner.ownerKey, workspaceId);
+
+  if (url.searchParams.get('snapshot') === '1') {
+    const hostDir = getWorkspaceHostDir(owner.ownerKey, workspaceId, env);
+    const files = await readWorkspaceFilesSnapshot(hostDir).catch(() => []);
+
+    return Response.json({ workspace: tracked || null, files });
+  }
 
   return Response.json({ workspace: tracked || null });
 }

@@ -440,7 +440,7 @@ async function seedWorkspaceFilesIfPresent(
   }
 }
 
-async function readWorkspaceFilesSnapshot(
+export async function readWorkspaceFilesSnapshot(
   workspaceDir: string,
 ): Promise<Array<{ relativePath: string; content: string; isBinary: boolean }>> {
   const rootResolved = path.resolve(workspaceDir);
@@ -535,6 +535,8 @@ export async function createWebCodexStream(input: {
 
   const encoder = new TextEncoder();
 
+  let stopHeartbeat: (() => void) | null = null;
+
   return new ReadableStream<Uint8Array>({
     start(controller) {
       let closed = false;
@@ -586,6 +588,11 @@ export async function createWebCodexStream(input: {
 
       let sawFileChange = false;
       let syncInFlight = false;
+
+      const heartbeatTimer = setInterval(() => {
+        emit({ type: 'ping' });
+      }, 10_000);
+      stopHeartbeat = () => clearInterval(heartbeatTimer);
       emit({
         type: 'progress',
         progress: {
@@ -689,6 +696,7 @@ export async function createWebCodexStream(input: {
       });
 
       child.on('error', (err) => {
+        clearInterval(heartbeatTimer);
         activeServerCodexRuns.delete(runKey);
         emit({ type: 'error', text: err.message });
 
@@ -699,6 +707,8 @@ export async function createWebCodexStream(input: {
       });
 
       child.on('close', (code) => {
+        clearInterval(heartbeatTimer);
+
         void (async () => {
           activeServerCodexRuns.delete(runKey);
           invalidateCodexTelemetryCache(codexHome);
@@ -753,6 +763,8 @@ export async function createWebCodexStream(input: {
       }
     },
     cancel() {
+      stopHeartbeat?.();
+
       const proc = activeServerCodexRuns.get(runKey);
 
       if (proc) {

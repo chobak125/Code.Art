@@ -64,7 +64,7 @@ export interface CodexProgressInfo {
 
 export interface CodexEvent {
   requestId?: string;
-  type: 'chunk' | 'log' | 'error' | 'done' | 'usage' | 'files' | 'progress';
+  type: 'chunk' | 'log' | 'error' | 'done' | 'usage' | 'files' | 'progress' | 'ping';
   text?: string;
   exitCode?: number;
   usage?: CodexUsagePayload;
@@ -465,6 +465,34 @@ async function applyEntriesToEditorAndWebContainer(entries: LocalFileEntry[]): P
   }
 
   return entries.length;
+}
+
+export async function syncServerWorkspaceToEditor(workspaceId?: string): Promise<number> {
+  if (typeof window === 'undefined' || (globalThis as Record<string, unknown>).__vitest_worker__) {
+    return 0;
+  }
+
+  const targetId = (workspaceId || 'default').trim() || 'default';
+
+  try {
+    const res = await fetch(`/api/runtime/workspace?workspaceId=${encodeURIComponent(targetId)}&snapshot=1`, {
+      credentials: 'same-origin',
+    });
+
+    if (!res.ok) {
+      return 0;
+    }
+
+    const data = (await res.json()) as { files?: LocalFileEntry[] };
+
+    if (!Array.isArray(data.files) || data.files.length === 0) {
+      return 0;
+    }
+
+    return applyEntriesToEditorAndWebContainer(data.files);
+  } catch {
+    return 0;
+  }
 }
 
 export async function syncLocalWorkspaceToEditor(dir?: string): Promise<number> {
@@ -883,6 +911,7 @@ export async function executeWebCodexPromptStreaming(input: {
   let lineBuffer = '';
   let textBuffer = '';
   let exitCode = 0;
+  let sawDone = false;
   let syncedCount = 0;
   let lastUsage: CodexUsagePayload | undefined;
 
@@ -909,7 +938,9 @@ export async function executeWebCodexPromptStreaming(input: {
         try {
           const evt = JSON.parse(trimmed) as CodexEvent;
 
-          if (evt.type === 'chunk' && evt.text) {
+          if (evt.type === 'ping') {
+            continue;
+          } else if (evt.type === 'chunk' && evt.text) {
             textBuffer += (textBuffer ? '\n\n' : '') + evt.text;
             input.onChunk(textBuffer);
           } else if (evt.type === 'progress' && evt.progress) {
@@ -924,6 +955,7 @@ export async function executeWebCodexPromptStreaming(input: {
           } else if (evt.type === 'error' && evt.text) {
             throw new Error(evt.text);
           } else if (evt.type === 'done') {
+            sawDone = true;
             exitCode = evt.exitCode ?? 0;
           }
         } catch (e) {
@@ -935,18 +967,31 @@ export async function executeWebCodexPromptStreaming(input: {
     }
   } catch (err) {
     if ((err instanceof DOMException && err.name === 'AbortError') || input.signal?.aborted) {
+      const recovered = await syncServerWorkspaceToEditor(input.workspaceId);
       return {
         text: textBuffer.trim()
           ? `${textBuffer.trim()}\n\n[توسط کاربر متوقف شد]`
-          : 'اجرای Codex CLI توسط کاربر متوقف شد.',
+          : recovered > 0
+            ? `اجرای Codex CLI توسط کاربر متوقف شد (${recovered.toLocaleString('fa-IR')} فایل همگام‌سازی شد).`
+            : 'اجرای Codex CLI توسط کاربر متوقف شد.',
         exitCode: 130,
         usage: lastUsage,
+        syncedCount: recovered || syncedCount,
       };
     }
 
     throw err;
   } finally {
     void fetchWebCodexStatus();
+  }
+
+  if (!sawDone) {
+    const recovered = await syncServerWorkspaceToEditor(input.workspaceId);
+    throw new Error(
+      recovered > 0
+        ? `ارتباط استریم پیش از پیام نهایی قطع شد اما ${recovered.toLocaleString('fa-IR')} فایل ساخته‌شده در پروژه ذخیره و بازیابی شدند.`
+        : 'ارتباط استریم Codex CLI پیش از پایان پاسخ قطع شد. لطفاً دوباره امتحان کنید.',
+    );
   }
 
   if (exitCode !== 0 && !textBuffer.trim()) {

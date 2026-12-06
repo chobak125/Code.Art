@@ -17,6 +17,7 @@ import {
 } from './db';
 import { createMessage, getMessageAnnotations, getMessageText, hasMessageFlag, type AnyPart } from './messageMigration';
 import type { Snapshot } from './types';
+import { syncServerWorkspaceToEditor } from '~/lib/desktop/codex-client';
 import { isServerPersistenceActive } from '~/lib/stores/auth';
 import type { FileMap } from '~/lib/stores/files';
 import { logStore } from '~/lib/stores/logs'; // Import logStore
@@ -383,6 +384,13 @@ ${value.content}
                 return;
               }
             }
+
+            if (!isCurrentLoad()) {
+              return;
+            }
+
+            // Restore server disk workspace files (e.g., CodexCLI / Docker builds) across page refreshes
+            await syncServerWorkspaceToEditor(storedMessages.id);
 
             if (!isCurrentLoad()) {
               return;
