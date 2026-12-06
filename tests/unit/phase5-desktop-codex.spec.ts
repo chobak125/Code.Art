@@ -19,7 +19,7 @@ import {
   syncLocalWorkspaceToServer,
   type CodeArtDesktopBridge,
 } from '~/lib/desktop/codex-client';
-import { parseCodexDeviceAuthOutput } from '~/lib/desktop/codex-protocol';
+import { parseCodexDeviceAuthOutput, parseCodexOAuthUrl } from '~/lib/desktop/codex-protocol';
 
 const mockWcMkdir = vi.fn(async () => undefined);
 const mockWcWriteFile = vi.fn(async () => undefined);
@@ -284,7 +284,16 @@ describe('Phase 5 CodeArt Desktop Electron & Codex CLI Integration', () => {
     expect(mockWcWriteFile).toHaveBeenCalledWith('src/index.ts', 'export const x = 1;');
   });
 
-  it('parses Codex CLI browser device-auth URL + code and isolates per-user CODEX_HOME without host secrets', () => {
+  it('parses standard Codex CLI OAuth URL (no device code) and isolates per-user CODEX_HOME without host secrets', () => {
+    const sampleOAuthBanner = [
+      'Starting local login server on http://localhost:1455.',
+      'If your browser did not open, navigate to this URL to authenticate:',
+      '',
+      'https://auth.openai.com/oauth/authorize?response_type=code&client_id=app_EMoamEEZ73f0CkXaXp7hrann&redirect_uri=http%3A%2F%2F127.0.0.1%3A1455%2Fauth%2Fcallback&code_challenge=abc&code_challenge_method=S256&state=xyz',
+    ].join('\n');
+
+    expect(parseCodexOAuthUrl(sampleOAuthBanner)).toContain('https://auth.openai.com/oauth/authorize?response_type=code');
+
     const sampleBanner = [
       '\u001b[90mWelcome to Codex [v0.166.0]\u001b[0m',
       '1. Open this link in your browser and sign in to your account',

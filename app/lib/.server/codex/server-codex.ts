@@ -4,15 +4,10 @@ import path from 'node:path';
 import type { RuntimeEnv } from '~/lib/.server/db/client';
 import { dockerOrchestrator } from '~/lib/.server/runtime/docker-orchestrator';
 import { getWorkspaceHostDir, resolveRuntimeEnvVar, sanitizeIdSegment } from '~/lib/.server/runtime/workspace-paths';
-import {
-  buildCodexExecArgs,
-  extractTextFromCodexJsonLine,
-  parseCodexDeviceAuthOutput,
-} from '~/lib/desktop/codex-protocol';
+import { buildCodexExecArgs, extractTextFromCodexJsonLine, parseCodexOAuthUrl } from '~/lib/desktop/codex-protocol';
 
-export interface PendingDeviceAuthInfo {
-  verificationUrl: string;
-  userCode: string;
+export interface PendingOAuthInfo {
+  authUrl: string;
   startedAt: string;
 }
 
@@ -20,17 +15,17 @@ export interface ServerCodexStatus {
   installed: boolean;
   version?: string;
   loggedIn: boolean;
-  pendingDeviceAuth: PendingDeviceAuthInfo | null;
+  pendingOAuth: PendingOAuthInfo | null;
   hintFa: string;
 }
 
 interface PendingLoginEntry {
   process: ChildProcess;
-  info: PendingDeviceAuthInfo | null;
+  info: PendingOAuthInfo | null;
   timer: ReturnType<typeof setTimeout>;
 }
 
-const pendingDeviceLogins = new Map<string, PendingLoginEntry>();
+const pendingOAuthLogins = new Map<string, PendingLoginEntry>();
 const activeServerCodexRuns = new Map<string, ChildProcess>();
 
 const SAFE_ENV_KEYS = [
@@ -141,6 +136,24 @@ async function hasSavedCodexAuthJson(codexHome: string): Promise<boolean> {
   }
 }
 
+function clearAllPendingLoginsExcept(keepOwner?: string) {
+  for (const [key, entry] of pendingOAuthLogins.entries()) {
+    if (keepOwner && key === keepOwner) {
+      continue;
+    }
+
+    clearTimeout(entry.timer);
+
+    try {
+      entry.process.kill('SIGTERM');
+    } catch {
+      /* ignore */
+    }
+
+    pendingOAuthLogins.delete(key);
+  }
+}
+
 export async function getServerCodexStatus(ownerKey: string, env?: RuntimeEnv): Promise<ServerCodexStatus> {
   const codexHome = getUserCodexHomeDir(ownerKey, env);
   await fs.mkdir(codexHome, { recursive: true });
@@ -151,7 +164,7 @@ export async function getServerCodexStatus(ownerKey: string, env?: RuntimeEnv): 
     return {
       installed: false,
       loggedIn: false,
-      pendingDeviceAuth: null,
+      pendingOAuth: null,
       hintFa: 'ابزار Codex CLI روی سرور نصب نیست. در صورت نیاز مدیر سیستم می‌تواند `@openai/codex` را نصب کند.',
     };
   }
@@ -166,25 +179,25 @@ export async function getServerCodexStatus(ownerKey: string, env?: RuntimeEnv): 
     loggedIn = statusRes.exitCode === 0 && !out.includes('not logged in') && !out.includes('unauthenticated');
   }
 
-  const pending = pendingDeviceLogins.get(ownerKey);
+  const pending = pendingOAuthLogins.get(ownerKey);
 
   if (loggedIn && pending) {
     clearTimeout(pending.timer);
-    pendingDeviceLogins.delete(ownerKey);
+    pendingOAuthLogins.delete(ownerKey);
   }
 
   return {
     installed: true,
     version,
     loggedIn,
-    pendingDeviceAuth: loggedIn ? null : (pending?.info ?? null),
+    pendingOAuth: loggedIn ? null : (pending?.info ?? null),
     hintFa: loggedIn
       ? 'اکانت ChatGPT شما از طریق Codex CLI متصل و آماده اجرا است (بدون کسر اعتبار سرور).'
       : 'برای اتصال مستقیم به اکانت ChatGPT خودتان، روی دکمه ورود مرورگر کلیک کنید.',
   };
 }
 
-export async function startServerCodexDeviceLogin(ownerKey: string, env?: RuntimeEnv): Promise<ServerCodexStatus> {
+export async function startServerCodexOAuthLogin(ownerKey: string, env?: RuntimeEnv): Promise<ServerCodexStatus> {
   const codexHome = getUserCodexHomeDir(ownerKey, env);
   await fs.mkdir(codexHome, { recursive: true });
 
@@ -194,26 +207,24 @@ export async function startServerCodexDeviceLogin(ownerKey: string, env?: Runtim
     return existingStatus;
   }
 
-  const existingPending = pendingDeviceLogins.get(ownerKey);
+  const existingPending = pendingOAuthLogins.get(ownerKey);
 
   if (existingPending?.info) {
     return existingStatus;
   }
 
-  if (existingPending) {
-    clearTimeout(existingPending.timer);
+  // Port 1455 can only hold one OAuth callback listener at a time; clear stale listeners first
+  clearAllPendingLoginsExcept();
 
-    try {
-      existingPending.process.kill('SIGTERM');
-    } catch {
-      /* ignore */
-    }
+  // Set BROWSER=true on Linux/macOS so codex CLI prints the OAuth URL without needing xdg-open
+  const spawnEnv = buildSanitizedCodexEnv(codexHome);
 
-    pendingDeviceLogins.delete(ownerKey);
+  if (process.platform !== 'win32') {
+    spawnEnv.BROWSER = 'true';
   }
 
-  const child = spawn('codex', ['login', '--device-auth'], {
-    env: buildSanitizedCodexEnv(codexHome),
+  const child = spawn('codex', ['login'], {
+    env: spawnEnv,
     shell: process.platform === 'win32',
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
@@ -227,27 +238,27 @@ export async function startServerCodexDeviceLogin(ownerKey: string, env?: Runtim
         /* ignore */
       }
 
-      pendingDeviceLogins.delete(ownerKey);
+      pendingOAuthLogins.delete(ownerKey);
     },
-    15 * 60 * 1000,
+    10 * 60 * 1000,
   );
 
   const entry: PendingLoginEntry = { process: child, info: null, timer };
-  pendingDeviceLogins.set(ownerKey, entry);
+  pendingOAuthLogins.set(ownerKey, entry);
 
   let combinedOutput = '';
 
-  const parsedInfo = await new Promise<PendingDeviceAuthInfo | null>((resolve) => {
+  const parsedInfo = await new Promise<PendingOAuthInfo | null>((resolve) => {
     let resolved = false;
 
     const inspectChunk = (buf: Buffer) => {
       combinedOutput += Buffer.from(buf).toString('utf8');
 
-      const parsed = parseCodexDeviceAuthOutput(combinedOutput);
+      const authUrl = parseCodexOAuthUrl(combinedOutput);
 
-      if (parsed && !resolved) {
+      if (authUrl && !resolved) {
         resolved = true;
-        entry.info = { ...parsed, startedAt: new Date().toISOString() };
+        entry.info = { authUrl, startedAt: new Date().toISOString() };
         resolve(entry.info);
       }
     };
@@ -264,7 +275,7 @@ export async function startServerCodexDeviceLogin(ownerKey: string, env?: Runtim
 
     child.on('close', () => {
       clearTimeout(timer);
-      pendingDeviceLogins.delete(ownerKey);
+      pendingOAuthLogins.delete(ownerKey);
 
       if (!resolved) {
         resolved = true;
@@ -277,21 +288,72 @@ export async function startServerCodexDeviceLogin(ownerKey: string, env?: Runtim
         resolved = true;
         resolve(entry.info);
       }
-    }, 6500);
+    }, 6000);
   });
 
   const updated = await getServerCodexStatus(ownerKey, env);
 
-  if (parsedInfo && !updated.loggedIn && !updated.pendingDeviceAuth) {
-    updated.pendingDeviceAuth = parsedInfo;
+  if (parsedInfo && !updated.loggedIn && !updated.pendingOAuth) {
+    updated.pendingOAuth = parsedInfo;
   }
 
   return updated;
 }
 
+/**
+ * Allows completing Codex OAuth when the user runs against a remote CodeArt server
+ * by forwarding the redirected `http://localhost:1455/auth/callback?...` URL to
+ * the server's active `codex login` loopback listener.
+ */
+export async function completeServerCodexOAuthCallback(
+  ownerKey: string,
+  callbackUrl: string,
+  env?: RuntimeEnv,
+): Promise<ServerCodexStatus> {
+  let parsed: URL;
+
+  try {
+    parsed = new URL(callbackUrl.trim());
+  } catch {
+    throw new Error('آدرس بازگشتی (Callback URL) معتبر نیست.');
+  }
+
+  const isValidHost = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
+
+  if (
+    !isValidHost ||
+    parsed.port !== '1455' ||
+    parsed.pathname !== '/auth/callback' ||
+    !parsed.searchParams.get('code')
+  ) {
+    throw new Error('آدرس باید از نوع `http://localhost:1455/auth/callback?code=...` باشد.');
+  }
+
+  const localCallback = `http://127.0.0.1:1455/auth/callback${parsed.search}`;
+
+  try {
+    await fetch(localCallback, { method: 'GET', redirect: 'manual' });
+  } catch {
+    throw new Error('اتصال به شنونده موقت OAuth روی سرور برقرار نشد؛ لطفاً دوباره لینک ورود جدید بگیرید.');
+  }
+
+  // Wait briefly for `codex login` to exchange authorization code and flush auth.json
+  for (let i = 0; i < 10; i++) {
+    const status = await getServerCodexStatus(ownerKey, env);
+
+    if (status.loggedIn) {
+      return status;
+    }
+
+    await new Promise((r) => setTimeout(r, 300));
+  }
+
+  return getServerCodexStatus(ownerKey, env);
+}
+
 export async function logoutServerCodex(ownerKey: string, env?: RuntimeEnv): Promise<ServerCodexStatus> {
   const codexHome = getUserCodexHomeDir(ownerKey, env);
-  const pending = pendingDeviceLogins.get(ownerKey);
+  const pending = pendingOAuthLogins.get(ownerKey);
 
   if (pending) {
     clearTimeout(pending.timer);
@@ -302,7 +364,7 @@ export async function logoutServerCodex(ownerKey: string, env?: RuntimeEnv): Pro
       /* ignore */
     }
 
-    pendingDeviceLogins.delete(ownerKey);
+    pendingOAuthLogins.delete(ownerKey);
   }
 
   await runCodexCaptured(['logout'], codexHome, 4000).catch(() => undefined);

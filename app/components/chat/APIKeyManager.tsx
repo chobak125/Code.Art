@@ -1,17 +1,18 @@
 import { useStore } from '@nanostores/react';
 import * as RadixDialog from '@radix-ui/react-dialog';
 import Cookies from 'js-cookie';
-import { Check, Copy, ExternalLink, Terminal, X } from 'lucide-react';
+import { ExternalLink, Terminal, X } from 'lucide-react';
 import React, { useState, useEffect, useCallback } from 'react';
 import { toast } from 'react-toastify';
 import { IconButton } from '~/components/ui/IconButton';
 import {
+  completeWebCodexCallback,
   desktopStore,
   fetchWebCodexStatus,
   loginCodexDesktop,
   logoutWebCodex,
   selectLocalProjectFolder,
-  startWebCodexDeviceLogin,
+  startWebCodexOAuthLogin,
   syncDesktopApiKeysToVault,
   webCodexStore,
 } from '~/lib/desktop/codex-client';
@@ -57,7 +58,8 @@ export const APIKeyManager: React.FC<APIKeyManagerProps> = ({ provider, apiKey, 
   const [tempKey, setTempKey] = useState(apiKey);
   const [isEnvKeySet, setIsEnvKeySet] = useState(false);
   const [codexGuideOpen, setCodexGuideOpen] = useState(false);
-  const [copiedCode, setCopiedCode] = useState(false);
+  const [callbackInput, setCallbackInput] = useState('');
+  const [submittingCallback, setSubmittingCallback] = useState(false);
 
   useEffect(() => {
     void refreshAuthSession();
@@ -75,20 +77,53 @@ export const APIKeyManager: React.FC<APIKeyManagerProps> = ({ provider, apiKey, 
   }, [codexGuideOpen, provider?.name, desktop.isDesktop, auth.authenticated]);
 
   useEffect(() => {
-    if (!codexGuideOpen || desktop.isDesktop || !webCodex.pendingDeviceAuth || webCodex.loggedIn) {
+    if (!codexGuideOpen || desktop.isDesktop || !webCodex.pendingOAuth || webCodex.loggedIn) {
       return undefined;
     }
 
     const timer = setInterval(() => {
       void fetchWebCodexStatus().then((next) => {
         if (next.loggedIn) {
-          toast.success('اکانت ChatGPT شما با موفقیت به Codex CLI متصل شد!');
+          toast.success('اکانت ChatGPT شما با موفقیت متصل شد!');
         }
       });
     }, 2000);
 
     return () => clearInterval(timer);
-  }, [codexGuideOpen, desktop.isDesktop, webCodex.pendingDeviceAuth, webCodex.loggedIn]);
+  }, [codexGuideOpen, desktop.isDesktop, webCodex.pendingOAuth, webCodex.loggedIn]);
+
+  const handleStartBrowserOAuth = async () => {
+    const next = await startWebCodexOAuthLogin();
+
+    if (next.pendingOAuth?.authUrl) {
+      window.open(next.pendingOAuth.authUrl, '_blank', 'noopener,noreferrer');
+    }
+  };
+
+  const handleCompleteRemoteCallback = async (e: React.FormEvent) => {
+    e.preventDefault();
+
+    if (!callbackInput.trim()) {
+      return;
+    }
+
+    setSubmittingCallback(true);
+
+    try {
+      const res = await completeWebCodexCallback(callbackInput.trim());
+
+      if (res.loggedIn) {
+        setCallbackInput('');
+        toast.success('اکانت ChatGPT شما با موفقیت متصل شد!');
+      } else {
+        toast.warning('تایید انجام نشد؛ لطفاً مطمئن شوید آدرس کامل پس از Continue را کپی کرده‌اید.');
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'خطا در تکمیل اتصال');
+    } finally {
+      setSubmittingCallback(false);
+    }
+  };
 
   // Reset states and load saved key when provider changes
   useEffect(() => {
@@ -209,45 +244,18 @@ export const APIKeyManager: React.FC<APIKeyManagerProps> = ({ provider, apiKey, 
           ) : (
             <div className="space-y-3.5 text-xs">
               <p className="text-bolt-elements-textSecondary leading-relaxed">
-                روی دکمه زیر کلیک کنید تا لینک رسمی ورود OpenAI ساخته شود. سپس در صفحه بازشده وارد اکانت ChatGPT خودتان
-                شوید و کد زیر را تایید کنید؛ اتصال به‌صورت خودکار کامل می‌شود:
+                روی دکمه زیر کلیک کنید تا صفحه ورود رسمی ChatGPT مستقیم در مرورگر باز شود (بدون نیاز به هیچ کد یا
+                تنظیمات اضافه). بعد از زدن <strong>Continue</strong> اتصال به‌صورت خودکار کامل می‌شود:
               </p>
 
-              {webCodex.pendingDeviceAuth ? (
+              {webCodex.pendingOAuth ? (
                 <div className="p-3.5 rounded-xl border border-purple-500/30 bg-purple-500/10 space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-bolt-elements-textSecondary">کد تایید یک‌بارمصرف:</span>
-                    <div className="flex items-center gap-2">
-                      <code
-                        dir="ltr"
-                        className="px-2.5 py-1 rounded bg-bolt-elements-background-depth-1 font-mono text-sm font-bold tracking-wider text-purple-300"
-                      >
-                        {webCodex.pendingDeviceAuth.userCode}
-                      </code>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          void navigator.clipboard?.writeText(webCodex.pendingDeviceAuth!.userCode);
-                          setCopiedCode(true);
-                          setTimeout(() => setCopiedCode(false), 1500);
-                        }}
-                        className="p-1.5 rounded bg-bolt-elements-background-depth-2 hover:bg-bolt-elements-background-depth-3"
-                        title="کپی کد"
-                      >
-                        {copiedCode ? (
-                          <Check className="w-3.5 h-3.5 text-emerald-400" />
-                        ) : (
-                          <Copy className="w-3.5 h-3.5" />
-                        )}
-                      </button>
-                    </div>
-                  </div>
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-[11px] text-bolt-elements-textSecondary">
-                      در انتظار تایید ورود در مرورگر...
+                      در انتظار زدن Continue در صفحه OpenAI...
                     </span>
                     <a
-                      href={webCodex.pendingDeviceAuth.verificationUrl}
+                      href={webCodex.pendingOAuth.authUrl}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-700 text-white font-medium"
@@ -256,16 +264,39 @@ export const APIKeyManager: React.FC<APIKeyManagerProps> = ({ provider, apiKey, 
                       <ExternalLink className="w-3.5 h-3.5" />
                     </a>
                   </div>
+
+                  <details className="pt-1 border-t border-purple-500/20 text-[11px] text-bolt-elements-textSecondary">
+                    <summary className="cursor-pointer hover:text-bolt-elements-textPrimary">
+                      اگر روی سرور ریموت هستید و بعد از Continue صفحه localhost باز نشد اینجا کلیک کنید
+                    </summary>
+                    <form onSubmit={handleCompleteRemoteCallback} className="mt-2 flex items-center gap-2">
+                      <input
+                        type="url"
+                        dir="ltr"
+                        value={callbackInput}
+                        onChange={(e) => setCallbackInput(e.target.value)}
+                        placeholder="http://localhost:1455/auth/callback?code=..."
+                        className="flex-1 px-2.5 py-1.5 rounded border border-bolt-elements-borderColor bg-bolt-elements-background-depth-1 font-mono text-xs"
+                      />
+                      <button
+                        type="submit"
+                        disabled={submittingCallback}
+                        className="px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-medium disabled:opacity-50"
+                      >
+                        تکمیل اتصال
+                      </button>
+                    </form>
+                  </details>
                 </div>
               ) : (
                 <div className="flex justify-end">
                   <button
                     type="button"
                     disabled={webCodex.loading}
-                    onClick={() => void startWebCodexDeviceLogin()}
+                    onClick={() => void handleStartBrowserOAuth()}
                     className="px-4 py-2 rounded-lg bg-purple-600 hover:bg-purple-700 text-white font-medium disabled:opacity-50"
                   >
-                    {webCodex.loading ? 'در حال دریافت لینک ورود...' : 'دریافت لینک و کد اتصال مرورگر به ChatGPT'}
+                    {webCodex.loading ? 'در حال باز کردن صفحه ورود...' : 'ورود مستقیم با مرورگر به ChatGPT'}
                   </button>
                 </div>
               )}

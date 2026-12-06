@@ -139,9 +139,8 @@ export interface WebCodexState {
   installed: boolean;
   version?: string;
   loggedIn: boolean;
-  pendingDeviceAuth: {
-    verificationUrl: string;
-    userCode: string;
+  pendingOAuth: {
+    authUrl: string;
     startedAt: string;
   } | null;
   hintFa: string;
@@ -152,8 +151,8 @@ export const webCodexStore = atom<WebCodexState>({
   loading: false,
   installed: true,
   loggedIn: false,
-  pendingDeviceAuth: null,
-  hintFa: 'برای اتصال به اکانت ChatGPT خودتان از طریق مرورگر کلیک کنید.',
+  pendingOAuth: null,
+  hintFa: 'برای اتصال مستقیم به اکانت ChatGPT خودتان از طریق مرورگر کلیک کنید.',
 });
 
 export const desktopStore = atom<DesktopClientState>({
@@ -582,7 +581,7 @@ export async function fetchWebCodexStatus(): Promise<WebCodexState> {
       installed: Boolean(data.installed),
       version: data.version,
       loggedIn: Boolean(data.loggedIn),
-      pendingDeviceAuth: data.pendingDeviceAuth ?? null,
+      pendingOAuth: data.pendingOAuth ?? null,
       hintFa: data.hintFa || '',
     };
     webCodexStore.set(next);
@@ -601,7 +600,7 @@ export async function fetchWebCodexStatus(): Promise<WebCodexState> {
   }
 }
 
-export async function startWebCodexDeviceLogin(): Promise<WebCodexState> {
+export async function startWebCodexOAuthLogin(): Promise<WebCodexState> {
   webCodexStore.set({ ...webCodexStore.get(), loading: true });
 
   try {
@@ -632,7 +631,7 @@ export async function startWebCodexDeviceLogin(): Promise<WebCodexState> {
       installed: Boolean(data.installed),
       version: data.version,
       loggedIn: Boolean(data.loggedIn),
-      pendingDeviceAuth: data.pendingDeviceAuth ?? null,
+      pendingOAuth: data.pendingOAuth ?? null,
       hintFa: data.hintFa || '',
     };
     webCodexStore.set(next);
@@ -648,6 +647,42 @@ export async function startWebCodexDeviceLogin(): Promise<WebCodexState> {
     webCodexStore.set(next);
 
     return next;
+  }
+}
+
+export async function completeWebCodexCallback(callbackUrl: string): Promise<WebCodexState> {
+  webCodexStore.set({ ...webCodexStore.get(), loading: true });
+
+  try {
+    const res = await fetch('/api/codex', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'complete_callback', callbackUrl }),
+    });
+
+    const data = (await res.json()) as Partial<WebCodexState> & { error?: boolean; message?: string };
+
+    if (!res.ok || data.error) {
+      webCodexStore.set({ ...webCodexStore.get(), loading: false });
+      throw new Error(data.message || 'تکمیل اتصال OAuth ناموفق بود.');
+    }
+
+    const next: WebCodexState = {
+      loaded: true,
+      loading: false,
+      installed: Boolean(data.installed),
+      version: data.version,
+      loggedIn: Boolean(data.loggedIn),
+      pendingOAuth: data.pendingOAuth ?? null,
+      hintFa: data.hintFa || '',
+    };
+    webCodexStore.set(next);
+
+    return next;
+  } catch (err) {
+    webCodexStore.set({ ...webCodexStore.get(), loading: false });
+    throw err;
   }
 }
 
@@ -671,7 +706,7 @@ export async function logoutWebCodex(): Promise<WebCodexState> {
     installed: Boolean(data.installed),
     version: data.version,
     loggedIn: Boolean(data.loggedIn),
-    pendingDeviceAuth: null,
+    pendingOAuth: null,
     hintFa: data.hintFa || '',
   };
   webCodexStore.set(next);

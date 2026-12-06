@@ -72,6 +72,13 @@ export function stripAnsiSequences(raw: string): string {
   return raw.replace(/\x1B\[[0-9;?]*[ -/]*[@-~]/g, '');
 }
 
+export function parseCodexOAuthUrl(rawOutput: string): string | null {
+  const clean = stripAnsiSequences(rawOutput);
+  const match = clean.match(/https:\/\/auth\.openai\.com\/oauth\/authorize\?[^\s]+/i);
+
+  return match ? match[0].trim() : null;
+}
+
 export function parseCodexDeviceAuthOutput(rawOutput: string): {
   verificationUrl: string;
   userCode: string;

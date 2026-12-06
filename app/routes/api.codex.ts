@@ -1,12 +1,18 @@
 import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router';
 import { z } from 'zod';
 import { readJsonBody } from '~/lib/.server/api/read-body';
-import { getServerCodexStatus, logoutServerCodex, startServerCodexDeviceLogin } from '~/lib/.server/codex/server-codex';
+import {
+  completeServerCodexOAuthCallback,
+  getServerCodexStatus,
+  logoutServerCodex,
+  startServerCodexOAuthLogin,
+} from '~/lib/.server/codex/server-codex';
 import type { RuntimeEnv } from '~/lib/.server/db/client';
 import { resolveWorkspaceOwner } from '~/lib/.server/runtime/workspace-auth';
 
 const codexActionSchema = z.object({
-  action: z.enum(['start_login', 'logout', 'status']).default('status'),
+  action: z.enum(['start_login', 'complete_callback', 'logout', 'status']).default('status'),
+  callbackUrl: z.string().trim().max(2048).optional(),
 });
 
 export async function loader({ request, context }: LoaderFunctionArgs) {
@@ -43,7 +49,17 @@ export async function action({ request, context }: ActionFunctionArgs) {
     }
 
     if (parsed.data.action === 'start_login') {
-      const status = await startServerCodexDeviceLogin(owner.ownerKey, env);
+      const status = await startServerCodexOAuthLogin(owner.ownerKey, env);
+      return Response.json(status);
+    }
+
+    if (parsed.data.action === 'complete_callback') {
+      if (!parsed.data.callbackUrl) {
+        return Response.json({ error: true, message: 'آدرس Callback الزامی است.' }, { status: 400 });
+      }
+
+      const status = await completeServerCodexOAuthCallback(owner.ownerKey, parsed.data.callbackUrl, env);
+
       return Response.json(status);
     }
 
