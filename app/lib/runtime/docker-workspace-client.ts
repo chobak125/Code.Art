@@ -387,6 +387,11 @@ export class DockerWorkspaceClient implements WorkspaceRuntime {
     let activeWs: WebSocket | null = null;
     let closedByConsumer = false;
     let rebinding = false;
+    let reconnectAttempts = 0;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const closingSockets = new WeakSet<WebSocket>();
+
     let resolveExit!: (code: number) => void;
 
     const exit = new Promise<number>((res) => {
@@ -425,6 +430,8 @@ export class DockerWorkspaceClient implements WorkspaceRuntime {
           activeWs = ws;
 
           ws.onopen = () => {
+            reconnectAttempts = 0;
+
             while (pendingInput.length > 0) {
               const chunk = pendingInput.shift()!;
               ws.send(chunk);
@@ -438,13 +445,24 @@ export class DockerWorkspaceClient implements WorkspaceRuntime {
           };
 
           ws.onerror = () => {
-            if (ws === activeWs && !rebinding) {
+            if (ws === activeWs && !rebinding && !closingSockets.has(ws) && !closedByConsumer) {
               controller.enqueue('\r\n[خطا در اتصال وب‌سوکت ترمینال]\r\n');
             }
           };
 
           ws.onclose = (ev) => {
-            if (ws !== activeWs || rebinding) {
+            if (ws !== activeWs || rebinding || closingSockets.has(ws)) {
+              return;
+            }
+
+            if (!closedByConsumer && ev.code !== 1000 && reconnectAttempts < 3) {
+              reconnectAttempts += 1;
+              reconnectTimer = setTimeout(() => {
+                if (!closedByConsumer && ws === activeWs) {
+                  connectSocket(this.#workspaceId);
+                }
+              }, 800 * reconnectAttempts);
+
               return;
             }
 
@@ -472,16 +490,26 @@ export class DockerWorkspaceClient implements WorkspaceRuntime {
             return;
           }
 
+          if (reconnectTimer) {
+            clearTimeout(reconnectTimer);
+            reconnectTimer = null;
+          }
+
           rebinding = true;
 
           const prev = activeWs;
           activeWs = null;
 
-          if (prev && (prev.readyState === WebSocket.OPEN || prev.readyState === WebSocket.CONNECTING)) {
-            prev.close();
+          if (prev) {
+            closingSockets.add(prev);
+
+            if (prev.readyState === WebSocket.OPEN || prev.readyState === WebSocket.CONNECTING) {
+              prev.close();
+            }
           }
 
           rebinding = false;
+          reconnectAttempts = 0;
           connectSocket(nextWsId);
         };
 
@@ -490,10 +518,20 @@ export class DockerWorkspaceClient implements WorkspaceRuntime {
       },
       cancel: () => {
         closedByConsumer = true;
+
+        if (reconnectTimer) {
+          clearTimeout(reconnectTimer);
+          reconnectTimer = null;
+        }
+
         this.#ptyRebinders.delete(rebinderFn);
 
-        if (activeWs && (activeWs.readyState === WebSocket.OPEN || activeWs.readyState === WebSocket.CONNECTING)) {
-          activeWs.close();
+        if (activeWs) {
+          closingSockets.add(activeWs);
+
+          if (activeWs.readyState === WebSocket.OPEN || activeWs.readyState === WebSocket.CONNECTING) {
+            activeWs.close();
+          }
         }
       },
     });
@@ -514,10 +552,20 @@ export class DockerWorkspaceClient implements WorkspaceRuntime {
       exit,
       kill: () => {
         closedByConsumer = true;
+
+        if (reconnectTimer) {
+          clearTimeout(reconnectTimer);
+          reconnectTimer = null;
+        }
+
         this.#ptyRebinders.delete(rebinderFn);
 
-        if (activeWs && (activeWs.readyState === WebSocket.OPEN || activeWs.readyState === WebSocket.CONNECTING)) {
-          activeWs.close();
+        if (activeWs) {
+          closingSockets.add(activeWs);
+
+          if (activeWs.readyState === WebSocket.OPEN || activeWs.readyState === WebSocket.CONNECTING) {
+            activeWs.close();
+          }
         }
       },
       resize: (dims: { cols: number; rows: number }) => {

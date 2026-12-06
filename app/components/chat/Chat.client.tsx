@@ -951,21 +951,27 @@ export const ChatImpl = memo(
               return msg as unknown as UIMessage;
             });
 
-            setMessages(completedMessages);
+            let nextMessages = completedMessages;
 
             if (
               chatMode === 'build' &&
               workbenchStore.previews.get().length === 0 &&
-              ((result.syncedCount ?? 0) > 0 || isFixErrorPrompt)
+              (Object.keys(workbenchStore.files.get()).length > 0 || (result.syncedCount ?? 0) > 0 || isFixErrorPrompt)
             ) {
               const projectFiles = collectRelativeProjectFiles(workbenchStore.files.get());
               const commands = await detectProjectCommands(projectFiles);
-              const setupMessage = createCommandsMessage(commands);
+
+              const normalizedCommands =
+                (result.syncedCount ?? 0) > 0 || isFixErrorPrompt ? commands : { ...commands, setupCommand: undefined };
+
+              const setupMessage = createCommandsMessage(normalizedCommands);
 
               if (setupMessage) {
-                setMessages([...completedMessages, setupMessage]);
+                nextMessages = [...completedMessages, setupMessage];
               }
             }
+
+            setMessages(nextMessages);
           } catch (err) {
             const errText = err instanceof Error ? err.message : 'اجرای Codex CLI با خطا مواجه شد.';
             toast.error(errText);
@@ -1092,7 +1098,8 @@ export const ChatImpl = memo(
               ? (createMessage({ id: assistantMsgId, role: 'assistant', text: result.text }) as unknown as UIMessage)
               : m,
           );
-          setMessages(finalMessages);
+
+          let nextMessages = finalMessages;
 
           if (
             chatMode === 'build' &&
@@ -1104,9 +1111,11 @@ export const ChatImpl = memo(
             const setupMessage = createCommandsMessage(commands);
 
             if (setupMessage) {
-              setMessages([...finalMessages, setupMessage]);
+              nextMessages = [...finalMessages, setupMessage];
             }
           }
+
+          setMessages(nextMessages);
         } catch (err) {
           const errText = err instanceof Error ? err.message : 'اجرای Codex CLI با خطا مواجه شد.';
           toast.error(errText);

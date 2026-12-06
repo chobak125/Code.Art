@@ -176,4 +176,40 @@ describe('BoltShell command handoff', () => {
       exitCode: 0,
     });
   });
+
+  it('automatically respawns the shell process if the previous stream closed', async () => {
+    const { shell, output } = await initializedShell(() => undefined);
+
+    let secondOutput!: ReadableStreamDefaultController<string>;
+
+    const secondStream = new ReadableStream<string>({
+      start(controller) {
+        secondOutput = controller;
+        controller.enqueue('\x1b]654;interactive\x07');
+      },
+    });
+    const secondInput = vi.fn((data: string) => {
+      if (data === '\x03') {
+        secondOutput.enqueue('\x1b]654;prompt\x07');
+      } else if (data === 'npm run dev\n') {
+        secondOutput.enqueue('VITE ready\n\x1b]654;exit=0:0\x07');
+      }
+    });
+
+    vi.spyOn(shell, 'terminal', 'get').mockReturnValue({ input: secondInput } as unknown as ITerminal);
+    vi.spyOn(shell, 'newBoltShellProcess').mockResolvedValueOnce({
+      process: {} as WebContainerProcess,
+      terminalStream: secondStream,
+      commandStream: secondStream,
+      expoUrlStream: new ReadableStream<string>({ start: (controller) => controller.close() }),
+    });
+
+    output.close();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    await expect(shell.executeCommand('respawned', 'npm run dev')).resolves.toEqual({
+      output: expect.stringContaining('VITE ready'),
+      exitCode: 0,
+    });
+  });
 });

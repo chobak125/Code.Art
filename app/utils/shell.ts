@@ -341,6 +341,19 @@ export class BoltShell {
       return undefined;
     }
 
+    if (this.#outputStreamClosed && this.#webcontainer && this.#terminal) {
+      this.#outputBuffer = '';
+
+      const { process, commandStream, expoUrlStream } = await this.newBoltShellProcess(
+        this.#webcontainer,
+        this.#terminal,
+      );
+      this.#process = process;
+      this.#startOutputPump(commandStream.getReader());
+      this._watchExpoUrlInBackground(expoUrlStream);
+      await this.waitTillOscCode('interactive');
+    }
+
     const prepared = this.#commandPreparationQueue.then(async () => {
       if (abortSignal?.aborted) {
         return { executionPromise: Promise.resolve(undefined) };

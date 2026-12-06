@@ -9,6 +9,7 @@ import { IconButton } from '~/components/ui/IconButton';
 import { ExpoQrModal } from '~/components/workbench/ExpoQrModal';
 import { expoUrlAtom } from '~/lib/stores/qrCodeStore';
 import { workbenchStore } from '~/lib/stores/workbench';
+import { collectRelativeProjectFiles, detectProjectCommands } from '~/utils/projectCommands';
 
 type ResizeSide = 'left' | 'right' | null;
 
@@ -74,6 +75,7 @@ export const Preview = memo(({ selectedElement, setSelectedElement }: PreviewPro
   const [inspectorUndoStack, setInspectorUndoStack] = useState<Array<{ property: string; value: string }>>([]);
   const inspectorOriginalRef = useRef<{ styles: Record<string, string>; textContent: string } | null>(null);
   const [isPreviewPaused, setIsPreviewPaused] = useState(false);
+  const [isStartingPreview, setIsStartingPreview] = useState(false);
   const [isDeviceModeOn, setIsDeviceModeOn] = useState(false);
   const [widthPercent, setWidthPercent] = useState<number>(37.5);
   const [currentWidth, setCurrentWidth] = useState<number>(0);
@@ -1189,8 +1191,55 @@ export const Preview = memo(({ selectedElement, setSelectedElement }: PreviewPro
               )}
             </>
           ) : (
-            <div className="flex w-full h-full justify-center items-center bg-bolt-elements-background-depth-1 text-bolt-elements-textPrimary">
-              پیش‌نمایشی در دسترس نیست
+            <div className="flex flex-col gap-3 w-full h-full justify-center items-center bg-bolt-elements-background-depth-1 text-bolt-elements-textPrimary">
+              <span>پیش‌نمایشی در دسترس نیست</span>
+              <button
+                type="button"
+                disabled={isStartingPreview}
+                onClick={async () => {
+                  if (isStartingPreview) {
+                    return;
+                  }
+
+                  setIsStartingPreview(true);
+
+                  try {
+                    const projectFiles = collectRelativeProjectFiles(workbenchStore.files.get());
+                    const commands = await detectProjectCommands(projectFiles);
+                    const command = commands.startCommand || commands.setupCommand;
+
+                    if (!command) {
+                      toast.info('دستور اجرایی (مثل npm run dev) در فایل‌های پروژه یافت نشد.');
+                      return;
+                    }
+
+                    const shell = workbenchStore.boltTerminal;
+                    await shell.ready();
+
+                    const res = await shell.executeCommand('manual-preview-start', command);
+
+                    if (
+                      res &&
+                      res.exitCode !== 0 &&
+                      /vite: not found|cannot find module/i.test(res.output) &&
+                      commands.setupCommand
+                    ) {
+                      const installRes = await shell.executeCommand('manual-preview-install', commands.setupCommand);
+
+                      if (installRes?.exitCode === 0) {
+                        await shell.executeCommand('manual-preview-restart', command);
+                      }
+                    }
+                  } catch (error) {
+                    toast.error(error instanceof Error ? error.message : 'راه‌اندازی پیش‌نمایش ناموفق بود.');
+                  } finally {
+                    setIsStartingPreview(false);
+                  }
+                }}
+                className="px-3 py-1.5 rounded-lg text-xs font-medium bg-accent-500 hover:bg-accent-600 text-white transition-colors disabled:opacity-50"
+              >
+                {isStartingPreview ? 'در حال راه‌اندازی پیش‌نمایش...' : 'راه‌اندازی پیش‌نمایش پروژه'}
+              </button>
             </div>
           )}
 
