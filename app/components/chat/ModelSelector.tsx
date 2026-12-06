@@ -1,5 +1,6 @@
 import { useEffect, useState, useRef, useMemo, useCallback } from 'react';
 import type { KeyboardEvent } from 'react';
+import { formatUsdCost, resolveModelUsdPricing } from '~/lib/billing/cost-format';
 import type { ModelInfo } from '~/lib/modules/llm/types';
 import { LOCAL_PROVIDERS } from '~/lib/stores/settings';
 import type { ProviderInfo } from '~/types/model';
@@ -841,10 +842,36 @@ export const ModelSelector = ({
                             }}
                           />
                         </div>
-                        <div className="flex items-center gap-2 mt-0.5">
+                        <div className="flex flex-wrap items-center gap-2 mt-0.5">
                           <span className="text-xs text-bolt-elements-textTertiary">
                             {formatContextSize(modelOption.maxTokenAllowed)} توکن
                           </span>
+                          {(() => {
+                            if (isModelLikelyFree(modelOption, provider?.name)) {
+                              return null;
+                            }
+
+                            const resolvedPricing = resolveModelUsdPricing(
+                              provider?.name || modelOption.provider,
+                              modelOption.name,
+                              modelOption.pricing,
+                            );
+
+                            if (!resolvedPricing) {
+                              return null;
+                            }
+
+                            return (
+                              <span
+                                dir="ltr"
+                                title={`تعرفه تخمینی هر ۱ میلیون توکن: ورودی ${formatUsdCost(resolvedPricing.promptPerMillionUsd)} • خروجی ${formatUsdCost(resolvedPricing.completionPerMillionUsd)}`}
+                                className="text-[11px] font-mono text-emerald-400/90"
+                              >
+                                {formatUsdCost(resolvedPricing.promptPerMillionUsd)}/
+                                {formatUsdCost(resolvedPricing.completionPerMillionUsd)} /1M
+                              </span>
+                            );
+                          })()}
                           {debouncedModelSearchQuery && (modelOption as any).searchScore > 70 && (
                             <span className="text-xs text-green-500 font-medium">
                               {(modelOption as any).searchScore.toFixed(0)}٪ تطابق

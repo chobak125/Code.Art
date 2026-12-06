@@ -3,12 +3,38 @@ import { promises as fs, realpathSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+export interface CodexQuotaWindowInfo {
+  usedPercent: number;
+  remainingPercent: number;
+  windowSeconds: number;
+  resetAfterSeconds?: number;
+  resetAt?: number;
+}
+
+export interface CodexQuotaSummary {
+  planType?: string;
+  allowed: boolean;
+  limitReached: boolean;
+  primaryWindow?: CodexQuotaWindowInfo;
+  secondaryWindow?: CodexQuotaWindowInfo;
+  fetchedAt: string;
+}
+
+export interface CodexModelSummary {
+  name: string;
+  label: string;
+  provider: string;
+  maxTokenAllowed: number;
+}
+
 export interface CodexStatusInfo {
   installed: boolean;
   version?: string;
   commandPath?: string;
   loggedIn: boolean;
   authMethod?: 'oauth_session' | 'api_key' | 'none';
+  quota?: CodexQuotaSummary | null;
+  models?: CodexModelSummary[];
   hintFa: string;
 }
 
@@ -42,6 +68,7 @@ function execCaptured(
         ? setTimeout(() => {
             if (!done) {
               done = true;
+
               try {
                 child.kill('SIGTERM');
               } catch {
@@ -106,6 +133,7 @@ export async function checkCodexCliStatus(env: NodeJS.ProcessEnv = process.env):
 
   let loggedIn =
     loginRes.exitCode === 0 && !loginOut.includes('not logged in') && !loginOut.includes('unauthenticated');
+
   let authMethod: CodexStatusInfo['authMethod'] = loggedIn ? 'oauth_session' : 'none';
 
   if (!loggedIn) {
@@ -128,12 +156,129 @@ export async function checkCodexCliStatus(env: NodeJS.ProcessEnv = process.env):
     authMethod = 'api_key';
   }
 
+  let quota: CodexQuotaSummary | null = null;
+  let models: CodexModelSummary[] | undefined;
+
+  if (loggedIn) {
+    try {
+      const codexHome = path.join(os.homedir(), '.codex');
+      const authRaw = await fs.readFile(path.join(codexHome, 'auth.json'), 'utf8');
+      const parsedAuth = JSON.parse(authRaw) as { tokens?: { access_token?: string; account_id?: string } };
+      const accessToken = parsedAuth.tokens?.access_token;
+      const verMatch = version.match(/(\d+\.\d+\.\d+)/);
+      const clientVer = verMatch?.[1] || '0.166.0';
+
+      if (accessToken) {
+        const headers: Record<string, string> = {
+          Authorization: `Bearer ${accessToken}`,
+          'User-Agent': `codex-cli/${clientVer}`,
+          Accept: 'application/json',
+        };
+
+        if (parsedAuth.tokens?.account_id) {
+          headers['ChatGPT-Account-Id'] = parsedAuth.tokens.account_id;
+        }
+
+        const [usageRes, modelsRes] = await Promise.allSettled([
+          fetch('https://chatgpt.com/backend-api/wham/usage', { headers, signal: AbortSignal.timeout(4000) }),
+          fetch(`https://chatgpt.com/backend-api/codex/models?client_version=${encodeURIComponent(clientVer)}`, {
+            headers,
+            signal: AbortSignal.timeout(4000),
+          }),
+        ]);
+
+        if (usageRes.status === 'fulfilled' && usageRes.value.ok) {
+          const uJson = (await usageRes.value.json()) as {
+            plan_type?: string;
+            rate_limit?: {
+              allowed?: boolean;
+              limit_reached?: boolean;
+              primary_window?: {
+                used_percent?: number;
+                limit_window_seconds?: number;
+                reset_after_seconds?: number;
+                reset_at?: number;
+              };
+              secondary_window?: {
+                used_percent?: number;
+                limit_window_seconds?: number;
+                reset_after_seconds?: number;
+                reset_at?: number;
+              };
+            };
+          };
+
+          const toWindow = (w?: {
+            used_percent?: number;
+            limit_window_seconds?: number;
+            reset_after_seconds?: number;
+            reset_at?: number;
+          }): CodexQuotaWindowInfo | undefined => {
+            if (!w) {
+              return undefined;
+            }
+
+            const used = Math.max(0, Math.min(100, Number(w.used_percent ?? 0)));
+
+            return {
+              usedPercent: used,
+              remainingPercent: Math.max(0, 100 - used),
+              windowSeconds: Number(w.limit_window_seconds ?? 0),
+              resetAfterSeconds: w.reset_after_seconds,
+              resetAt: w.reset_at,
+            };
+          };
+
+          quota = {
+            planType: uJson.plan_type,
+            allowed: uJson.rate_limit?.allowed !== false,
+            limitReached: Boolean(uJson.rate_limit?.limit_reached),
+            primaryWindow: toWindow(uJson.rate_limit?.primary_window),
+            secondaryWindow: toWindow(uJson.rate_limit?.secondary_window),
+            fetchedAt: new Date().toISOString(),
+          };
+        }
+
+        if (modelsRes.status === 'fulfilled' && modelsRes.value.ok) {
+          const mJson = (await modelsRes.value.json()) as {
+            models?: Array<{ slug?: string; display_name?: string; visibility?: string; context_window?: number }>;
+          };
+
+          const parsedList = (mJson.models || [])
+            .filter((m) => m.slug && m.visibility !== 'hide')
+            .map((m) => ({
+              name: m.slug!,
+              label: m.display_name || m.slug!,
+              provider: 'CodexCLI',
+              maxTokenAllowed: Number(m.context_window) || 272000,
+            }));
+
+          if (parsedList.length > 0) {
+            models = [
+              {
+                name: 'codex-auto',
+                label: 'Codex CLI (مدل پیش‌فرض حساب)',
+                provider: 'CodexCLI',
+                maxTokenAllowed: parsedList[0].maxTokenAllowed,
+              },
+              ...parsedList,
+            ];
+          }
+        }
+      }
+    } catch {
+      /* ignore network/telemetry failure cleanly */
+    }
+  }
+
   return {
     installed: true,
     version,
     commandPath,
     loggedIn,
     authMethod,
+    quota,
+    models,
     hintFa: loggedIn
       ? 'ابزار Codex CLI نصب و آماده اجرا روی سیستم شماست.'
       : 'ابزار Codex CLI نصب است اما هنوز وارد حساب آن نشده‌اید. روی «ورود با مرورگر به ChatGPT» کلیک کنید تا پنجره ورود باز شود.',
@@ -190,10 +335,7 @@ export function resolveSafeLocalPath(rootDir: string, requestedPath: string): st
   return candidate;
 }
 
-export async function readLocalWorkspaceSnapshot(
-  rootDir: string,
-  maxFiles = 200,
-): Promise<LocalFileEntry[]> {
+export async function readLocalWorkspaceSnapshot(rootDir: string, maxFiles = 200): Promise<LocalFileEntry[]> {
   const root = path.resolve(rootDir);
   const files: LocalFileEntry[] = [];
 
@@ -257,11 +399,7 @@ export async function readLocalWorkspaceSnapshot(
   return files;
 }
 
-export function buildCodexExecArgs(input: {
-  prompt: string;
-  model?: string;
-  fullAuto?: boolean;
-}): string[] {
+export function buildCodexExecArgs(input: { prompt: string; model?: string; fullAuto?: boolean }): string[] {
   const args = ['exec', '--skip-git-repo', '--json'];
 
   if (input.model && input.model !== 'codex-auto') {
@@ -307,6 +445,7 @@ export function extractTextFromCodexJsonLine(line: string): {
       if (itemType === 'command_execution') {
         const cmd = String(item.command || '');
         const out = String(item.aggregated_output || '');
+
         return { kind: 'command', text: `$ ${cmd}${out ? `\n${out}` : ''}` };
       }
 
@@ -345,6 +484,7 @@ export function spawnCodexExec(input: {
   }) => void;
 }): void {
   const safeDir = path.resolve(input.workspaceDir);
+
   const args = buildCodexExecArgs({
     prompt: input.prompt,
     model: input.model,
@@ -364,6 +504,7 @@ export function spawnCodexExec(input: {
 
   child.stdout?.on('data', (chunk: Buffer) => {
     lineBuf += Buffer.from(chunk).toString('utf8');
+
     const lines = lineBuf.split(/\r?\n/);
     lineBuf = lines.pop() ?? '';
 

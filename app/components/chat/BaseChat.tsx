@@ -23,7 +23,7 @@ import { Menu } from '~/components/sidebar/Menu.client';
 import type { ElementInfo } from '~/components/workbench/Inspector';
 import { WorkbenchReopenButton } from '~/components/workbench/WorkbenchReopenButton';
 import { API_KEYS_UPDATED_EVENT, type ApiKeysUpdatedDetail } from '~/lib/api/apiKeys';
-import { CODEX_CLI_MODELS, syncDesktopApiKeysToVault } from '~/lib/desktop/codex-client';
+import { CODEX_CLI_MODELS, desktopStore, syncDesktopApiKeysToVault, webCodexStore } from '~/lib/desktop/codex-client';
 
 const LazyWorkbench = lazy(() =>
   import('~/components/workbench/Workbench.client').then((m) => ({ default: m.Workbench })),
@@ -153,6 +153,14 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
 
     const expoUrl = useStore(expoUrlAtom);
     const showWorkbench = useStore(workbenchStore.showWorkbench);
+    const desktop = useStore(desktopStore);
+    const webCodex = useStore(webCodexStore);
+
+    const liveCodexModels = React.useMemo(
+      () => (desktop.isDesktop ? desktop.codexStatus?.models : webCodex.models) || CODEX_CLI_MODELS,
+      [desktop.isDesktop, desktop.codexStatus?.models, webCodex.models],
+    );
+
     const [qrModalOpen, setQrModalOpen] = useState(false);
 
     useEffect(() => {
@@ -229,11 +237,11 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
           .then((data) => {
             const typedData = data as { modelList: ModelInfo[] };
 
-            const combined = [...typedData.modelList.filter((m) => m.provider !== 'CodexCLI'), ...CODEX_CLI_MODELS];
+            const combined = [...typedData.modelList.filter((m) => m.provider !== 'CodexCLI'), ...liveCodexModels];
             setModelList(combined);
           })
           .catch((error) => {
-            setModelList(CODEX_CLI_MODELS);
+            setModelList(liveCodexModels);
 
             console.error('Error fetching model list:', error);
           })
@@ -242,6 +250,10 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
           });
       }
     }, [providerList, provider]);
+
+    useEffect(() => {
+      setModelList((prev) => [...prev.filter((m) => m.provider !== 'CodexCLI'), ...liveCodexModels]);
+    }, [liveCodexModels]);
 
     const onApiKeysChange = async (providerName: string, apiKey: string) => {
       const newApiKeys = { ...apiKeys, [providerName]: apiKey };

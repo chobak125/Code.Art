@@ -12,6 +12,12 @@ export interface ModelInfo {
 
   /** Maximum completion/output tokens - how many tokens the model can generate. If not specified, falls back to provider defaults */
   maxCompletionTokens?: number;
+
+  /** Optional per-1M token pricing in USD (populated by OpenRouter / OpenAI-compatible gateways) */
+  pricing?: {
+    promptPerMillionUsd: number;
+    completionPerMillionUsd: number;
+  };
 }
 
 export interface ProviderInfo {

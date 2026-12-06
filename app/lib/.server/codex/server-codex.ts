@@ -1,10 +1,17 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import {
+  buildCodexFallbackModels,
+  fetchCodexAccountTelemetry,
+  invalidateCodexTelemetryCache,
+  type CodexQuotaInfo,
+} from './codex-account-api';
 import type { RuntimeEnv } from '~/lib/.server/db/client';
 import { dockerOrchestrator } from '~/lib/.server/runtime/docker-orchestrator';
 import { getWorkspaceHostDir, resolveRuntimeEnvVar, sanitizeIdSegment } from '~/lib/.server/runtime/workspace-paths';
 import { buildCodexExecArgs, extractTextFromCodexJsonLine, parseCodexOAuthUrl } from '~/lib/desktop/codex-protocol';
+import type { ModelInfo } from '~/lib/modules/llm/types';
 
 export interface PendingOAuthInfo {
   authUrl: string;
@@ -16,6 +23,8 @@ export interface ServerCodexStatus {
   version?: string;
   loggedIn: boolean;
   pendingOAuth: PendingOAuthInfo | null;
+  quota: CodexQuotaInfo | null;
+  models: ModelInfo[];
   hintFa: string;
 }
 
@@ -165,6 +174,8 @@ export async function getServerCodexStatus(ownerKey: string, env?: RuntimeEnv): 
       installed: false,
       loggedIn: false,
       pendingOAuth: null,
+      quota: null,
+      models: buildCodexFallbackModels(),
       hintFa: 'ابزار Codex CLI روی سرور نصب نیست. در صورت نیاز مدیر سیستم می‌تواند `@openai/codex` را نصب کند.',
     };
   }
@@ -186,11 +197,17 @@ export async function getServerCodexStatus(ownerKey: string, env?: RuntimeEnv): 
     pendingOAuthLogins.delete(ownerKey);
   }
 
+  const telemetry = loggedIn
+    ? await fetchCodexAccountTelemetry(codexHome, version)
+    : { quota: null, models: buildCodexFallbackModels() };
+
   return {
     installed: true,
     version,
     loggedIn,
     pendingOAuth: loggedIn ? null : (pending?.info ?? null),
+    quota: telemetry.quota,
+    models: telemetry.models,
     hintFa: loggedIn
       ? 'اکانت ChatGPT شما از طریق Codex CLI متصل و آماده اجرا است (بدون کسر اعتبار سرور).'
       : 'برای اتصال مستقیم به اکانت ChatGPT خودتان، روی دکمه ورود مرورگر کلیک کنید.',
@@ -339,6 +356,8 @@ export async function completeServerCodexOAuthCallback(
 
   // Wait briefly for `codex login` to exchange authorization code and flush auth.json
   for (let i = 0; i < 10; i++) {
+    invalidateCodexTelemetryCache(getUserCodexHomeDir(ownerKey, env));
+
     const status = await getServerCodexStatus(ownerKey, env);
 
     if (status.loggedIn) {
@@ -369,6 +388,7 @@ export async function logoutServerCodex(ownerKey: string, env?: RuntimeEnv): Pro
 
   await runCodexCaptured(['logout'], codexHome, 4000).catch(() => undefined);
   await fs.rm(path.join(codexHome, 'auth.json'), { force: true }).catch(() => undefined);
+  invalidateCodexTelemetryCache(codexHome);
 
   return getServerCodexStatus(ownerKey, env);
 }
@@ -430,6 +450,25 @@ export async function createWebCodexStream(input: {
         lineBuf = lines.pop() ?? '';
 
         for (const line of lines) {
+          try {
+            const rawJson = JSON.parse(line.trim()) as Record<string, unknown>;
+
+            if (rawJson.type === 'turn.completed' && rawJson.usage && typeof rawJson.usage === 'object') {
+              const u = rawJson.usage as Record<string, unknown>;
+              emit({
+                type: 'usage',
+                usage: {
+                  promptTokens: Number(u.input_tokens || 0),
+                  completionTokens: Number(u.output_tokens || 0),
+                  totalTokens:
+                    Number(u.input_tokens || 0) + Number(u.output_tokens || 0) || Number(u.total_tokens || 0),
+                },
+              });
+            }
+          } catch {
+            /* non-JSON line handled below */
+          }
+
           const parsed = extractTextFromCodexJsonLine(line);
 
           if (!parsed) {
@@ -464,6 +503,7 @@ export async function createWebCodexStream(input: {
 
       child.on('close', (code) => {
         activeServerCodexRuns.delete(runKey);
+        invalidateCodexTelemetryCache(codexHome);
 
         if (lineBuf.trim()) {
           const parsed = extractTextFromCodexJsonLine(lineBuf);

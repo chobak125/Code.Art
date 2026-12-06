@@ -10,6 +10,7 @@ import {
   resolveSafeLocalPath,
 } from '../../electron/main/utils/codex-bridge';
 import { resolvePlatformPolicy } from '~/lib/.server/auth/platform-policy';
+import { parseCodexModelsPayload, parseCodexUsagePayload } from '~/lib/.server/codex/codex-account-api';
 import { buildSanitizedCodexEnv, getUserCodexHomeDir } from '~/lib/.server/codex/server-codex';
 import {
   CODEX_CLI_PROVIDER,
@@ -139,6 +140,7 @@ describe('Phase 5 CodeArt Desktop Electron & Codex CLI Integration', () => {
 
   it('initializes desktop vault/Codex bridge and streams Codex CLI prompt output in renderer', async () => {
     let eventHandler: ((evt: any) => void) | null = null;
+
     const savedKeysMock = { OpenAI: 'sk-personal-desktop-123' };
 
     const mockBridge: CodeArtDesktopBridge = {
@@ -176,6 +178,7 @@ describe('Phase 5 CodeArt Desktop Electron & Codex CLI Integration', () => {
         abort: async () => true,
         onEvent: (cb) => {
           eventHandler = cb;
+
           return () => {
             eventHandler = null;
           };
@@ -202,6 +205,7 @@ describe('Phase 5 CodeArt Desktop Electron & Codex CLI Integration', () => {
     expect(CODEX_CLI_PROVIDER.staticModels.length).toBeGreaterThanOrEqual(3);
 
     const chunks: string[] = [];
+
     const res = await executeCodexPromptStreaming({
       prompt: 'Create a README',
       model: 'codex-auto',
@@ -221,6 +225,7 @@ describe('Phase 5 CodeArt Desktop Electron & Codex CLI Integration', () => {
 
   it('allows personal API keys for authenticated Electron Desktop users while restricting regular web users in credits mode', () => {
     const env = { DATABASE_URL: 'postgres://u:p@localhost:5432/db', CODEART_BILLING_MODE: 'credits' };
+
     const desktopSession = {
       sessionId: 's1',
       clientType: 'desktop' as const,
@@ -243,7 +248,11 @@ describe('Phase 5 CodeArt Desktop Electron & Codex CLI Integration', () => {
     expect(desktopPolicy.clientType).toBe('desktop');
     expect(desktopPolicy.canUsePersonalApiKeys).toBe(true);
 
-    const webPolicy = resolvePlatformPolicy({ ...desktopSession, clientType: 'web' }, new Request('http://localhost:5173/api/chat'), env);
+    const webPolicy = resolvePlatformPolicy(
+      { ...desktopSession, clientType: 'web' },
+      new Request('http://localhost:5173/api/chat'),
+      env,
+    );
     expect(webPolicy.clientType).toBe('web');
     expect(webPolicy.canUsePersonalApiKeys).toBe(true);
 
@@ -292,7 +301,9 @@ describe('Phase 5 CodeArt Desktop Electron & Codex CLI Integration', () => {
       'https://auth.openai.com/oauth/authorize?response_type=code&client_id=app_EMoamEEZ73f0CkXaXp7hrann&redirect_uri=http%3A%2F%2F127.0.0.1%3A1455%2Fauth%2Fcallback&code_challenge=abc&code_challenge_method=S256&state=xyz',
     ].join('\n');
 
-    expect(parseCodexOAuthUrl(sampleOAuthBanner)).toContain('https://auth.openai.com/oauth/authorize?response_type=code');
+    expect(parseCodexOAuthUrl(sampleOAuthBanner)).toContain(
+      'https://auth.openai.com/oauth/authorize?response_type=code',
+    );
 
     const sampleBanner = [
       '\u001b[90mWelcome to Codex [v0.166.0]\u001b[0m',
@@ -334,5 +345,47 @@ describe('Phase 5 CodeArt Desktop Electron & Codex CLI Integration', () => {
         process.env.SESSION_SECRET = prevSecret;
       }
     }
+  });
+
+  it('parses ChatGPT Codex wham/usage 5h/weekly quota windows and live codex/models list', () => {
+    const quota = parseCodexUsagePayload({
+      plan_type: 'plus',
+      rate_limit: {
+        allowed: true,
+        limit_reached: false,
+        primary_window: {
+          used_percent: 25,
+          limit_window_seconds: 18000,
+          reset_after_seconds: 12000,
+          reset_at: 1796600000,
+        },
+        secondary_window: {
+          used_percent: 40,
+          limit_window_seconds: 604800,
+          reset_after_seconds: 400000,
+          reset_at: 1796900000,
+        },
+      },
+    });
+
+    expect(quota.planType).toBe('plus');
+    expect(quota.allowed).toBe(true);
+    expect(quota.limitReached).toBe(false);
+    expect(quota.primaryWindow?.remainingPercent).toBe(75);
+    expect(quota.primaryWindow?.windowSeconds).toBe(18000);
+    expect(quota.secondaryWindow?.remainingPercent).toBe(60);
+    expect(quota.secondaryWindow?.windowSeconds).toBe(604800);
+
+    const models = parseCodexModelsPayload({
+      models: [
+        { slug: 'gpt-6.2-sol', display_name: 'GPT-6.2-Sol', visibility: 'list', context_window: 500000 },
+        { slug: 'hidden-internal', display_name: 'Hidden', visibility: 'hide', context_window: 128000 },
+        { slug: 'gpt-6.2-astra', display_name: 'GPT-6.2-Astra', visibility: 'list', context_window: 272000 },
+      ],
+    });
+
+    expect(models.map((m) => m.name)).toEqual(['codex-auto', 'gpt-6.2-sol', 'gpt-6.2-astra']);
+    expect(models[1].maxTokenAllowed).toBe(500000);
+    expect(models.find((m) => m.name === 'hidden-internal')).toBeUndefined();
   });
 });

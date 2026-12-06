@@ -1,11 +1,12 @@
 import type { LanguageModel } from 'ai';
+import { extractModelPricingFromOpenAiLikeEntry } from '~/lib/billing/cost-format';
 import { BaseProvider, getOpenAILikeModel } from '~/lib/modules/llm/base-provider';
 import type { ModelInfo } from '~/lib/modules/llm/types';
 import type { IProviderSetting } from '~/types/model';
 import { logger } from '~/utils/logger';
 
 interface OpenAIModelsResponse {
-  data: Array<{ id: string }>;
+  data: Array<Record<string, unknown> & { id: string }>;
 }
 
 export default class OpenAILikeProvider extends BaseProvider {
@@ -51,12 +52,19 @@ export default class OpenAILikeProvider extends BaseProvider {
 
       const res = (await response.json()) as OpenAIModelsResponse;
 
-      return res.data.map((model) => ({
-        name: model.id,
-        label: model.id,
-        provider: this.name,
-        maxTokenAllowed: 8000,
-      }));
+      return res.data.map((model) => {
+        const ctxRaw = Number(model.context_length ?? model.context_window ?? model.max_tokens);
+        const maxTokenAllowed = Number.isFinite(ctxRaw) && ctxRaw > 0 ? ctxRaw : 128000;
+        const pricing = extractModelPricingFromOpenAiLikeEntry(model);
+
+        return {
+          name: model.id,
+          label: model.id,
+          provider: this.name,
+          maxTokenAllowed,
+          ...(pricing ? { pricing } : {}),
+        };
+      });
     } catch (error) {
       logger.info(`${this.name}: Could not fetch /models endpoint, checking fallback env`, error);
 
@@ -94,13 +102,15 @@ export default class OpenAILikeProvider extends BaseProvider {
           continue;
         }
 
-        const [modelPath, limitStr] = trimmedEntry.split(':');
+        const [modelPath, limitStr, promptPriceStr, completionPriceStr] = trimmedEntry.split(':');
 
         if (!modelPath) {
           continue;
         }
 
-        const limit = limitStr ? parseInt(limitStr.trim(), 10) : 8000;
+        const limit = limitStr ? parseInt(limitStr.trim(), 10) : 128000;
+        const promptUsd = promptPriceStr ? Number(promptPriceStr.trim()) : Number.NaN;
+        const completionUsd = completionPriceStr ? Number(completionPriceStr.trim()) : Number.NaN;
         const modelName = modelPath.trim();
 
         // Generate a readable label from the model path
@@ -111,6 +121,9 @@ export default class OpenAILikeProvider extends BaseProvider {
           label,
           provider: this.name,
           maxTokenAllowed: limit,
+          ...(Number.isFinite(promptUsd) && Number.isFinite(completionUsd)
+            ? { pricing: { promptPerMillionUsd: promptUsd, completionPerMillionUsd: completionUsd } }
+            : {}),
         });
       }
 

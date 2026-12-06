@@ -29,6 +29,7 @@ import { getWebResearchInstructions } from '~/lib/.server/llm/prompt-web-tools';
 import { getFilePaths, selectContext } from '~/lib/.server/llm/select-context';
 import { streamText, type StreamingOptions } from '~/lib/.server/llm/stream-text';
 import { extractPropertiesFromMessage } from '~/lib/.server/llm/utils';
+import { estimateMessageUsdCost } from '~/lib/billing/cost-format';
 import { getAgentLoopInstructions, getAgentLoopProgress } from '~/lib/common/agentLoop';
 import { CONTINUE_PROMPT } from '~/lib/common/prompts/prompts';
 import { getStarterBuildProgress } from '~/lib/common/starterBuild';
@@ -473,12 +474,22 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
             }
 
             if (finishReason !== 'length') {
+              const estimatedCostUsd = estimateMessageUsdCost({
+                provider: initialModelProps.provider,
+                model: initialModelProps.model,
+                promptTokens: cumulativeUsage.promptTokens,
+                completionTokens: cumulativeUsage.completionTokens,
+              });
+
               writer.write({
                 type: 'data-usage',
                 data: {
                   completionTokens: cumulativeUsage.completionTokens,
                   promptTokens: cumulativeUsage.promptTokens,
                   totalTokens: cumulativeUsage.totalTokens,
+                  provider: initialModelProps.provider,
+                  model: initialModelProps.model,
+                  ...(estimatedCostUsd !== null ? { estimatedCostUsd } : {}),
                 },
               });
               writer.write({

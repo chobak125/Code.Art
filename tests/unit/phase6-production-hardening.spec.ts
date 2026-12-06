@@ -9,13 +9,19 @@ import {
 } from '~/lib/.server/billing/server-keys';
 import { resetDbBackend, setDbBackendForTesting } from '~/lib/.server/db/client';
 import type { DbBackend } from '~/lib/.server/db/types';
+import { evaluateHealthStatus } from '~/lib/.server/health';
 import {
   buildHardenedDockerRunArgs,
   filterSafeContainerEnv,
   getDockerRuntimeConfig,
 } from '~/lib/.server/runtime/docker-orchestrator';
 import { getWorkspaceDockerBindSource } from '~/lib/.server/runtime/workspace-paths';
-import { evaluateHealthStatus } from '~/lib/.server/health';
+import {
+  estimateMessageUsdCost,
+  extractModelPricingFromOpenAiLikeEntry,
+  formatResetDurationFa,
+  formatUsdCost,
+} from '~/lib/billing/cost-format';
 
 describe('Phase 6 Production Hardening, Proxy & Security Policies', () => {
   it('blocks dangerous host/secret env vars from entering user sandbox containers', () => {
@@ -69,6 +75,7 @@ describe('Phase 6 Production Hardening, Proxy & Security Policies', () => {
 
   it('evaluates health endpoint cleanly across unconfigured, healthy, and failing DB states', async () => {
     setDbBackendForTesting(null);
+
     const localHealth = await evaluateHealthStatus({ CODEART_RUNTIME_BACKEND: 'docker' });
     expect(localHealth.httpStatus).toBe(200);
     expect(localHealth.report.status).toBe('healthy');
@@ -81,6 +88,7 @@ describe('Phase 6 Production Hardening, Proxy & Security Policies', () => {
       close: async () => undefined,
     };
     setDbBackendForTesting(okBackend);
+
     const pgHealthy = await evaluateHealthStatus({ CODEART_RUNTIME_BACKEND: 'docker' });
     expect(pgHealthy.httpStatus).toBe(200);
     expect(pgHealthy.report.database).toBe('connected');
@@ -93,6 +101,7 @@ describe('Phase 6 Production Hardening, Proxy & Security Policies', () => {
       close: async () => undefined,
     };
     setDbBackendForTesting(badBackend);
+
     const pgDown = await evaluateHealthStatus({});
     expect(pgDown.httpStatus).toBe(503);
     expect(pgDown.report.status).toBe('degraded');
@@ -130,8 +139,13 @@ describe('Phase 6 Production Hardening, Proxy & Security Policies', () => {
     expect(previewRes.headers['x-frame-options']).toBeUndefined();
 
     const corsRes = captureRes();
+
     const handledPreflight = serverMod.handleDesktopCors(
-      { url: '/api/auth/me', method: 'OPTIONS', headers: { 'x-codeart-client': 'electron', origin: 'http://localhost:5173' } },
+      {
+        url: '/api/auth/me',
+        method: 'OPTIONS',
+        headers: { 'x-codeart-client': 'electron', origin: 'http://localhost:5173' },
+      },
       corsRes,
     );
     expect(handledPreflight).toBe(true);
@@ -145,12 +159,13 @@ describe('Phase 6 Production Hardening, Proxy & Security Policies', () => {
     const nginxConf = readFileSync(path.join(root, 'deploy', 'nginx', 'codeart.conf'), 'utf8');
     const caddyConf = readFileSync(path.join(root, 'deploy', 'caddy', 'Caddyfile.example'), 'utf8');
     const envExample = readFileSync(path.join(root, '.env.example'), 'utf8');
+
     const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')) as {
       author?: { name?: string; email?: string };
     };
 
     expect(prodCompose).toContain('docker-socket-proxy');
-    expect(prodCompose).toContain('enable_icc: \'false\'');
+    expect(prodCompose).toContain("enable_icc: 'false'");
     expect(prodCompose).toContain('internal: true');
     expect(prodCompose).toContain('DOCKER_HOST=tcp://docker-socket-proxy:2375');
     expect(nginxConf).toContain('proxy_buffering off');
@@ -182,5 +197,45 @@ describe('Phase 6 Production Hardening, Proxy & Security Policies', () => {
     expect(maskApiKey(sampleKey)).toBe('sk-p••••4321');
     expect(resolveProviderApiTokenEnvVar('OpenAI')).toBe('OPENAI_API_KEY');
     expect(resolveProviderApiTokenEnvVar('OpenRouter')).toBe('OPEN_ROUTER_API_KEY');
+  });
+
+  it('extracts OpenAI-compatible USD pricing and formats per-message USD costs & reset durations', () => {
+    // Per-token OpenRouter style -> scales to per-1M tokens
+    expect(
+      extractModelPricingFromOpenAiLikeEntry({
+        id: 'openai/gpt-4o-mini',
+        pricing: { prompt: '0.00000015', completion: '0.0000006' },
+      }),
+    ).toEqual({
+      promptPerMillionUsd: 0.15,
+      completionPerMillionUsd: 0.6,
+    });
+
+    // Direct per-1M proxy style
+    expect(
+      extractModelPricingFromOpenAiLikeEntry({
+        id: 'custom/sonnet',
+        input_price: 3,
+        output_price: 15,
+      }),
+    ).toEqual({
+      promptPerMillionUsd: 3,
+      completionPerMillionUsd: 15,
+    });
+
+    const cost = estimateMessageUsdCost({
+      provider: 'OpenAILike',
+      model: 'custom/sonnet',
+      promptTokens: 10_000,
+      completionTokens: 2_000,
+      pricing: { promptPerMillionUsd: 3, completionPerMillionUsd: 15 },
+    });
+    expect(cost).toBeCloseTo(0.06, 5);
+    expect(formatUsdCost(0.0042)).toBe('$0.0042');
+    expect(formatUsdCost(0.06)).toBe('$0.060');
+    expect(formatUsdCost(1.5)).toBe('$1.50');
+
+    expect(formatResetDurationFa(7500)).toContain('ساعت');
+    expect(formatResetDurationFa(0)).toBe('به‌زودی');
   });
 });

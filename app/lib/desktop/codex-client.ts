@@ -16,12 +16,37 @@ async function getWorkbenchStore() {
   return cachedWorkbenchStore;
 }
 
+export interface CodexQuotaWindow {
+  usedPercent: number;
+  remainingPercent: number;
+  windowSeconds: number;
+  resetAfterSeconds?: number;
+  resetAt?: number;
+}
+
+export interface CodexQuotaInfo {
+  planType?: string;
+  allowed: boolean;
+  limitReached: boolean;
+  primaryWindow?: CodexQuotaWindow;
+  secondaryWindow?: CodexQuotaWindow;
+  fetchedAt: string;
+}
+
+export interface CodexUsagePayload {
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+}
+
 export interface CodexStatusInfo {
   installed: boolean;
   version?: string;
   commandPath?: string;
   loggedIn: boolean;
   authMethod?: 'oauth_session' | 'api_key' | 'none';
+  quota?: CodexQuotaInfo | null;
+  models?: ModelInfo[];
   hintFa: string;
 }
 
@@ -32,10 +57,11 @@ export interface LocalFileEntry {
 }
 
 export interface CodexEvent {
-  requestId: string;
-  type: 'chunk' | 'log' | 'error' | 'done';
+  requestId?: string;
+  type: 'chunk' | 'log' | 'error' | 'done' | 'usage';
   text?: string;
   exitCode?: number;
+  usage?: CodexUsagePayload;
 }
 
 export interface CodeArtDesktopBridge {
@@ -92,19 +118,61 @@ export const CODEX_CLI_MODELS: ModelInfo[] = [
     name: 'codex-auto',
     label: 'Codex CLI (مدل پیش‌فرض سیستم)',
     provider: 'CodexCLI',
-    maxTokenAllowed: 200000,
+    maxTokenAllowed: 272000,
+  },
+  {
+    name: 'gpt-6.2-sol',
+    label: 'GPT-6.2-Sol',
+    provider: 'CodexCLI',
+    maxTokenAllowed: 500000,
+  },
+  {
+    name: 'gpt-6.2-astra',
+    label: 'GPT-6.2-Astra',
+    provider: 'CodexCLI',
+    maxTokenAllowed: 272000,
+  },
+  {
+    name: 'gpt-6.1-terra',
+    label: 'GPT-6.1 Terra',
+    provider: 'CodexCLI',
+    maxTokenAllowed: 500000,
+  },
+  {
+    name: 'gpt-6.1-sol',
+    label: 'GPT-6.1-Sol',
+    provider: 'CodexCLI',
+    maxTokenAllowed: 500000,
+  },
+  {
+    name: 'gpt-6-astra',
+    label: 'GPT-6-Astra',
+    provider: 'CodexCLI',
+    maxTokenAllowed: 272000,
+  },
+  {
+    name: 'gpt-6-sol',
+    label: 'GPT-6-Sol',
+    provider: 'CodexCLI',
+    maxTokenAllowed: 272000,
+  },
+  {
+    name: 'gpt-6-luna',
+    label: 'GPT-6-Luna',
+    provider: 'CodexCLI',
+    maxTokenAllowed: 272000,
   },
   {
     name: 'gpt-5.3-codex',
     label: 'GPT-5.3 Codex (اجرای محلی)',
     provider: 'CodexCLI',
-    maxTokenAllowed: 200000,
+    maxTokenAllowed: 272000,
   },
   {
     name: 'gpt-5-codex',
     label: 'GPT-5 Codex (اجرای محلی)',
     provider: 'CodexCLI',
-    maxTokenAllowed: 200000,
+    maxTokenAllowed: 272000,
   },
   {
     name: 'o3',
@@ -143,6 +211,8 @@ export interface WebCodexState {
     authUrl: string;
     startedAt: string;
   } | null;
+  quota: CodexQuotaInfo | null;
+  models: ModelInfo[];
   hintFa: string;
 }
 
@@ -152,6 +222,8 @@ export const webCodexStore = atom<WebCodexState>({
   installed: true,
   loggedIn: false,
   pendingOAuth: null,
+  quota: null,
+  models: CODEX_CLI_MODELS,
   hintFa: 'برای اتصال مستقیم به اکانت ChatGPT خودتان از طریق مرورگر کلیک کنید.',
 });
 
@@ -468,6 +540,8 @@ export async function executeCodexPromptStreaming(input: {
               return;
             }
 
+            void refreshCodexCliStatus();
+
             void syncLocalWorkspaceToEditor(input.workspaceDir).finally(() => {
               resolve({
                 text: textBuffer.trim() || 'دستورات در پوشه محلی اجرا شدند.',
@@ -556,6 +630,26 @@ export async function logoutCodexDesktop(): Promise<CodexStatusInfo | null> {
   return status;
 }
 
+function applyWebCodexPayload(data: Partial<WebCodexState>): WebCodexState {
+  const models = Array.isArray(data.models) && data.models.length > 0 ? data.models : CODEX_CLI_MODELS;
+
+  const next: WebCodexState = {
+    loaded: true,
+    loading: false,
+    installed: Boolean(data.installed),
+    version: data.version,
+    loggedIn: Boolean(data.loggedIn),
+    pendingOAuth: data.pendingOAuth ?? null,
+    quota: data.quota ?? null,
+    models,
+    hintFa: data.hintFa || '',
+  };
+
+  webCodexStore.set(next);
+
+  return next;
+}
+
 export async function fetchWebCodexStatus(): Promise<WebCodexState> {
   webCodexStore.set({ ...webCodexStore.get(), loading: true });
 
@@ -575,18 +669,7 @@ export async function fetchWebCodexStatus(): Promise<WebCodexState> {
       return next;
     }
 
-    const next: WebCodexState = {
-      loaded: true,
-      loading: false,
-      installed: Boolean(data.installed),
-      version: data.version,
-      loggedIn: Boolean(data.loggedIn),
-      pendingOAuth: data.pendingOAuth ?? null,
-      hintFa: data.hintFa || '',
-    };
-    webCodexStore.set(next);
-
-    return next;
+    return applyWebCodexPayload(data);
   } catch {
     const next: WebCodexState = {
       ...webCodexStore.get(),
@@ -625,18 +708,7 @@ export async function startWebCodexOAuthLogin(): Promise<WebCodexState> {
       return next;
     }
 
-    const next: WebCodexState = {
-      loaded: true,
-      loading: false,
-      installed: Boolean(data.installed),
-      version: data.version,
-      loggedIn: Boolean(data.loggedIn),
-      pendingOAuth: data.pendingOAuth ?? null,
-      hintFa: data.hintFa || '',
-    };
-    webCodexStore.set(next);
-
-    return next;
+    return applyWebCodexPayload(data);
   } catch {
     const next: WebCodexState = {
       ...webCodexStore.get(),
@@ -668,18 +740,7 @@ export async function completeWebCodexCallback(callbackUrl: string): Promise<Web
       throw new Error(data.message || 'تکمیل اتصال OAuth ناموفق بود.');
     }
 
-    const next: WebCodexState = {
-      loaded: true,
-      loading: false,
-      installed: Boolean(data.installed),
-      version: data.version,
-      loggedIn: Boolean(data.loggedIn),
-      pendingOAuth: data.pendingOAuth ?? null,
-      hintFa: data.hintFa || '',
-    };
-    webCodexStore.set(next);
-
-    return next;
+    return applyWebCodexPayload(data);
   } catch (err) {
     webCodexStore.set({ ...webCodexStore.get(), loading: false });
     throw err;
@@ -700,18 +761,7 @@ export async function logoutWebCodex(): Promise<WebCodexState> {
 
   const data = (await res.json()) as Partial<WebCodexState>;
 
-  const next: WebCodexState = {
-    loaded: true,
-    loading: false,
-    installed: Boolean(data.installed),
-    version: data.version,
-    loggedIn: Boolean(data.loggedIn),
-    pendingOAuth: null,
-    hintFa: data.hintFa || '',
-  };
-  webCodexStore.set(next);
-
-  return next;
+  return applyWebCodexPayload({ ...data, pendingOAuth: null });
 }
 
 export async function executeWebCodexPromptStreaming(input: {
@@ -719,8 +769,9 @@ export async function executeWebCodexPromptStreaming(input: {
   model?: string;
   workspaceId?: string;
   onChunk: (fullText: string) => void;
+  onUsage?: (usage: CodexUsagePayload) => void;
   signal?: AbortSignal;
-}): Promise<{ text: string; exitCode: number }> {
+}): Promise<{ text: string; exitCode: number; usage?: CodexUsagePayload }> {
   const workbenchStore = await getWorkbenchStore();
   workbenchStore.toggleTerminal(true);
   workbenchStore.writeToBoltTerminal('\r\n[Codex CLI] در حال پردازش با اکانت ChatGPT شما...\r\n');
@@ -748,49 +799,58 @@ export async function executeWebCodexPromptStreaming(input: {
   let lineBuffer = '';
   let textBuffer = '';
   let exitCode = 0;
+  let lastUsage: CodexUsagePayload | undefined;
 
-  while (true) {
-    const { value, done } = await reader.read();
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
 
-    if (done) {
-      break;
-    }
-
-    lineBuffer += decoder.decode(value, { stream: true });
-
-    const lines = lineBuffer.split(/\r?\n/);
-    lineBuffer = lines.pop() ?? '';
-
-    for (const rawLine of lines) {
-      const trimmed = rawLine.trim();
-
-      if (!trimmed) {
-        continue;
+      if (done) {
+        break;
       }
 
-      try {
-        const evt = JSON.parse(trimmed) as CodexEvent;
+      lineBuffer += decoder.decode(value, { stream: true });
 
-        if (evt.type === 'chunk' && evt.text) {
-          textBuffer += (textBuffer ? '\n\n' : '') + evt.text;
-          input.onChunk(textBuffer);
-        } else if (evt.type === 'log' && evt.text) {
-          workbenchStore.writeToBoltTerminal(`${evt.text}\r\n`);
-        } else if (evt.type === 'error' && evt.text) {
-          throw new Error(evt.text);
-        } else if (evt.type === 'done') {
-          exitCode = evt.exitCode ?? 0;
+      const lines = lineBuffer.split(/\r?\n/);
+      lineBuffer = lines.pop() ?? '';
+
+      for (const rawLine of lines) {
+        const trimmed = rawLine.trim();
+
+        if (!trimmed) {
+          continue;
         }
-      } catch (e) {
-        if (e instanceof Error && !e.message.includes('JSON')) {
-          throw e;
+
+        try {
+          const evt = JSON.parse(trimmed) as CodexEvent;
+
+          if (evt.type === 'chunk' && evt.text) {
+            textBuffer += (textBuffer ? '\n\n' : '') + evt.text;
+            input.onChunk(textBuffer);
+          } else if (evt.type === 'usage' && evt.usage) {
+            lastUsage = evt.usage;
+            input.onUsage?.(evt.usage);
+          } else if (evt.type === 'log' && evt.text) {
+            workbenchStore.writeToBoltTerminal(`${evt.text}\r\n`);
+          } else if (evt.type === 'error' && evt.text) {
+            throw new Error(evt.text);
+          } else if (evt.type === 'done') {
+            exitCode = evt.exitCode ?? 0;
+          }
+        } catch (e) {
+          if (e instanceof Error && !e.message.includes('JSON')) {
+            throw e;
+          }
         }
       }
     }
+  } finally {
+    void fetchWebCodexStatus();
   }
 
   return {
     text: textBuffer.trim() || 'دستورات Codex CLI در پروژه اجرا شدند.',
     exitCode,
+    usage: lastUsage,
   };
 }

@@ -3,6 +3,7 @@ import * as RadixDialog from '@radix-ui/react-dialog';
 import { X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { toast } from 'react-toastify';
+import { CodexQuotaBadge } from '~/components/desktop/CodexQuotaBadge';
 import {
   desktopStore,
   getDesktopBridge,
@@ -302,6 +303,14 @@ export function DesktopAccountModal({ open, onOpenChange }: { open: boolean; onO
                     </button>
                   )}
                 </div>
+              )}
+
+              {desktop.codexStatus?.loggedIn && (
+                <CodexQuotaBadge
+                  quota={desktop.codexStatus.quota}
+                  loading={desktop.checkingCodex}
+                  onRefresh={() => void refreshCodexCliStatus()}
+                />
               )}
 
               <div className="space-y-2 pt-1">

@@ -1063,15 +1063,31 @@ export const ChatImpl = memo(
             });
 
             setMessages(
-              baseMessages.map((m) =>
-                m.id === assistantMsgId
-                  ? (createMessage({
-                      id: assistantMsgId,
-                      role: 'assistant',
-                      text: result.text,
-                    }) as unknown as UIMessage)
-                  : m,
-              ),
+              baseMessages.map((m) => {
+                if (m.id !== assistantMsgId) {
+                  return m;
+                }
+
+                const msg = createMessage({
+                  id: assistantMsgId,
+                  role: 'assistant',
+                  text: result.text,
+                }) as unknown as { parts: unknown[] };
+
+                if (result.usage) {
+                  msg.parts.push({
+                    type: 'data-usage',
+                    data: {
+                      ...result.usage,
+                      estimatedCostUsd: 0,
+                      provider: 'CodexCLI',
+                      model,
+                    },
+                  });
+                }
+
+                return msg as unknown as UIMessage;
+              }),
             );
           } catch (err) {
             const errText = err instanceof Error ? err.message : 'اجرای Codex CLI با خطا مواجه شد.';

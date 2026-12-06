@@ -4,6 +4,7 @@ import Cookies from 'js-cookie';
 import { ExternalLink, Terminal, X } from 'lucide-react';
 import React, { useState, useEffect, useCallback } from 'react';
 import { toast } from 'react-toastify';
+import { CodexQuotaBadge } from '~/components/desktop/CodexQuotaBadge';
 import { IconButton } from '~/components/ui/IconButton';
 import {
   completeWebCodexCallback,
@@ -11,6 +12,7 @@ import {
   fetchWebCodexStatus,
   loginCodexDesktop,
   logoutWebCodex,
+  refreshCodexCliStatus,
   selectLocalProjectFolder,
   startWebCodexOAuthLogin,
   syncDesktopApiKeysToVault,
@@ -71,10 +73,14 @@ export const APIKeyManager: React.FC<APIKeyManagerProps> = ({ provider, apiKey, 
   }, []);
 
   useEffect(() => {
-    if (!desktop.isDesktop && (codexGuideOpen || provider?.name === 'CodexCLI') && auth.authenticated) {
+    if (
+      !desktop.isDesktop &&
+      (codexGuideOpen || provider?.name === 'CodexCLI') &&
+      (auth.authenticated || !auth.policy.databaseConfigured)
+    ) {
       void fetchWebCodexStatus();
     }
-  }, [codexGuideOpen, provider?.name, desktop.isDesktop, auth.authenticated]);
+  }, [codexGuideOpen, provider?.name, desktop.isDesktop, auth.authenticated, auth.policy.databaseConfigured]);
 
   useEffect(() => {
     if (!codexGuideOpen || desktop.isDesktop || !webCodex.pendingOAuth || webCodex.loggedIn) {
@@ -223,6 +229,11 @@ export const APIKeyManager: React.FC<APIKeyManagerProps> = ({ provider, apiKey, 
                 <span>اکانت ChatGPT شما متصل و آماده است (بدون کسر اعتبار سرور)</span>
                 <span className="font-mono text-[11px]">{webCodex.version}</span>
               </div>
+              <CodexQuotaBadge
+                quota={webCodex.quota}
+                loading={webCodex.loading}
+                onRefresh={() => void fetchWebCodexStatus()}
+              />
               <div className="flex justify-between items-center pt-1">
                 <button
                   type="button"
@@ -315,10 +326,18 @@ export const APIKeyManager: React.FC<APIKeyManagerProps> = ({ provider, apiKey, 
             <div className="flex items-center gap-2">
               <span className="font-medium text-bolt-elements-textSecondary">Codex CLI (ChatGPT):</span>
               {webCodex.loggedIn ? (
-                <span className="text-emerald-500 flex items-center gap-1">
-                  <div className="i-ph:check-circle-fill w-3.5 h-3.5" />
-                  متصل به اکانت ChatGPT شما (بدون کسر اعتبار)
-                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-emerald-500 flex items-center gap-1">
+                    <div className="i-ph:check-circle-fill w-3.5 h-3.5" />
+                    متصل به اکانت ChatGPT شما (بدون کسر اعتبار)
+                  </span>
+                  <CodexQuotaBadge
+                    compact
+                    quota={webCodex.quota}
+                    loading={webCodex.loading}
+                    onRefresh={() => void fetchWebCodexStatus()}
+                  />
+                </div>
               ) : (
                 <span className="text-amber-500 flex items-center gap-1">
                   <div className="i-ph:warning-circle-bold w-3.5 h-3.5" />
@@ -348,10 +367,18 @@ export const APIKeyManager: React.FC<APIKeyManagerProps> = ({ provider, apiKey, 
         <div className="flex items-center gap-2">
           <span className="font-medium text-bolt-elements-textSecondary">Codex CLI (محلی):</span>
           {ready ? (
-            <span className="text-emerald-500 flex items-center gap-1">
-              <div className="i-ph:check-circle-fill w-3.5 h-3.5" />
-              متصل و آماده ({desktop.codexStatus?.version})
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-emerald-500 flex items-center gap-1">
+                <div className="i-ph:check-circle-fill w-3.5 h-3.5" />
+                متصل و آماده ({desktop.codexStatus?.version})
+              </span>
+              <CodexQuotaBadge
+                compact
+                quota={desktop.codexStatus?.quota}
+                loading={desktop.checkingCodex}
+                onRefresh={() => void refreshCodexCliStatus()}
+              />
+            </div>
           ) : (
             <span className="text-amber-500 flex items-center gap-1">
               <div className="i-ph:warning-circle-bold w-3.5 h-3.5" />

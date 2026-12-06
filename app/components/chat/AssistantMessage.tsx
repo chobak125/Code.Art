@@ -5,6 +5,7 @@ import { ThinkingDetails } from './Thinking';
 import { ToolInvocations } from './ToolInvocations';
 import Popover from '~/components/ui/Popover';
 import WithTooltip from '~/components/ui/Tooltip';
+import { estimateMessageUsdCost, formatUsdCost } from '~/lib/billing/cost-format';
 import {
   getMessageAnnotations,
   getMessageText,
@@ -114,6 +115,18 @@ export const AssistantMessage = memo(
           }
         : undefined;
 
+    const estimatedCostUsd =
+      typeof usageData?.estimatedCostUsd === 'number'
+        ? usageData.estimatedCostUsd
+        : usage
+          ? estimateMessageUsdCost({
+              provider: provider?.name,
+              model,
+              promptTokens: usage.promptTokens,
+              completionTokens: usage.completionTokens,
+            })
+          : null;
+
     /*
      * Note the tool filter: `part.type === 'tool-invocation'` also type checks
      * against v5's `tool-${string}` discriminant, so it kept compiling while
@@ -171,8 +184,21 @@ export const AssistantMessage = memo(
             )}
             <div className="flex w-full items-center justify-between">
               {usage && (
-                <div>
-                  توکن مصرفی: {usage.totalTokens} (ورودی: {usage.promptTokens}، خروجی: {usage.completionTokens})
+                <div className="flex flex-wrap items-center gap-2">
+                  <span>
+                    توکن مصرفی: {usage.totalTokens.toLocaleString('fa-IR')} (ورودی:{' '}
+                    {usage.promptTokens.toLocaleString('fa-IR')}، خروجی:{' '}
+                    {usage.completionTokens.toLocaleString('fa-IR')})
+                  </span>
+                  {estimatedCostUsd !== null && estimatedCostUsd > 0 && (
+                    <span
+                      dir="ltr"
+                      title="هزینه تخمینی این پیام به دلار (USD)"
+                      className="px-1.5 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/25 text-emerald-400 font-mono text-xs"
+                    >
+                      {formatUsdCost(estimatedCostUsd)}
+                    </span>
+                  )}
                 </div>
               )}
               {(onRewind || onFork) && messageId && (
