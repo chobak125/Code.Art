@@ -19,7 +19,15 @@ import { DocumentationPanel } from '~/components/ui/DocumentationPanel';
 import { SettingsButton, HelpButton } from '~/components/ui/SettingsButton';
 import { ThemeSwitch } from '~/components/ui/ThemeSwitch';
 import { useSearchFilter } from '~/lib/hooks/useSearchFilter';
-import { db, deleteById, getAll, chatId, type ChatHistoryItem, useChatHistory } from '~/lib/persistence';
+import {
+  db,
+  deleteById,
+  extractFallbackChatDescription,
+  getAll,
+  chatId,
+  type ChatHistoryItem,
+  useChatHistory,
+} from '~/lib/persistence';
 import {
   serverCreateProject,
   serverDeleteProject,
@@ -116,7 +124,15 @@ export const Menu = () => {
 
         if (db || isServerPersistenceActive()) {
           return getAll(db as IDBDatabase)
-            .then((list) => list.filter((item) => item.urlId && item.description))
+            .then((list) =>
+              list
+                .filter((item) => Boolean(item.urlId || item.id))
+                .map((item) => ({
+                  ...item,
+                  urlId: item.urlId || item.id,
+                  description: item.description || extractFallbackChatDescription(item.messages) || 'گفتگوی بدون عنوان',
+                })),
+            )
             .then(setList);
         }
 
@@ -346,7 +362,7 @@ export const Menu = () => {
     if (open) {
       loadEntries();
     }
-  }, [open, loadEntries]);
+  }, [open, auth.authenticated, loadEntries]);
 
   // Exit selection mode when sidebar is closed
   useEffect(() => {
@@ -438,12 +454,12 @@ export const Menu = () => {
           <div className="flex items-center gap-3">
             <HelpButton onClick={() => setIsDocumentationOpen(true)} />
             <span className="font-medium text-sm text-bolt-elements-textPrimary truncate">
-              {profile?.username || 'کاربر مهمان'}
+              {auth.authenticated && auth.user ? auth.user.name : profile?.username || 'کاربر مهمان'}
             </span>
             <div className="flex items-center justify-center w-[32px] h-[32px] overflow-hidden bg-bolt-elements-background-depth-3 text-bolt-elements-textSecondary rounded-full shrink-0">
               <img
                 src={profile?.avatar || DEFAULT_AVATAR}
-                alt={profile?.username || 'کاربر'}
+                alt={(auth.authenticated && auth.user ? auth.user.name : profile?.username) || 'کاربر'}
                 className="w-full h-full object-cover"
                 loading="eager"
                 decoding="sync"

@@ -15,7 +15,7 @@ import {
   setSnapshot,
   type IChatMetadata,
 } from './db';
-import { createMessage, getMessageAnnotations, hasMessageFlag, type AnyPart } from './messageMigration';
+import { createMessage, getMessageAnnotations, getMessageText, hasMessageFlag, type AnyPart } from './messageMigration';
 import type { Snapshot } from './types';
 import { isServerPersistenceActive } from '~/lib/stores/auth';
 import type { FileMap } from '~/lib/stores/files';
@@ -81,6 +81,30 @@ function serializeFilesystemTransition<T>(operation: () => Promise<T>): Promise<
   );
 
   return transition;
+}
+
+export function extractFallbackChatDescription(messages: UIMessage[]): string | undefined {
+  if (!Array.isArray(messages)) {
+    return undefined;
+  }
+
+  const firstUser = messages.find((m) => m.role === 'user' && !hasMessageFlag(m, 'hidden'));
+
+  if (!firstUser) {
+    return undefined;
+  }
+
+  const raw = getMessageText(firstUser)
+    .replace(/^\[Model:[^\]]*\]\s*/i, '')
+    .replace(/^\[Provider:[^\]]*\]\s*/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!raw) {
+    return undefined;
+  }
+
+  return raw.length > 64 ? `${raw.slice(0, 61)}...` : raw;
 }
 
 export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean } = {}) {
@@ -605,8 +629,12 @@ ${value.content}
           }
         }
 
-        if (!description.get() && firstArtifact?.title) {
-          description.set(firstArtifact?.title);
+        if (!description.get()) {
+          const fallbackTitle = firstArtifact?.title || extractFallbackChatDescription(messages);
+
+          if (fallbackTitle) {
+            description.set(fallbackTitle);
+          }
         }
 
         // Ensure chatId.get() is used here as well
@@ -626,7 +654,7 @@ ${value.content}
               _urlId,
               description.get(),
               chatMetadata.get(),
-              Boolean(_urlId),
+              Boolean(_urlId || description.get()),
             );
             pendingChatCreationRef.current = creationPromise;
           }
