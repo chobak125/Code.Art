@@ -1,9 +1,20 @@
 import { useStore } from '@nanostores/react';
 import * as RadixDialog from '@radix-ui/react-dialog';
 import Cookies from 'js-cookie';
+import { Check, Copy, ExternalLink, Terminal, X } from 'lucide-react';
 import React, { useState, useEffect, useCallback } from 'react';
+import { toast } from 'react-toastify';
 import { IconButton } from '~/components/ui/IconButton';
-import { desktopStore, selectLocalProjectFolder, syncDesktopApiKeysToVault } from '~/lib/desktop/codex-client';
+import {
+  desktopStore,
+  fetchWebCodexStatus,
+  loginCodexDesktop,
+  logoutWebCodex,
+  selectLocalProjectFolder,
+  startWebCodexDeviceLogin,
+  syncDesktopApiKeysToVault,
+  webCodexStore,
+} from '~/lib/desktop/codex-client';
 import { authStore, refreshAuthSession } from '~/lib/stores/auth';
 import type { ProviderInfo } from '~/types/model';
 
@@ -40,15 +51,44 @@ export function getApiKeysFromCookies() {
 export const APIKeyManager: React.FC<APIKeyManagerProps> = ({ provider, apiKey, setApiKey }) => {
   const auth = useStore(authStore);
   const desktop = useStore(desktopStore);
+  const webCodex = useStore(webCodexStore);
   const canUsePersonalApiKeys = auth.policy.canUsePersonalApiKeys || desktop.isDesktop;
   const [isEditing, setIsEditing] = useState(false);
   const [tempKey, setTempKey] = useState(apiKey);
   const [isEnvKeySet, setIsEnvKeySet] = useState(false);
   const [codexGuideOpen, setCodexGuideOpen] = useState(false);
+  const [copiedCode, setCopiedCode] = useState(false);
 
   useEffect(() => {
     void refreshAuthSession();
+
+    const openWebCodexModal = () => setCodexGuideOpen(true);
+    document.addEventListener('open-web-codex-modal', openWebCodexModal);
+
+    return () => document.removeEventListener('open-web-codex-modal', openWebCodexModal);
   }, []);
+
+  useEffect(() => {
+    if (!desktop.isDesktop && (codexGuideOpen || provider?.name === 'CodexCLI') && auth.authenticated) {
+      void fetchWebCodexStatus();
+    }
+  }, [codexGuideOpen, provider?.name, desktop.isDesktop, auth.authenticated]);
+
+  useEffect(() => {
+    if (!codexGuideOpen || desktop.isDesktop || !webCodex.pendingDeviceAuth || webCodex.loggedIn) {
+      return undefined;
+    }
+
+    const timer = setInterval(() => {
+      void fetchWebCodexStatus().then((next) => {
+        if (next.loggedIn) {
+          toast.success('اکانت ChatGPT شما با موفقیت به Codex CLI متصل شد!');
+        }
+      });
+    }, 2000);
+
+    return () => clearInterval(timer);
+  }, [codexGuideOpen, desktop.isDesktop, webCodex.pendingDeviceAuth, webCodex.loggedIn]);
 
   // Reset states and load saved key when provider changes
   useEffect(() => {
@@ -99,13 +139,183 @@ export const APIKeyManager: React.FC<APIKeyManagerProps> = ({ provider, apiKey, 
     setIsEditing(false);
   };
 
+  const codexWebGuideModal = !desktop.isDesktop ? (
+    <RadixDialog.Root open={codexGuideOpen} onOpenChange={setCodexGuideOpen}>
+      <RadixDialog.Portal>
+        <RadixDialog.Overlay className="fixed inset-0 bg-black/60 backdrop-blur-xs z-[260]" />
+        <RadixDialog.Content
+          dir="rtl"
+          className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-[265] w-[92vw] max-w-lg rounded-2xl border border-bolt-elements-borderColor bg-bolt-elements-background-depth-1 p-5 text-sm text-bolt-elements-textPrimary shadow-2xl space-y-4"
+        >
+          <div className="flex items-center justify-between">
+            <RadixDialog.Title className="font-semibold text-base flex items-center gap-2">
+              <Terminal className="w-4 h-4 text-purple-500" />
+              اتصال مرورگر به اکانت ChatGPT (Codex CLI)
+            </RadixDialog.Title>
+            <RadixDialog.Close asChild>
+              <button
+                type="button"
+                aria-label="بستن"
+                className="p-1.5 rounded-lg text-bolt-elements-textSecondary hover:text-bolt-elements-textPrimary hover:bg-bolt-elements-background-depth-2"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </RadixDialog.Close>
+          </div>
+
+          {!auth.authenticated && auth.policy.databaseConfigured ? (
+            <div className="space-y-3 text-xs">
+              <p className="text-bolt-elements-textSecondary leading-relaxed">
+                برای اینکه سشن ChatGPT شما به‌صورت امن و اختصاصی روی حساب خودتان ذخیره شود، ابتدا وارد حساب کاربری
+                CodeArt شوید و سپس لینک ورود ChatGPT را دریافت کنید:
+              </p>
+              <div className="flex justify-end gap-2">
+                <a
+                  href="/login"
+                  className="px-4 py-1.5 rounded-lg bg-accent-500 hover:bg-accent-600 text-white font-medium"
+                >
+                  ورود / ثبت‌نام در سایت
+                </a>
+              </div>
+            </div>
+          ) : !webCodex.installed ? (
+            <div className="space-y-2 text-xs text-amber-400">
+              <p>{webCodex.hintFa}</p>
+            </div>
+          ) : webCodex.loggedIn ? (
+            <div className="space-y-3 text-xs">
+              <div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 flex items-center justify-between gap-2">
+                <span>اکانت ChatGPT شما متصل و آماده است (بدون کسر اعتبار سرور)</span>
+                <span className="font-mono text-[11px]">{webCodex.version}</span>
+              </div>
+              <div className="flex justify-between items-center pt-1">
+                <button
+                  type="button"
+                  onClick={() => void logoutWebCodex().then(() => toast.info('اتصال اکانت ChatGPT قطع شد.'))}
+                  className="px-3 py-1.5 rounded-lg border border-red-500/40 text-red-400 hover:bg-red-500/10"
+                >
+                  قطع اتصال اکانت
+                </button>
+                <RadixDialog.Close asChild>
+                  <button
+                    type="button"
+                    className="px-4 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-700 text-white font-medium"
+                  >
+                    بستن و ادامه چت
+                  </button>
+                </RadixDialog.Close>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-3.5 text-xs">
+              <p className="text-bolt-elements-textSecondary leading-relaxed">
+                روی دکمه زیر کلیک کنید تا لینک رسمی ورود OpenAI ساخته شود. سپس در صفحه بازشده وارد اکانت ChatGPT خودتان
+                شوید و کد زیر را تایید کنید؛ اتصال به‌صورت خودکار کامل می‌شود:
+              </p>
+
+              {webCodex.pendingDeviceAuth ? (
+                <div className="p-3.5 rounded-xl border border-purple-500/30 bg-purple-500/10 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-bolt-elements-textSecondary">کد تایید یک‌بارمصرف:</span>
+                    <div className="flex items-center gap-2">
+                      <code
+                        dir="ltr"
+                        className="px-2.5 py-1 rounded bg-bolt-elements-background-depth-1 font-mono text-sm font-bold tracking-wider text-purple-300"
+                      >
+                        {webCodex.pendingDeviceAuth.userCode}
+                      </code>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void navigator.clipboard?.writeText(webCodex.pendingDeviceAuth!.userCode);
+                          setCopiedCode(true);
+                          setTimeout(() => setCopiedCode(false), 1500);
+                        }}
+                        className="p-1.5 rounded bg-bolt-elements-background-depth-2 hover:bg-bolt-elements-background-depth-3"
+                        title="کپی کد"
+                      >
+                        {copiedCode ? (
+                          <Check className="w-3.5 h-3.5 text-emerald-400" />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] text-bolt-elements-textSecondary">
+                      در انتظار تایید ورود در مرورگر...
+                    </span>
+                    <a
+                      href={webCodex.pendingDeviceAuth.verificationUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-700 text-white font-medium"
+                    >
+                      <span>باز کردن صفحه ورود ChatGPT</span>
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    disabled={webCodex.loading}
+                    onClick={() => void startWebCodexDeviceLogin()}
+                    className="px-4 py-2 rounded-lg bg-purple-600 hover:bg-purple-700 text-white font-medium disabled:opacity-50"
+                  >
+                    {webCodex.loading ? 'در حال دریافت لینک ورود...' : 'دریافت لینک و کد اتصال مرورگر به ChatGPT'}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+        </RadixDialog.Content>
+      </RadixDialog.Portal>
+    </RadixDialog.Root>
+  ) : null;
+
   if (provider?.name === 'CodexCLI') {
+    if (!desktop.isDesktop) {
+      return (
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-2 py-2.5 px-1 text-xs">
+            <div className="flex items-center gap-2">
+              <span className="font-medium text-bolt-elements-textSecondary">Codex CLI (ChatGPT):</span>
+              {webCodex.loggedIn ? (
+                <span className="text-emerald-500 flex items-center gap-1">
+                  <div className="i-ph:check-circle-fill w-3.5 h-3.5" />
+                  متصل به اکانت ChatGPT شما (بدون کسر اعتبار)
+                </span>
+              ) : (
+                <span className="text-amber-500 flex items-center gap-1">
+                  <div className="i-ph:warning-circle-bold w-3.5 h-3.5" />
+                  {auth.authenticated ? 'نیاز به اتصال اکانت ChatGPT' : 'ابتدا وارد حساب سایت شوید'}
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setCodexGuideOpen(true)}
+                className="px-3 py-1 rounded bg-purple-600 hover:bg-purple-700 text-white font-medium"
+              >
+                {webCodex.loggedIn ? 'مدیریت اتصال ChatGPT' : 'اتصال با مرورگر به ChatGPT'}
+              </button>
+            </div>
+          </div>
+          {codexWebGuideModal}
+        </>
+      );
+    }
+
     const ready = Boolean(desktop.codexStatus?.installed && desktop.codexStatus?.loggedIn);
 
     return (
       <div className="flex flex-wrap items-center justify-between gap-2 py-2.5 px-1 text-xs">
         <div className="flex items-center gap-2">
-          <span className="font-medium text-bolt-elements-textSecondary">Codex CLI محلی:</span>
+          <span className="font-medium text-bolt-elements-textSecondary">Codex CLI (محلی):</span>
           {ready ? (
             <span className="text-emerald-500 flex items-center gap-1">
               <div className="i-ph:check-circle-fill w-3.5 h-3.5" />
@@ -114,11 +324,29 @@ export const APIKeyManager: React.FC<APIKeyManagerProps> = ({ provider, apiKey, 
           ) : (
             <span className="text-amber-500 flex items-center gap-1">
               <div className="i-ph:warning-circle-bold w-3.5 h-3.5" />
-              {desktop.codexStatus?.installed ? 'نیاز به ورود (codex login)' : 'ابزار codex یافت نشد'}
+              {desktop.codexStatus?.installed ? 'نیاز به ورود به ChatGPT' : 'ابزار codex یافت نشد'}
             </span>
           )}
         </div>
         <div className="flex items-center gap-2">
+          {desktop.codexStatus?.installed && !ready && (
+            <button
+              type="button"
+              disabled={desktop.checkingCodex}
+              onClick={async () => {
+                toast.info('صفحه ورود ChatGPT در مرورگر باز می‌شود...');
+
+                const next = await loginCodexDesktop();
+
+                if (next?.loggedIn) {
+                  toast.success('اکانت ChatGPT متصل شد.');
+                }
+              }}
+              className="px-2.5 py-1 rounded bg-purple-600 hover:bg-purple-700 text-white font-medium disabled:opacity-50"
+            >
+              ورود با مرورگر
+            </button>
+          )}
           <button
             type="button"
             onClick={() => void selectLocalProjectFolder()}
@@ -137,71 +365,6 @@ export const APIKeyManager: React.FC<APIKeyManagerProps> = ({ provider, apiKey, 
       </div>
     );
   }
-
-  const codexWebGuideModal = !desktop.isDesktop ? (
-    <RadixDialog.Root open={codexGuideOpen} onOpenChange={setCodexGuideOpen}>
-      <RadixDialog.Portal>
-        <RadixDialog.Overlay className="fixed inset-0 bg-black/60 backdrop-blur-xs z-[260]" />
-        <RadixDialog.Content
-          dir="rtl"
-          className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-[265] w-[92vw] max-w-lg rounded-2xl border border-bolt-elements-borderColor bg-bolt-elements-background-depth-1 p-5 text-sm text-bolt-elements-textPrimary shadow-2xl space-y-3.5"
-        >
-          <div className="flex items-center justify-between">
-            <RadixDialog.Title className="font-semibold text-base flex items-center gap-2">
-              <span className="i-ph:terminal-window text-purple-500 text-lg" />
-              اتصال به Codex CLI و اکانت ChatGPT
-            </RadixDialog.Title>
-            <RadixDialog.Close asChild>
-              <button
-                type="button"
-                aria-label="بستن"
-                className="p-1 rounded-lg text-bolt-elements-textSecondary hover:bg-bolt-elements-background-depth-2"
-              >
-                <span className="i-ph:x text-base" />
-              </button>
-            </RadixDialog.Close>
-          </div>
-          <p className="text-xs text-bolt-elements-textSecondary leading-relaxed">
-            مرورگر وب به دلایل امنیتی اجازه اجرای دستورهای سیستم‌عامل را ندارد؛ برای اتصال مستقیم به{' '}
-            <strong>Codex CLI (با اشتراک ChatGPT Plus / Pro)</strong> کافی است اپلیکیشن دسکتاپ CodeArt را باز کنید:
-          </p>
-          <ol className="list-decimal list-inside space-y-1.5 text-xs text-bolt-elements-textSecondary leading-relaxed">
-            <li>
-              روی سیستم خود{' '}
-              <code dir="ltr" className="px-1 py-0.5 rounded bg-bolt-elements-background-depth-2 font-mono">
-                codex login
-              </code>{' '}
-              را اجرا کرده باشید.
-            </li>
-            <li>
-              فایل{' '}
-              <code dir="ltr" className="px-1 py-0.5 rounded bg-bolt-elements-background-depth-2 font-mono">
-                Start-CodeArt-Desktop.bat
-              </code>{' '}
-              (یا{' '}
-              <code dir="ltr" className="px-1 py-0.5 rounded bg-bolt-elements-background-depth-2 font-mono">
-                CodeArt.exe
-              </code>
-              ) را باز کنید.
-            </li>
-            <li>
-              در لیست ارائه‌دهندگان چت، گزینه <strong>«Codex CLI (محلی)»</strong> و پوشه پروژه خود را انتخاب کنید.
-            </li>
-          </ol>
-          <div className="pt-1 flex justify-end">
-            <RadixDialog.Close asChild>
-              <button
-                type="button"
-                className="px-4 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-700 text-white text-xs font-medium"
-              >
-                متوجه شدم
-              </button>
-            </RadixDialog.Close>
-          </div>
-        </RadixDialog.Content>
-      </RadixDialog.Portal>
-    </RadixDialog.Root>
-  ) : null;
 
   if (!auth.authenticated && auth.policy.databaseConfigured && !desktop.isDesktop) {
     return (

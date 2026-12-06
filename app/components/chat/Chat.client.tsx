@@ -15,8 +15,9 @@ import {
   CODEX_CLI_PROVIDER,
   desktopStore,
   executeCodexPromptStreaming,
+  executeWebCodexPromptStreaming,
+  fetchWebCodexStatus,
   initializeDesktopBridge,
-  isDesktopClient,
   selectLocalProjectFolder,
 } from '~/lib/desktop/codex-client';
 import { useMessageParser, usePromptEnhancer, useShortcuts } from '~/lib/hooks';
@@ -157,9 +158,7 @@ export const ChatImpl = memo(
 
     const { activeProviders, promptId, autoSelectTemplate, contextOptimizationEnabled } = useSettings();
 
-    const effectiveProviders = desktop.isDesktop
-      ? [...activeProviders.filter((p) => p.name !== 'CodexCLI'), CODEX_CLI_PROVIDER]
-      : activeProviders;
+    const effectiveProviders = [...activeProviders.filter((p) => p.name !== 'CodexCLI'), CODEX_CLI_PROVIDER];
 
     const [llmErrorAlert, setLlmErrorAlert] = useState<LlmErrorAlertType | undefined>(undefined);
 
@@ -170,7 +169,7 @@ export const ChatImpl = memo(
     const [provider, setProvider] = useState(() => {
       const savedProvider = Cookies.get('selectedProvider');
 
-      if (savedProvider === 'CodexCLI' && isDesktopClient()) {
+      if (savedProvider === 'CodexCLI') {
         return CODEX_CLI_PROVIDER;
       }
 
@@ -996,6 +995,106 @@ export const ChatImpl = memo(
       }
 
       if (provider.name === 'CodexCLI') {
+        if (!desktop.isDesktop) {
+          if (auth.policy.billingEnforced && !auth.authenticated) {
+            toast.error('برای استفاده از Codex CLI ابتدا وارد حساب کاربری خود شوید.');
+            window.location.href = '/login';
+
+            return;
+          }
+
+          const webStatus = await fetchWebCodexStatus();
+
+          if (!webStatus.loggedIn) {
+            toast.info('ابتدا اکانت ChatGPT خود را از طریق پنجره ورود متصل کنید.');
+            document.dispatchEvent(new CustomEvent('open-web-codex-modal'));
+
+            return;
+          }
+
+          runAnimation();
+          workbenchStore.showWorkbench.set(true);
+
+          const userMsgId = `codex-u-${Date.now()}`;
+          const assistantMsgId = `codex-a-${Date.now() + 1}`;
+          const userText = `[Model: ${model}]\n\n[Provider: CodexCLI]\n\n${messageContent}`;
+
+          const abortController = new AbortController();
+          codexAbortRef.current = abortController;
+          setFakeLoading(true);
+          setInput('');
+          Cookies.remove(PROMPT_COOKIE_KEY);
+          setUploadedFiles([]);
+          setImageDataList([]);
+          resetEnhancer();
+          textareaRef.current?.blur();
+
+          const baseMessages = [
+            ...messages,
+            createMessage({ id: userMsgId, role: 'user', text: userText }),
+            createMessage({
+              id: assistantMsgId,
+              role: 'assistant',
+              text: 'در حال پردازش با اکانت ChatGPT (Codex CLI)...',
+            }),
+          ] as unknown as UIMessage[];
+
+          setMessages(baseMessages);
+
+          try {
+            const result = await executeWebCodexPromptStreaming({
+              prompt: messageContent,
+              model,
+              workspaceId: 'default',
+              signal: abortController.signal,
+              onChunk: (fullText) => {
+                setMessages(
+                  baseMessages.map((m) =>
+                    m.id === assistantMsgId
+                      ? (createMessage({
+                          id: assistantMsgId,
+                          role: 'assistant',
+                          text: fullText,
+                        }) as unknown as UIMessage)
+                      : m,
+                  ),
+                );
+              },
+            });
+
+            setMessages(
+              baseMessages.map((m) =>
+                m.id === assistantMsgId
+                  ? (createMessage({
+                      id: assistantMsgId,
+                      role: 'assistant',
+                      text: result.text,
+                    }) as unknown as UIMessage)
+                  : m,
+              ),
+            );
+          } catch (err) {
+            const errText = err instanceof Error ? err.message : 'اجرای Codex CLI با خطا مواجه شد.';
+            toast.error(errText);
+            setMessages(
+              baseMessages.map((m) =>
+                m.id === assistantMsgId
+                  ? (createMessage({
+                      id: assistantMsgId,
+                      role: 'assistant',
+                      text: `خطا در اجرای Codex CLI:\n\n${errText}`,
+                    }) as unknown as UIMessage)
+                  : m,
+              ),
+            );
+          } finally {
+            codexAbortRef.current = null;
+            setFakeLoading(false);
+          }
+
+          return;
+        }
+
         const hasDesktopAccess =
           !auth.policy.billingEnforced ||
           auth.user?.role === 'admin' ||

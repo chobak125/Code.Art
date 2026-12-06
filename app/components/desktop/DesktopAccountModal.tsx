@@ -1,10 +1,13 @@
 import { useStore } from '@nanostores/react';
 import * as RadixDialog from '@radix-ui/react-dialog';
+import { X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { toast } from 'react-toastify';
 import {
   desktopStore,
   getDesktopBridge,
+  loginCodexDesktop,
+  logoutCodexDesktop,
   refreshCodexCliStatus,
   saveDesktopAuthConfig,
   selectLocalProjectFolder,
@@ -134,7 +137,7 @@ export function DesktopAccountModal({ open, onOpenChange }: { open: boolean; onO
                 aria-label="بستن"
                 className="p-1.5 rounded-lg text-bolt-elements-textSecondary hover:text-bolt-elements-textPrimary hover:bg-bolt-elements-background-depth-3"
               >
-                <div className="i-ph:x text-lg" />
+                <X className="w-4 h-4" />
               </button>
             </RadixDialog.Close>
           </div>
@@ -269,8 +272,35 @@ export function DesktopAccountModal({ open, onOpenChange }: { open: boolean; onO
               </div>
 
               {desktop.codexStatus?.hintFa && (
-                <div className="p-2.5 rounded-lg bg-bolt-elements-background-depth-3 text-bolt-elements-textSecondary leading-relaxed">
-                  {desktop.codexStatus.hintFa}
+                <div className="p-2.5 rounded-lg bg-bolt-elements-background-depth-3 text-bolt-elements-textSecondary leading-relaxed flex flex-wrap items-center justify-between gap-2">
+                  <span>{desktop.codexStatus.hintFa}</span>
+                  {desktop.codexStatus.installed && !desktop.codexStatus.loggedIn && (
+                    <button
+                      type="button"
+                      disabled={desktop.checkingCodex}
+                      onClick={async () => {
+                        toast.info('صفحه ورود ChatGPT در مرورگر باز می‌شود...');
+
+                        const updated = await loginCodexDesktop();
+
+                        if (updated?.loggedIn) {
+                          toast.success('اکانت ChatGPT با موفقیت به Codex CLI متصل شد.');
+                        }
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-700 text-white font-medium disabled:opacity-50"
+                    >
+                      ورود با مرورگر به ChatGPT
+                    </button>
+                  )}
+                  {desktop.codexStatus.installed && desktop.codexStatus.loggedIn && (
+                    <button
+                      type="button"
+                      onClick={() => void logoutCodexDesktop().then(() => toast.info('اتصال Codex CLI قطع شد.'))}
+                      className="px-2.5 py-1 rounded border border-red-500/40 text-red-400 hover:bg-red-500/10"
+                    >
+                      خروج
+                    </button>
+                  )}
                 </div>
               )}
 

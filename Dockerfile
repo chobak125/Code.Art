@@ -59,9 +59,10 @@ ENV VITE_LOG_LEVEL=${VITE_LOG_LEVEL} \
 # Note: API keys should be provided at runtime via docker run -e or docker-compose
 # Example: docker run -e OPENAI_API_KEY=your_key_here ...
 
-# Install curl for healthchecks
+# Install curl for healthchecks and Codex CLI for Web/Server ChatGPT OAuth execution
 RUN apt-get update && apt-get install -y --no-install-recommends curl \
-  && rm -rf /var/lib/apt/lists/*
+  && rm -rf /var/lib/apt/lists/* \
+  && npm install -g @openai/codex
 
 # Copy Docker CLI client for sandbox orchestration (connects to DOCKER_HOST socket proxy)
 COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker

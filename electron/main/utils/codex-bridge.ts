@@ -136,8 +136,18 @@ export async function checkCodexCliStatus(env: NodeJS.ProcessEnv = process.env):
     authMethod,
     hintFa: loggedIn
       ? 'ابزار Codex CLI نصب و آماده اجرا روی سیستم شماست.'
-      : 'ابزار Codex CLI نصب است اما هنوز وارد حساب آن نشده‌اید. در ترمینال دستور `codex login` را اجرا کنید یا کلید OPENAI_API_KEY را تنظیم نمایید.',
+      : 'ابزار Codex CLI نصب است اما هنوز وارد حساب آن نشده‌اید. روی «ورود با مرورگر به ChatGPT» کلیک کنید تا پنجره ورود باز شود.',
   };
+}
+
+export async function loginCodexCliWithBrowser(): Promise<CodexStatusInfo> {
+  await execCaptured('codex', ['login'], { timeoutMs: 180_000 });
+  return checkCodexCliStatus(process.env);
+}
+
+export async function logoutCodexCli(): Promise<CodexStatusInfo> {
+  await execCaptured('codex', ['logout'], { timeoutMs: 8000 });
+  return checkCodexCliStatus(process.env);
 }
 
 export function resolveSafeLocalPath(rootDir: string, requestedPath: string): string {

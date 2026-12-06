@@ -29,6 +29,8 @@ const codeartDesktop = {
   },
   codex: {
     checkStatus: () => ipcRenderer.invoke('codeart:codex:status'),
+    login: () => ipcRenderer.invoke('codeart:codex:login'),
+    logout: () => ipcRenderer.invoke('codeart:codex:logout'),
     getWorkspaceDir: (): Promise<string | null> => ipcRenderer.invoke('codeart:codex:get-workspace-dir'),
     setWorkspaceDir: (dir: string | null): Promise<boolean> =>
       ipcRenderer.invoke('codeart:codex:set-workspace-dir', dir),

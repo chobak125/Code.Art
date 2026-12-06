@@ -39,6 +39,8 @@ export default [
   { file: 'routes/api.chats.ts', path: '/api/chats' },
   { file: 'routes/api.chats.$id.ts', path: '/api/chats/:id' },
   { file: 'routes/api.check-env-key.ts', path: '/api/check-env-key' },
+  { file: 'routes/api.codex.ts', path: '/api/codex' },
+  { file: 'routes/api.codex.chat.ts', path: '/api/codex/chat' },
   { file: 'routes/api.configured-providers.ts', path: '/api/configured-providers' },
   { file: 'routes/api.enhancer.ts', path: '/api/enhancer' },
   { file: 'routes/api.export-api-keys.ts', path: '/api/export-api-keys' },

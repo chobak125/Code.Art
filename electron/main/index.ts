@@ -10,6 +10,8 @@ import { setupAutoUpdater } from './utils/auto-update';
 import {
   abortCodexExec,
   checkCodexCliStatus,
+  loginCodexCliWithBrowser,
+  logoutCodexCli,
   readLocalWorkspaceSnapshot,
   resolveSafeLocalPath,
   spawnCodexExec,
@@ -101,6 +103,14 @@ function registerDesktopIpcHandlers(getMainWindow: () => BrowserWindow | null) {
 
   ipcMain.handle('codeart:codex:status', async () => {
     return checkCodexCliStatus(process.env);
+  });
+
+  ipcMain.handle('codeart:codex:login', async () => {
+    return loginCodexCliWithBrowser();
+  });
+
+  ipcMain.handle('codeart:codex:logout', async () => {
+    return logoutCodexCli();
   });
 
   ipcMain.handle('codeart:codex:get-workspace-dir', () => {

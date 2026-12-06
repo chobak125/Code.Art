@@ -23,7 +23,7 @@ import { Menu } from '~/components/sidebar/Menu.client';
 import type { ElementInfo } from '~/components/workbench/Inspector';
 import { WorkbenchReopenButton } from '~/components/workbench/WorkbenchReopenButton';
 import { API_KEYS_UPDATED_EVENT, type ApiKeysUpdatedDetail } from '~/lib/api/apiKeys';
-import { CODEX_CLI_MODELS, isDesktopClient, syncDesktopApiKeysToVault } from '~/lib/desktop/codex-client';
+import { CODEX_CLI_MODELS, syncDesktopApiKeysToVault } from '~/lib/desktop/codex-client';
 
 const LazyWorkbench = lazy(() =>
   import('~/components/workbench/Workbench.client').then((m) => ({ default: m.Workbench })),
@@ -229,15 +229,11 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
           .then((data) => {
             const typedData = data as { modelList: ModelInfo[] };
 
-            const combined = isDesktopClient()
-              ? [...typedData.modelList.filter((m) => m.provider !== 'CodexCLI'), ...CODEX_CLI_MODELS]
-              : typedData.modelList;
+            const combined = [...typedData.modelList.filter((m) => m.provider !== 'CodexCLI'), ...CODEX_CLI_MODELS];
             setModelList(combined);
           })
           .catch((error) => {
-            if (isDesktopClient()) {
-              setModelList(CODEX_CLI_MODELS);
-            }
+            setModelList(CODEX_CLI_MODELS);
 
             console.error('Error fetching model list:', error);
           })

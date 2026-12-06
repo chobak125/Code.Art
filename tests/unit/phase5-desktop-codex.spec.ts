@@ -10,6 +10,7 @@ import {
   resolveSafeLocalPath,
 } from '../../electron/main/utils/codex-bridge';
 import { resolvePlatformPolicy } from '~/lib/.server/auth/platform-policy';
+import { buildSanitizedCodexEnv, getUserCodexHomeDir } from '~/lib/.server/codex/server-codex';
 import {
   CODEX_CLI_PROVIDER,
   desktopStore,
@@ -18,6 +19,7 @@ import {
   syncLocalWorkspaceToServer,
   type CodeArtDesktopBridge,
 } from '~/lib/desktop/codex-client';
+import { parseCodexDeviceAuthOutput } from '~/lib/desktop/codex-protocol';
 
 const mockWcMkdir = vi.fn(async () => undefined);
 const mockWcWriteFile = vi.fn(async () => undefined);
@@ -280,5 +282,48 @@ describe('Phase 5 CodeArt Desktop Electron & Codex CLI Integration', () => {
     expect(mockWcMkdir).toHaveBeenCalledWith('src', { recursive: true });
     expect(mockWcWriteFile).toHaveBeenCalledTimes(1);
     expect(mockWcWriteFile).toHaveBeenCalledWith('src/index.ts', 'export const x = 1;');
+  });
+
+  it('parses Codex CLI browser device-auth URL + code and isolates per-user CODEX_HOME without host secrets', () => {
+    const sampleBanner = [
+      '\u001b[90mWelcome to Codex [v0.166.0]\u001b[0m',
+      '1. Open this link in your browser and sign in to your account',
+      '   https://auth.openai.com/codex/device',
+      '2. Enter this one-time code (expires in 15 minutes)',
+      '   \u001b[94mM325-ZEW39\u001b[0m',
+    ].join('\n');
+
+    const parsed = parseCodexDeviceAuthOutput(sampleBanner);
+    expect(parsed).toEqual({
+      verificationUrl: 'https://auth.openai.com/codex/device',
+      userCode: 'M325-ZEW39',
+    });
+
+    const prevDb = process.env.DATABASE_URL;
+    const prevSecret = process.env.SESSION_SECRET;
+    process.env.DATABASE_URL = 'postgres://secret';
+    process.env.SESSION_SECRET = 'secret-session';
+
+    try {
+      const codexHome = getUserCodexHomeDir('user-99', { CODEART_CODEX_HOMES_DIR: '/tmp/codex-homes' });
+      expect(codexHome.replace(/\\/g, '/')).toContain('/codex-homes/user-99');
+
+      const sanitized = buildSanitizedCodexEnv(codexHome);
+      expect(sanitized.CODEX_HOME).toBe(codexHome);
+      expect(sanitized.DATABASE_URL).toBeUndefined();
+      expect(sanitized.SESSION_SECRET).toBeUndefined();
+    } finally {
+      if (prevDb === undefined) {
+        delete process.env.DATABASE_URL;
+      } else {
+        process.env.DATABASE_URL = prevDb;
+      }
+
+      if (prevSecret === undefined) {
+        delete process.env.SESSION_SECRET;
+      } else {
+        process.env.SESSION_SECRET = prevSecret;
+      }
+    }
   });
 });

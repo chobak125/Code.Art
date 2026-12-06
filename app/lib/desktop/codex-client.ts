@@ -50,6 +50,8 @@ export interface CodeArtDesktopBridge {
   };
   codex: {
     checkStatus: () => Promise<CodexStatusInfo>;
+    login?: () => Promise<CodexStatusInfo>;
+    logout?: () => Promise<CodexStatusInfo>;
     getWorkspaceDir: () => Promise<string | null>;
     setWorkspaceDir: (dir: string | null) => Promise<boolean>;
     selectWorkspaceDir: () => Promise<string | null>;
@@ -130,6 +132,29 @@ export interface DesktopClientState {
   localWorkspaceDir: string | null;
   checkingCodex: boolean;
 }
+
+export interface WebCodexState {
+  loaded: boolean;
+  loading: boolean;
+  installed: boolean;
+  version?: string;
+  loggedIn: boolean;
+  pendingDeviceAuth: {
+    verificationUrl: string;
+    userCode: string;
+    startedAt: string;
+  } | null;
+  hintFa: string;
+}
+
+export const webCodexStore = atom<WebCodexState>({
+  loaded: false,
+  loading: false,
+  installed: true,
+  loggedIn: false,
+  pendingDeviceAuth: null,
+  hintFa: 'برای اتصال به اکانت ChatGPT خودتان از طریق مرورگر کلیک کنید.',
+});
 
 export const desktopStore = atom<DesktopClientState>({
   initialized: false,
@@ -411,88 +436,326 @@ export async function executeCodexPromptStreaming(input: {
   const requestId = `codex-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
   return new Promise<{ text: string; exitCode: number }>((resolve, reject) => {
-    let textBuffer = '';
-    let settled = false;
+    void (async () => {
+      let textBuffer = '';
+      let settled = false;
 
-    const cleanup = bridge.codex.onEvent((evt) => {
-      if (evt.requestId !== requestId) {
-        return;
-      }
-
-      if (evt.type === 'chunk' && evt.text) {
-        textBuffer += (textBuffer ? '\n\n' : '') + evt.text;
-        input.onChunk(textBuffer);
-      } else if (evt.type === 'log' && evt.text) {
-        input.onLog?.(evt.text);
-        workbenchStore.writeToBoltTerminal(`${evt.text}\r\n`);
-      } else if (evt.type === 'error' && evt.text) {
-        if (!settled) {
-          settled = true;
-          cleanup();
-          reject(new Error(evt.text));
+      const cleanup = bridge.codex.onEvent((evt) => {
+        if (evt.requestId !== requestId) {
+          return;
         }
-      } else if (evt.type === 'done') {
-        if (!settled) {
-          settled = true;
-          cleanup();
 
-          const code = evt.exitCode ?? 0;
-
-          if (code !== 0 && !textBuffer.trim()) {
-            reject(new Error(`فرآیند Codex CLI با کد ${code} متوقف شد.`));
-            return;
-          }
-
-          void syncLocalWorkspaceToEditor(input.workspaceDir).finally(() => {
-            resolve({
-              text: textBuffer.trim() || 'دستورات در پوشه محلی اجرا شدند.',
-              exitCode: code,
-            });
-          });
-        }
-      }
-    });
-
-    if (input.signal) {
-      input.signal.addEventListener(
-        'abort',
-        () => {
-          void bridge.codex.abort(requestId);
-
+        if (evt.type === 'chunk' && evt.text) {
+          textBuffer += (textBuffer ? '\n\n' : '') + evt.text;
+          input.onChunk(textBuffer);
+        } else if (evt.type === 'log' && evt.text) {
+          input.onLog?.(evt.text);
+          workbenchStore.writeToBoltTerminal(`${evt.text}\r\n`);
+        } else if (evt.type === 'error' && evt.text) {
           if (!settled) {
             settled = true;
             cleanup();
-            resolve({ text: textBuffer.trim() || 'اجرای دستور توسط کاربر متوقف شد.', exitCode: 130 });
+            reject(new Error(evt.text));
           }
-        },
-        { once: true },
-      );
-    }
+        } else if (evt.type === 'done') {
+          if (!settled) {
+            settled = true;
+            cleanup();
 
-    workbenchStore.toggleTerminal(true);
-    workbenchStore.writeToBoltTerminal(`\r\n[Codex CLI] در حال اجرا در ${input.workspaceDir}...\r\n`);
+            const code = evt.exitCode ?? 0;
 
-    void bridge.codex
-      .runPrompt({
-        requestId,
-        workspaceDir: input.workspaceDir,
-        prompt: input.prompt,
-        model: input.model,
-        fullAuto: true,
-      })
-      .then((res) => {
-        if (!res.started && !settled) {
-          settled = true;
-          cleanup();
-          reject(new Error(res.error || 'شروع فرآیند Codex CLI ناموفق بود.'));
-        }
-      })
-      .catch((err) => {
-        if (!settled) {
-          settled = true;
-          cleanup();
-          reject(err instanceof Error ? err : new Error(String(err)));
+            if (code !== 0 && !textBuffer.trim()) {
+              reject(new Error(`فرآیند Codex CLI با کد ${code} متوقف شد.`));
+              return;
+            }
+
+            void syncLocalWorkspaceToEditor(input.workspaceDir).finally(() => {
+              resolve({
+                text: textBuffer.trim() || 'دستورات در پوشه محلی اجرا شدند.',
+                exitCode: code,
+              });
+            });
+          }
         }
       });
+
+      if (input.signal) {
+        input.signal.addEventListener(
+          'abort',
+          () => {
+            void bridge.codex.abort(requestId);
+
+            if (!settled) {
+              settled = true;
+              cleanup();
+              resolve({ text: textBuffer.trim() || 'اجرای دستور توسط کاربر متوقف شد.', exitCode: 130 });
+            }
+          },
+          { once: true },
+        );
+      }
+
+      workbenchStore.toggleTerminal(true);
+      workbenchStore.writeToBoltTerminal(`\r\n[Codex CLI] در حال اجرا در ${input.workspaceDir}...\r\n`);
+
+      void bridge.codex
+        .runPrompt({
+          requestId,
+          workspaceDir: input.workspaceDir,
+          prompt: input.prompt,
+          model: input.model,
+          fullAuto: true,
+        })
+        .then((res) => {
+          if (!res.started && !settled) {
+            settled = true;
+            cleanup();
+            reject(new Error(res.error || 'شروع فرآیند Codex CLI ناموفق بود.'));
+          }
+        })
+        .catch((err) => {
+          if (!settled) {
+            settled = true;
+            cleanup();
+            reject(err instanceof Error ? err : new Error(String(err)));
+          }
+        });
+    })();
   });
+}
+
+export async function loginCodexDesktop(): Promise<CodexStatusInfo | null> {
+  const bridge = getDesktopBridge();
+
+  if (!bridge?.codex.login) {
+    return null;
+  }
+
+  desktopStore.set({ ...desktopStore.get(), checkingCodex: true });
+
+  try {
+    const status = await bridge.codex.login();
+    desktopStore.set({ ...desktopStore.get(), codexStatus: status, checkingCodex: false });
+
+    return status;
+  } catch {
+    desktopStore.set({ ...desktopStore.get(), checkingCodex: false });
+    return null;
+  }
+}
+
+export async function logoutCodexDesktop(): Promise<CodexStatusInfo | null> {
+  const bridge = getDesktopBridge();
+
+  if (!bridge?.codex.logout) {
+    return null;
+  }
+
+  const status = await bridge.codex.logout();
+  desktopStore.set({ ...desktopStore.get(), codexStatus: status });
+
+  return status;
+}
+
+export async function fetchWebCodexStatus(): Promise<WebCodexState> {
+  webCodexStore.set({ ...webCodexStore.get(), loading: true });
+
+  try {
+    const res = await fetch('/api/codex', { credentials: 'same-origin' });
+    const data = (await res.json()) as Partial<WebCodexState> & { error?: boolean; message?: string };
+
+    if (!res.ok) {
+      const next: WebCodexState = {
+        ...webCodexStore.get(),
+        loaded: true,
+        loading: false,
+        hintFa: data.message || 'خطا در بررسی وضعیت Codex CLI',
+      };
+      webCodexStore.set(next);
+
+      return next;
+    }
+
+    const next: WebCodexState = {
+      loaded: true,
+      loading: false,
+      installed: Boolean(data.installed),
+      version: data.version,
+      loggedIn: Boolean(data.loggedIn),
+      pendingDeviceAuth: data.pendingDeviceAuth ?? null,
+      hintFa: data.hintFa || '',
+    };
+    webCodexStore.set(next);
+
+    return next;
+  } catch {
+    const next: WebCodexState = {
+      ...webCodexStore.get(),
+      loaded: true,
+      loading: false,
+      hintFa: 'خطا در برقراری ارتباط با سرور برای بررسی وضعیت Codex CLI',
+    };
+    webCodexStore.set(next);
+
+    return next;
+  }
+}
+
+export async function startWebCodexDeviceLogin(): Promise<WebCodexState> {
+  webCodexStore.set({ ...webCodexStore.get(), loading: true });
+
+  try {
+    const res = await fetch('/api/codex', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'start_login' }),
+    });
+
+    const data = (await res.json()) as Partial<WebCodexState> & { message?: string };
+
+    if (!res.ok) {
+      const next: WebCodexState = {
+        ...webCodexStore.get(),
+        loaded: true,
+        loading: false,
+        hintFa: data.message || 'شروع ورود مرورگر به ChatGPT ناموفق بود.',
+      };
+      webCodexStore.set(next);
+
+      return next;
+    }
+
+    const next: WebCodexState = {
+      loaded: true,
+      loading: false,
+      installed: Boolean(data.installed),
+      version: data.version,
+      loggedIn: Boolean(data.loggedIn),
+      pendingDeviceAuth: data.pendingDeviceAuth ?? null,
+      hintFa: data.hintFa || '',
+    };
+    webCodexStore.set(next);
+
+    return next;
+  } catch {
+    const next: WebCodexState = {
+      ...webCodexStore.get(),
+      loaded: true,
+      loading: false,
+      hintFa: 'خطا در ارتباط با سرور هنگام دریافت لینک ورود ChatGPT.',
+    };
+    webCodexStore.set(next);
+
+    return next;
+  }
+}
+
+export async function logoutWebCodex(): Promise<WebCodexState> {
+  const res = await fetch('/api/codex', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'logout' }),
+  });
+
+  if (!res.ok) {
+    return webCodexStore.get();
+  }
+
+  const data = (await res.json()) as Partial<WebCodexState>;
+
+  const next: WebCodexState = {
+    loaded: true,
+    loading: false,
+    installed: Boolean(data.installed),
+    version: data.version,
+    loggedIn: Boolean(data.loggedIn),
+    pendingDeviceAuth: null,
+    hintFa: data.hintFa || '',
+  };
+  webCodexStore.set(next);
+
+  return next;
+}
+
+export async function executeWebCodexPromptStreaming(input: {
+  prompt: string;
+  model?: string;
+  workspaceId?: string;
+  onChunk: (fullText: string) => void;
+  signal?: AbortSignal;
+}): Promise<{ text: string; exitCode: number }> {
+  const workbenchStore = await getWorkbenchStore();
+  workbenchStore.toggleTerminal(true);
+  workbenchStore.writeToBoltTerminal('\r\n[Codex CLI] در حال پردازش با اکانت ChatGPT شما...\r\n');
+
+  const response = await fetch('/api/codex/chat', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    signal: input.signal,
+    body: JSON.stringify({
+      prompt: input.prompt,
+      model: input.model || 'codex-auto',
+      workspaceId: input.workspaceId || 'default',
+    }),
+  });
+
+  if (!response.ok || !response.body) {
+    const err = (await response.json().catch(() => ({}))) as { message?: string };
+    throw new Error(err.message || 'خطا در اجرای Codex CLI روی سرور');
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+
+  let lineBuffer = '';
+  let textBuffer = '';
+  let exitCode = 0;
+
+  while (true) {
+    const { value, done } = await reader.read();
+
+    if (done) {
+      break;
+    }
+
+    lineBuffer += decoder.decode(value, { stream: true });
+
+    const lines = lineBuffer.split(/\r?\n/);
+    lineBuffer = lines.pop() ?? '';
+
+    for (const rawLine of lines) {
+      const trimmed = rawLine.trim();
+
+      if (!trimmed) {
+        continue;
+      }
+
+      try {
+        const evt = JSON.parse(trimmed) as CodexEvent;
+
+        if (evt.type === 'chunk' && evt.text) {
+          textBuffer += (textBuffer ? '\n\n' : '') + evt.text;
+          input.onChunk(textBuffer);
+        } else if (evt.type === 'log' && evt.text) {
+          workbenchStore.writeToBoltTerminal(`${evt.text}\r\n`);
+        } else if (evt.type === 'error' && evt.text) {
+          throw new Error(evt.text);
+        } else if (evt.type === 'done') {
+          exitCode = evt.exitCode ?? 0;
+        }
+      } catch (e) {
+        if (e instanceof Error && !e.message.includes('JSON')) {
+          throw e;
+        }
+      }
+    }
+  }
+
+  return {
+    text: textBuffer.trim() || 'دستورات Codex CLI در پروژه اجرا شدند.',
+    exitCode,
+  };
 }

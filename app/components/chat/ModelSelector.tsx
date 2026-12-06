@@ -486,7 +486,7 @@ export const ModelSelector = ({
                   }
                 />
               )}
-              {provider?.name === 'CodexCLI' ? 'Codex CLI (محلی)' : provider?.name || 'انتخاب سرویس‌دهنده'}
+              {provider?.name === 'CodexCLI' ? 'Codex CLI (اکانت ChatGPT)' : provider?.name || 'انتخاب سرویس‌دهنده'}
             </div>
             <div
               className={classNames(
@@ -625,7 +625,7 @@ export const ModelSelector = ({
                         dangerouslySetInnerHTML={{
                           __html:
                             providerOption.name === 'CodexCLI'
-                              ? 'Codex CLI (محلی)'
+                              ? 'Codex CLI (اکانت ChatGPT)'
                               : (providerOption as any).highlightedName || providerOption.name,
                         }}
                       />
