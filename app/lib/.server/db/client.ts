@@ -3,6 +3,7 @@ import { Pool } from 'pg';
 import { runPhase2Migrations } from './migrations/001_phase2_init';
 import { runPhase4Migrations } from './migrations/002_phase4_project_databases';
 import { runPhase6ServerKeysMigration } from './migrations/003_phase6_server_provider_keys';
+import { runPhase7RulesSkillsMigration } from './migrations/004_phase7_rules_skills';
 import type { DbBackend, DbExecutor, DbQueryResult } from './types';
 import { hashPassword } from '~/lib/.server/auth/password';
 import { createScopedLogger } from '~/utils/logger';
@@ -175,6 +176,7 @@ export async function ensureDatabaseReady(env?: RuntimeEnv): Promise<DbBackend> 
         await runPhase2Migrations(backend);
         await runPhase4Migrations(backend);
         await runPhase6ServerKeysMigration(backend);
+        await runPhase7RulesSkillsMigration(backend);
         await seedBootstrapAdmin(backend, env);
       } else {
         // Serialize concurrent process/worker startups on fresh PostgreSQL schemas
@@ -183,6 +185,7 @@ export async function ensureDatabaseReady(env?: RuntimeEnv): Promise<DbBackend> 
           await runPhase2Migrations(tx);
           await runPhase4Migrations(tx);
           await runPhase6ServerKeysMigration(tx);
+          await runPhase7RulesSkillsMigration(tx);
           await seedBootstrapAdmin(tx, env);
         });
       }

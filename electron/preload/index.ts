@@ -46,6 +46,7 @@ const codeartDesktop = {
       prompt: string;
       model?: string;
       fullAuto?: boolean;
+      chatMode?: 'build' | 'discuss';
     }): Promise<{ started: boolean; error?: string }> => ipcRenderer.invoke('codeart:codex:run', payload),
     abort: (requestId: string): Promise<boolean> => ipcRenderer.invoke('codeart:codex:abort', requestId),
     onEvent: (
@@ -67,7 +68,12 @@ const codeartDesktop = {
       ipcRenderer.invoke('codeart:local-shell:run', payload),
     stopCommand: (processId: string) => ipcRenderer.invoke('codeart:local-shell:stop', processId),
     onEvent: (
-      callback: (event: { processId: string; type: 'stdout' | 'stderr' | 'exit'; data?: string; code?: number }) => void,
+      callback: (event: {
+        processId: string;
+        type: 'stdout' | 'stderr' | 'exit';
+        data?: string;
+        code?: number;
+      }) => void,
     ) => {
       const listener = (_event: IpcRendererEvent, data: any) => callback(data);
       ipcRenderer.on('codeart:local-shell:event', listener);

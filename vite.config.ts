@@ -3,8 +3,8 @@ import * as dotenv from 'dotenv';
 import UnoCSS from 'unocss/vite';
 import { defineConfig, type ViteDevServer } from 'vite';
 import { optimizeCssModules } from 'vite-plugin-optimize-css-modules';
-import { attachRuntimeWebSocketGateway, handlePreviewHttpRequest } from './server/runtime-gateway.mjs';
 import { browserPolyfills } from './scripts/vite/browser-polyfills.ts';
+import { attachRuntimeWebSocketGateway, handlePreviewHttpRequest } from './server/runtime-gateway.mjs';
 
 // Load environment variables without duplicate loading or console noise
 dotenv.config({ path: ['.env.local', '.env'], quiet: true });
@@ -132,6 +132,10 @@ export default defineConfig((config) => {
         'react-icons/fa',
         'react-icons/si',
         'react-icons/tb',
+        'prettier/standalone',
+        'prettier/plugins/babel',
+        'prettier/plugins/estree',
+        'prettier/plugins/typescript',
       ],
     },
     environments: {
@@ -140,6 +144,7 @@ export default defineConfig((config) => {
           // Ensure process.cwd is defined as a function for path-browserify compatibility in browser only
           'process.cwd': '() => "/"',
         },
+
         /*
          * React Router reads `build/client/.vite/manifest.json` while bundling the
          * server build. Under `@cloudflare/vite-plugin` the server build runs in

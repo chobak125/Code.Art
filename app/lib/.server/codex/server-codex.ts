@@ -393,11 +393,115 @@ export async function logoutServerCodex(ownerKey: string, env?: RuntimeEnv): Pro
   return getServerCodexStatus(ownerKey, env);
 }
 
+function terminateChildProcessTree(child: ChildProcess): void {
+  try {
+    if (process.platform === 'win32' && child.pid) {
+      spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true });
+    }
+
+    child.kill('SIGTERM');
+  } catch {
+    /* ignore */
+  }
+}
+
+const CODEX_SNAPSHOT_IGNORES = new Set(['node_modules', '.git', 'dist', 'build', '.next', '.vite', '.cache']);
+
+async function seedWorkspaceFilesIfPresent(
+  workspaceDir: string,
+  filesSnapshot?: Array<{ relativePath: string; content: string }>,
+): Promise<void> {
+  if (!Array.isArray(filesSnapshot) || filesSnapshot.length === 0) {
+    return;
+  }
+
+  const rootResolved = path.resolve(workspaceDir);
+
+  for (const entry of filesSnapshot.slice(0, 120)) {
+    const cleanRel = entry.relativePath.replace(/\\/g, '/').replace(/^\/+/, '');
+
+    if (!cleanRel || cleanRel.includes('..') || path.isAbsolute(cleanRel)) {
+      continue;
+    }
+
+    const absTarget = path.resolve(rootResolved, cleanRel);
+
+    if (!absTarget.startsWith(rootResolved + path.sep)) {
+      continue;
+    }
+
+    await fs.mkdir(path.dirname(absTarget), { recursive: true });
+    await fs.writeFile(absTarget, entry.content, 'utf8');
+  }
+}
+
+async function readWorkspaceFilesSnapshot(
+  workspaceDir: string,
+): Promise<Array<{ relativePath: string; content: string; isBinary: boolean }>> {
+  const rootResolved = path.resolve(workspaceDir);
+  const results: Array<{ relativePath: string; content: string; isBinary: boolean }> = [];
+
+  let totalBytes = 0;
+
+  async function walk(currentDir: string) {
+    if (results.length >= 250 || totalBytes >= 3 * 1024 * 1024) {
+      return;
+    }
+
+    const entries = await fs.readdir(currentDir, { withFileTypes: true }).catch(() => []);
+
+    for (const entry of entries) {
+      if (results.length >= 250 || totalBytes >= 3 * 1024 * 1024) {
+        return;
+      }
+
+      if (CODEX_SNAPSHOT_IGNORES.has(entry.name)) {
+        continue;
+      }
+
+      const absPath = path.join(currentDir, entry.name);
+      const rel = path.relative(rootResolved, absPath).replace(/\\/g, '/');
+
+      if (entry.isDirectory()) {
+        await walk(absPath);
+        continue;
+      }
+
+      if (!entry.isFile()) {
+        continue;
+      }
+
+      try {
+        const stat = await fs.stat(absPath);
+
+        if (stat.size > 512 * 1024) {
+          continue;
+        }
+
+        const rawBuf = await fs.readFile(absPath);
+        const nodeBuf = Buffer.from(rawBuf);
+        const isBinary = nodeBuf.includes(0);
+        const content = isBinary ? nodeBuf.toString('base64') : nodeBuf.toString('utf8');
+        totalBytes += content.length;
+        results.push({ relativePath: rel, content, isBinary });
+      } catch {
+        /* skip unreadable file */
+      }
+    }
+  }
+
+  await walk(rootResolved);
+
+  return results;
+}
+
 export async function createWebCodexStream(input: {
   ownerKey: string;
   workspaceId: string;
   prompt: string;
   model?: string;
+  chatMode?: 'build' | 'discuss';
+  filesSnapshot?: Array<{ relativePath: string; content: string }>;
   env?: RuntimeEnv;
   signal?: AbortSignal;
 }): Promise<ReadableStream<Uint8Array>> {
@@ -406,12 +510,17 @@ export async function createWebCodexStream(input: {
   await fs.mkdir(workspaceDir, { recursive: true });
   dockerOrchestrator.touchWorkspace(input.ownerKey, input.workspaceId);
 
+  if (input.chatMode !== 'discuss' && input.filesSnapshot?.length) {
+    await seedWorkspaceFilesIfPresent(workspaceDir, input.filesSnapshot);
+  }
+
   const runKey = `${input.ownerKey}:${input.workspaceId}:${Date.now()}`;
 
   const args = buildCodexExecArgs({
-    prompt: input.prompt,
     model: input.model,
-    fullAuto: true,
+    fullAuto: input.chatMode !== 'discuss',
+    chatMode: input.chatMode || 'build',
+    useStdin: true,
   });
 
   const encoder = new TextEncoder();
@@ -420,6 +529,23 @@ export async function createWebCodexStream(input: {
     start(controller) {
       let closed = false;
       let lineBuf = '';
+      let emittedTextChunks = 0;
+
+      const diagnosticsTail: string[] = [];
+
+      const recordDiagnostic = (msg: string) => {
+        const clean = msg.trim();
+
+        if (!clean) {
+          return;
+        }
+
+        diagnosticsTail.push(clean);
+
+        if (diagnosticsTail.length > 8) {
+          diagnosticsTail.shift();
+        }
+      };
 
       const emit = (payload: Record<string, unknown>) => {
         if (closed) {
@@ -437,9 +563,14 @@ export async function createWebCodexStream(input: {
         cwd: workspaceDir,
         env: buildSanitizedCodexEnv(codexHome),
         shell: process.platform === 'win32',
-        stdio: ['ignore', 'pipe', 'pipe'],
+        stdio: ['pipe', 'pipe', 'pipe'],
         windowsHide: true,
       });
+
+      if (child.stdin) {
+        child.stdin.write(input.prompt, 'utf8');
+        child.stdin.end();
+      }
 
       activeServerCodexRuns.set(runKey, child);
 
@@ -476,8 +607,13 @@ export async function createWebCodexStream(input: {
           }
 
           if (parsed.kind === 'text') {
+            emittedTextChunks += 1;
             emit({ type: 'chunk', text: parsed.text });
           } else {
+            if (parsed.kind === 'status' || parsed.kind === 'raw') {
+              recordDiagnostic(parsed.text);
+            }
+
             emit({ type: 'log', text: parsed.text });
           }
         }
@@ -487,6 +623,7 @@ export async function createWebCodexStream(input: {
         const text = Buffer.from(chunk).toString('utf8').trim();
 
         if (text) {
+          recordDiagnostic(text);
           emit({ type: 'log', text });
         }
       });
@@ -502,36 +639,54 @@ export async function createWebCodexStream(input: {
       });
 
       child.on('close', (code) => {
-        activeServerCodexRuns.delete(runKey);
-        invalidateCodexTelemetryCache(codexHome);
+        void (async () => {
+          activeServerCodexRuns.delete(runKey);
+          invalidateCodexTelemetryCache(codexHome);
 
-        if (lineBuf.trim()) {
-          const parsed = extractTextFromCodexJsonLine(lineBuf);
+          if (lineBuf.trim()) {
+            const parsed = extractTextFromCodexJsonLine(lineBuf);
 
-          if (parsed?.kind === 'text') {
-            emit({ type: 'chunk', text: parsed.text });
-          } else if (parsed) {
-            emit({ type: 'log', text: parsed.text });
+            if (parsed?.kind === 'text') {
+              emittedTextChunks += 1;
+              emit({ type: 'chunk', text: parsed.text });
+            } else if (parsed) {
+              if (parsed.kind === 'status' || parsed.kind === 'raw') {
+                recordDiagnostic(parsed.text);
+              }
+
+              emit({ type: 'log', text: parsed.text });
+            }
           }
-        }
 
-        emit({ type: 'done', exitCode: code ?? 0 });
+          const exitCode = code ?? 0;
 
-        if (!closed) {
-          closed = true;
-          controller.close();
-        }
+          if (exitCode !== 0 && emittedTextChunks === 0) {
+            emit({
+              type: 'error',
+              text: diagnosticsTail.join('\n') || `فرآیند Codex CLI با کد خطای ${exitCode} متوقف شد.`,
+            });
+          } else if (input.chatMode !== 'discuss' && exitCode === 0) {
+            const files = await readWorkspaceFilesSnapshot(workspaceDir);
+
+            if (files.length > 0) {
+              emit({ type: 'files', files });
+            }
+          }
+
+          emit({ type: 'done', exitCode });
+
+          if (!closed) {
+            closed = true;
+            controller.close();
+          }
+        })();
       });
 
       if (input.signal) {
         input.signal.addEventListener(
           'abort',
           () => {
-            try {
-              child.kill('SIGTERM');
-            } catch {
-              /* ignore */
-            }
+            terminateChildProcessTree(child);
           },
           { once: true },
         );
@@ -542,12 +697,7 @@ export async function createWebCodexStream(input: {
 
       if (proc) {
         activeServerCodexRuns.delete(runKey);
-
-        try {
-          proc.kill('SIGTERM');
-        } catch {
-          /* ignore */
-        }
+        terminateChildProcessTree(proc);
       }
     },
   });

@@ -7,6 +7,7 @@ import { AttachmentMenu } from './AttachmentMenu';
 import styles from './BaseChat.module.scss';
 import FilePreview from './FilePreview';
 import { McpTools } from './MCPTools';
+import { RulesSkillsModal } from './RulesSkillsModal';
 import { ScreenshotStateManager } from './ScreenshotStateManager';
 import { SendButton } from './SendButton.client';
 import { SupabaseConnection } from './SupabaseConnection';
@@ -22,6 +23,7 @@ import { isGitHubConnected } from '~/lib/stores/githubConnection';
 import { isGitLabConnected } from '~/lib/stores/gitlabConnection';
 import { useMCPStore, type ConnectorId } from '~/lib/stores/mcp';
 import { netlifyConnection } from '~/lib/stores/netlify';
+import { rulesSkillsStore } from '~/lib/stores/rulesSkills';
 import { LOCAL_PROVIDERS } from '~/lib/stores/settings';
 import { supabaseConnection } from '~/lib/stores/supabase';
 import { vercelConnection } from '~/lib/stores/vercel';
@@ -82,6 +84,14 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
   const setWebSearchEnabled = useMCPStore((state) => state.setWebSearchEnabled);
   const setConnectorEnabled = useMCPStore((state) => state.setConnectorEnabled);
   const serverTools = useMCPStore((state) => state.serverTools);
+  const rulesSkillsState = useStore(rulesSkillsStore);
+  const [isRulesModalOpen, setIsRulesModalOpen] = React.useState(false);
+
+  const activeRulesCount = rulesSkillsState.items.filter(
+    (item) =>
+      item.enabled && (item.scope === 'account' || (item.projectId || 'default') === rulesSkillsState.activeProjectId),
+  ).length;
+
   const supabaseConnectionState = useStore(supabaseConnection);
   const supabaseConnected = !!supabaseConnectionState.isConnected;
   const githubConnected = useStore(isGitHubConnected);
@@ -340,9 +350,9 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
         <ClientOnly>
           {() => (
             <SendButton
-              show={props.input.length > 0 || props.isStreaming || props.uploadedFiles.length > 0}
+              show={props.input.length > 0 || Boolean(props.isStreaming) || props.uploadedFiles.length > 0}
               isStreaming={props.isStreaming}
-              disabled={!props.providerList || props.providerList.length === 0}
+              disabled={!props.isStreaming && (!props.providerList || props.providerList.length === 0)}
               onClick={(event) => {
                 if (props.isStreaming) {
                   props.handleStop?.();
@@ -479,6 +489,33 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
               disabled={props.isStreaming}
             />
             <IconButton
+              title="قوانین (Rules) و مهارت‌ها (Skills)"
+              className={classNames('transition-all flex items-center gap-1', {
+                'bg-purple-500/15 text-purple-400 border border-purple-500/30': activeRulesCount > 0,
+                'bg-bolt-elements-item-backgroundDefault text-bolt-elements-item-contentDefault hover:text-purple-400':
+                  activeRulesCount === 0,
+              })}
+              onClick={() => setIsRulesModalOpen(true)}
+            >
+              <div className="i-ph:book-bookmark text-lg" />
+              <span className="text-xs">
+                قوانین و مهارت‌ها{activeRulesCount > 0 ? ` (${activeRulesCount.toLocaleString('fa-IR')})` : ''}
+              </span>
+            </IconButton>
+            <RulesSkillsModal
+              open={isRulesModalOpen}
+              onOpenChange={setIsRulesModalOpen}
+              activeProvider={props.provider?.name}
+              activeModel={props.model}
+              projectId={rulesSkillsState.activeProjectId}
+              onInsertSkillCommand={(slug) => {
+                const prefix = props.input.trim() ? `${props.input.trimEnd()} /${slug} ` : `/${slug} `;
+                props.handleInputChange?.({
+                  target: { value: prefix },
+                } as React.ChangeEvent<HTMLTextAreaElement>);
+              }}
+            />
+            <IconButton
               title="دیتابیس داخلی پروژه (PostgreSQL)"
               className="transition-all flex items-center gap-1 bg-bolt-elements-item-backgroundDefault text-bolt-elements-item-contentDefault hover:text-emerald-500"
               onClick={() => document.dispatchEvent(new CustomEvent('open-project-db-modal'))}
@@ -505,6 +542,17 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
                 <span />
               )}
             </IconButton>
+            {props.isStreaming && (
+              <button
+                type="button"
+                onClick={() => props.handleStop?.()}
+                title="توقف فوری فرآیند در حال اجرا"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium bg-red-500/15 text-red-400 border border-red-500/40 hover:bg-red-500/25 transition-colors"
+              >
+                <span className="i-ph:stop-circle-bold text-sm" />
+                <span>توقف</span>
+              </button>
+            )}
           </div>
           <ExpoQrModal open={props.qrModalOpen} onClose={() => props.setQrModalOpen(false)} />
         </div>

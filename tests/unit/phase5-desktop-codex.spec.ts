@@ -85,16 +85,37 @@ describe('Phase 5 CodeArt Desktop Electron & Codex CLI Integration', () => {
     const args = buildCodexExecArgs({ prompt: 'Build a counter', model: 'gpt-5.3-codex', fullAuto: true });
     expect(args).toEqual([
       'exec',
-      '--skip-git-repo',
+      '--skip-git-repo-check',
       '--json',
       '--model',
       'gpt-5.3-codex',
-      '--full-auto',
+      '-s',
+      'workspace-write',
+      '-c',
+      'approval_policy=never',
       'Build a counter',
     ]);
 
+    const discussStdinArgs = buildCodexExecArgs({
+      model: 'gpt-5.6-luna',
+      chatMode: 'discuss',
+      useStdin: true,
+    });
+    expect(discussStdinArgs).toEqual([
+      'exec',
+      '--skip-git-repo-check',
+      '--json',
+      '--model',
+      'gpt-5.6-luna',
+      '-s',
+      'read-only',
+      '-c',
+      'approval_policy=never',
+      '-',
+    ]);
+
     const autoArgs = buildCodexExecArgs({ prompt: 'Fix test', model: 'codex-auto', fullAuto: false });
-    expect(autoArgs).toEqual(['exec', '--skip-git-repo', '--json', 'Fix test']);
+    expect(autoArgs).toEqual(['exec', '--skip-git-repo-check', '--json', 'Fix test']);
 
     expect(
       extractTextFromCodexJsonLine(
@@ -216,7 +237,8 @@ describe('Phase 5 CodeArt Desktop Electron & Codex CLI Integration', () => {
     expect(res.exitCode).toBe(0);
     expect(res.text).toContain('کد در پروژه محلی ایجاد شد.');
     expect(chunks.at(-1)).toContain('کد در پروژه محلی ایجاد شد.');
-    expect(mockToggleTerminal).toHaveBeenCalledWith(true);
+    expect(mockToggleTerminal).not.toHaveBeenCalled();
+    expect(mockWriteToBoltTerminal).toHaveBeenCalled();
     expect(mockFilesSetKey).toHaveBeenCalledWith(
       expect.stringContaining('README.md'),
       expect.objectContaining({ type: 'file', content: '# Demo' }),

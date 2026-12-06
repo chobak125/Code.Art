@@ -38,6 +38,7 @@ import { executeTextUtility, getPluginToolName, isSupportedAdapter } from '~/lib
 import { pluginDatabase } from '~/lib/plugins/database';
 import type { PluginManifest } from '~/lib/plugins/schema';
 import { pluginManifestSchema } from '~/lib/plugins/schema';
+import { compileRulesAndSkillsPrompt } from '~/lib/rules-skills/types';
 import { callProjectMcpTool, PROJECT_TOOL_NAMES } from '~/lib/runtime/projectMcp';
 import { authStore, getApiBaseUrl, getClientHeaders, refreshAuthSession } from '~/lib/stores/auth';
 import { chatStore } from '~/lib/stores/chat';
@@ -45,6 +46,7 @@ import { logStore } from '~/lib/stores/logs';
 import { useMCPStore } from '~/lib/stores/mcp';
 import { usePluginStore } from '~/lib/stores/plugins';
 import { projectDbStore, refreshProjectDbStatus } from '~/lib/stores/projectDb';
+import { fetchRulesAndSkills, rulesSkillsStore, setRulesActiveProjectId } from '~/lib/stores/rulesSkills';
 import { streamingState } from '~/lib/stores/streaming';
 import { workbenchStore } from '~/lib/stores/workbench';
 import type { LlmErrorAlertType } from '~/types/actions';
@@ -101,11 +103,20 @@ const processSampledMessages = createSampler(
     initialMessages: UIMessage[];
     isLoading: boolean;
     isPreparingProject: boolean;
-    parseMessages: (messages: UIMessage[], isLoading: boolean) => void;
+    allowCodeActions?: boolean;
+    parseMessages: (messages: UIMessage[], isLoading: boolean, allowCodeActions?: boolean) => void;
     storeMessageHistory: (messages: UIMessage[], isStreaming?: boolean) => Promise<void>;
   }) => {
-    const { messages, initialMessages, isLoading, isPreparingProject, parseMessages, storeMessageHistory } = options;
-    parseMessages(messages, isLoading);
+    const {
+      messages,
+      initialMessages,
+      isLoading,
+      isPreparingProject,
+      allowCodeActions = true,
+      parseMessages,
+      storeMessageHistory,
+    } = options;
+    parseMessages(messages, isLoading, allowCodeActions);
 
     if (messages.length > initialMessages.length) {
       storeMessageHistory(messages, isLoading || isPreparingProject).catch((error) => toast.error(error.message));
@@ -153,7 +164,10 @@ export const ChatImpl = memo(
     }, []);
 
     useEffect(() => {
-      void refreshProjectDbStatus(activeChatId || 'default');
+      const pid = activeChatId || 'default';
+      void refreshProjectDbStatus(pid);
+      setRulesActiveProjectId(pid);
+      void fetchRulesAndSkills(pid);
     }, [activeChatId]);
 
     const { activeProviders, promptId, autoSelectTemplate, contextOptimizationEnabled } = useSettings();
@@ -213,6 +227,8 @@ export const ChatImpl = memo(
       apiKeys,
       files,
       promptId,
+      projectId: activeChatId || 'default',
+      rulesSkills: rulesSkillsStore.get().items,
       contextOptimization: contextOptimizationEnabled,
       chatMode,
       agentMode,
@@ -246,6 +262,8 @@ export const ChatImpl = memo(
       apiKeys,
       files,
       promptId,
+      projectId: activeChatId || 'default',
+      rulesSkills: rulesSkillsStore.get().items,
       contextOptimization: contextOptimizationEnabled,
       chatMode,
       agentMode,
@@ -295,7 +313,11 @@ export const ChatImpl = memo(
          * server received no chatMode at all and answered with discussPrompt()
          * instead of the build prompt, so no artifacts were ever produced.
          */
-        body: () => bodyRef.current,
+        body: () => ({
+          ...bodyRef.current,
+          projectId: activeChatId || 'default',
+          rulesSkills: rulesSkillsStore.get().items,
+        }),
       }),
 
       /*
@@ -773,10 +795,11 @@ export const ChatImpl = memo(
         initialMessages,
         isLoading,
         isPreparingProject: fakeLoading,
+        allowCodeActions: chatMode === 'build',
         parseMessages,
         storeMessageHistory,
       });
-    }, [messages, isLoading, fakeLoading, parseMessages]);
+    }, [messages, isLoading, fakeLoading, chatMode, parseMessages]);
 
     const scrollTextArea = () => {
       const textarea = textareaRef.current;
@@ -789,6 +812,7 @@ export const ChatImpl = memo(
     const abort = () => {
       codexAbortRef.current?.abort();
       codexAbortRef.current = null;
+      setFakeLoading(false);
       stop();
       chatStore.setKey('aborted', true);
       workbenchStore.abortAllActions();
@@ -1013,7 +1037,10 @@ export const ChatImpl = memo(
           }
 
           runAnimation();
-          workbenchStore.showWorkbench.set(true);
+
+          if (chatMode !== 'discuss') {
+            workbenchStore.showWorkbench.set(true);
+          }
 
           const userMsgId = `codex-u-${Date.now()}`;
           const assistantMsgId = `codex-a-${Date.now() + 1}`;
@@ -1045,7 +1072,8 @@ export const ChatImpl = memo(
             const result = await executeWebCodexPromptStreaming({
               prompt: messageContent,
               model,
-              workspaceId: 'default',
+              workspaceId: chatId.get() || 'default',
+              chatMode,
               signal: abortController.signal,
               onChunk: (fullText) => {
                 setMessages(
@@ -1143,7 +1171,10 @@ export const ChatImpl = memo(
         }
 
         runAnimation();
-        workbenchStore.showWorkbench.set(true);
+
+        if (chatMode !== 'discuss') {
+          workbenchStore.showWorkbench.set(true);
+        }
 
         const userMsgId = `codex-u-${Date.now()}`;
         const assistantMsgId = `codex-a-${Date.now() + 1}`;
@@ -1168,10 +1199,26 @@ export const ChatImpl = memo(
         setMessages(baseMessages);
 
         try {
+          const desktopRules = compileRulesAndSkillsPrompt({
+            items: rulesSkillsStore.get().items,
+            projectId: activeChatId || 'default',
+            userMessage: messageContent,
+          });
+          const desktopPrompt = [
+            chatMode === 'discuss'
+              ? '[MODE: DISCUSS ONLY — Answer thoughtfully in Persian without editing project files.]'
+              : '[MODE: BUILD — Implement files cleanly inside the workspace directory and summarize in Persian.]',
+            desktopRules,
+            messageContent,
+          ]
+            .filter(Boolean)
+            .join('\n\n');
+
           const result = await executeCodexPromptStreaming({
-            prompt: messageContent,
+            prompt: desktopPrompt,
             model,
             workspaceDir: targetDir,
+            chatMode,
             signal: abortController.signal,
             onChunk: (fullText) => {
               setMessages(

@@ -59,6 +59,8 @@ export default [
   { file: 'routes/api.models.ts', path: '/api/models' },
   { file: 'routes/api.models.$provider.ts', path: '/api/models/:provider' },
   { file: 'routes/api.projects.ts', path: '/api/projects' },
+  { file: 'routes/api.rules-skills.ts', path: '/api/rules-skills' },
+  { file: 'routes/api.rules-skills.generate.ts', path: '/api/rules-skills/generate' },
   { file: 'routes/api.project-db.ts', path: '/api/project-db' },
   { file: 'routes/api.project-db.tables.ts', path: '/api/project-db/tables' },
   { file: 'routes/api.project-db.query.ts', path: '/api/project-db/query' },

@@ -58,10 +58,11 @@ export interface LocalFileEntry {
 
 export interface CodexEvent {
   requestId?: string;
-  type: 'chunk' | 'log' | 'error' | 'done' | 'usage';
+  type: 'chunk' | 'log' | 'error' | 'done' | 'usage' | 'files';
   text?: string;
   exitCode?: number;
   usage?: CodexUsagePayload;
+  files?: LocalFileEntry[];
 }
 
 export interface CodeArtDesktopBridge {
@@ -90,6 +91,7 @@ export interface CodeArtDesktopBridge {
       prompt: string;
       model?: string;
       fullAuto?: boolean;
+      chatMode?: 'build' | 'discuss';
     }) => Promise<{ started: boolean; error?: string }>;
     abort: (requestId: string) => Promise<boolean>;
     onEvent: (callback: (event: CodexEvent) => void) => () => void;
@@ -419,6 +421,45 @@ export async function selectLocalProjectFolder(): Promise<string | null> {
   return chosen;
 }
 
+async function applyEntriesToEditorAndWebContainer(entries: LocalFileEntry[]): Promise<number> {
+  if (entries.length === 0) {
+    return 0;
+  }
+
+  const workbenchStore = await getWorkbenchStore();
+  const { webcontainer } = await import('~/lib/webcontainer');
+  const wc = await webcontainer.catch(() => null);
+  const createdDirs = new Set<string>();
+
+  for (const item of entries) {
+    const cleanRel = item.relativePath.replace(/\\/g, '/').replace(/^\/+/, '');
+    const fullPath = `${WORK_DIR}/${cleanRel}`;
+
+    workbenchStore.files.setKey(fullPath, {
+      type: 'file',
+      content: item.content,
+      isBinary: item.isBinary,
+      isLocked: false,
+    });
+
+    if (wc && !item.isBinary) {
+      const parts = cleanRel.split('/');
+      parts.pop();
+
+      const parentDir = parts.join('/');
+
+      if (parentDir && !createdDirs.has(parentDir)) {
+        await wc.fs.mkdir(parentDir, { recursive: true }).catch(() => undefined);
+        createdDirs.add(parentDir);
+      }
+
+      await wc.fs.writeFile(cleanRel, item.content).catch(() => undefined);
+    }
+  }
+
+  return entries.length;
+}
+
 export async function syncLocalWorkspaceToEditor(dir?: string): Promise<number> {
   const bridge = getDesktopBridge();
   const targetDir = dir || desktopStore.get().localWorkspaceDir;
@@ -428,19 +469,8 @@ export async function syncLocalWorkspaceToEditor(dir?: string): Promise<number> 
   }
 
   const snapshot = await bridge.codex.readSnapshot(targetDir);
-  const workbenchStore = await getWorkbenchStore();
 
-  for (const item of snapshot) {
-    const fullPath = `${WORK_DIR}/${item.relativePath}`;
-    workbenchStore.files.setKey(fullPath, {
-      type: 'file',
-      content: item.content,
-      isBinary: item.isBinary,
-      isLocked: false,
-    });
-  }
-
-  return snapshot.length;
+  return applyEntriesToEditorAndWebContainer(snapshot);
 }
 
 function isLocalSecretFile(relativePath: string): boolean {
@@ -493,6 +523,7 @@ export async function executeCodexPromptStreaming(input: {
   prompt: string;
   model?: string;
   workspaceDir: string;
+  chatMode?: 'build' | 'discuss';
   onChunk: (fullText: string) => void;
   onLog?: (line: string) => void;
   signal?: AbortSignal;
@@ -568,7 +599,6 @@ export async function executeCodexPromptStreaming(input: {
         );
       }
 
-      workbenchStore.toggleTerminal(true);
       workbenchStore.writeToBoltTerminal(`\r\n[Codex CLI] در حال اجرا در ${input.workspaceDir}...\r\n`);
 
       void bridge.codex
@@ -577,7 +607,8 @@ export async function executeCodexPromptStreaming(input: {
           workspaceDir: input.workspaceDir,
           prompt: input.prompt,
           model: input.model,
-          fullAuto: true,
+          fullAuto: input.chatMode !== 'discuss',
+          chatMode: input.chatMode || 'build',
         })
         .then((res) => {
           if (!res.started && !settled) {
@@ -768,25 +799,61 @@ export async function executeWebCodexPromptStreaming(input: {
   prompt: string;
   model?: string;
   workspaceId?: string;
+  chatMode?: 'build' | 'discuss';
   onChunk: (fullText: string) => void;
   onUsage?: (usage: CodexUsagePayload) => void;
   signal?: AbortSignal;
 }): Promise<{ text: string; exitCode: number; usage?: CodexUsagePayload }> {
   const workbenchStore = await getWorkbenchStore();
-  workbenchStore.toggleTerminal(true);
   workbenchStore.writeToBoltTerminal('\r\n[Codex CLI] در حال پردازش با اکانت ChatGPT شما...\r\n');
 
-  const response = await fetch('/api/codex/chat', {
-    method: 'POST',
-    credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json' },
-    signal: input.signal,
-    body: JSON.stringify({
-      prompt: input.prompt,
-      model: input.model || 'codex-auto',
-      workspaceId: input.workspaceId || 'default',
-    }),
-  });
+  const filesSnapshot: Array<{ relativePath: string; content: string }> = [];
+
+  if (input.chatMode !== 'discuss') {
+    const fileMap = workbenchStore.files.get();
+
+    for (const [fullPath, dirent] of Object.entries(fileMap)) {
+      if (!dirent || dirent.type !== 'file' || dirent.isBinary || !dirent.content) {
+        continue;
+      }
+
+      const rel = fullPath.startsWith(`${WORK_DIR}/`)
+        ? fullPath.slice(WORK_DIR.length + 1)
+        : fullPath.replace(/^\/+/, '');
+
+      if (!rel || rel.startsWith('node_modules/') || filesSnapshot.length >= 100) {
+        continue;
+      }
+
+      if (dirent.content.length <= 200_000) {
+        filesSnapshot.push({ relativePath: rel, content: dirent.content });
+      }
+    }
+  }
+
+  let response: Response;
+
+  try {
+    response = await fetch('/api/codex/chat', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      signal: input.signal,
+      body: JSON.stringify({
+        prompt: input.prompt,
+        model: input.model || 'codex-auto',
+        workspaceId: input.workspaceId || 'default',
+        chatMode: input.chatMode || 'build',
+        filesSnapshot: filesSnapshot.length > 0 ? filesSnapshot : undefined,
+      }),
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      return { text: 'اجرای Codex CLI توسط کاربر متوقف شد.', exitCode: 130 };
+    }
+
+    throw err;
+  }
 
   if (!response.ok || !response.body) {
     const err = (await response.json().catch(() => ({}))) as { message?: string };
@@ -799,6 +866,7 @@ export async function executeWebCodexPromptStreaming(input: {
   let lineBuffer = '';
   let textBuffer = '';
   let exitCode = 0;
+  let syncedCount = 0;
   let lastUsage: CodexUsagePayload | undefined;
 
   try {
@@ -830,6 +898,8 @@ export async function executeWebCodexPromptStreaming(input: {
           } else if (evt.type === 'usage' && evt.usage) {
             lastUsage = evt.usage;
             input.onUsage?.(evt.usage);
+          } else if (evt.type === 'files' && Array.isArray(evt.files)) {
+            syncedCount = await applyEntriesToEditorAndWebContainer(evt.files);
           } else if (evt.type === 'log' && evt.text) {
             workbenchStore.writeToBoltTerminal(`${evt.text}\r\n`);
           } else if (evt.type === 'error' && evt.text) {
@@ -844,12 +914,34 @@ export async function executeWebCodexPromptStreaming(input: {
         }
       }
     }
+  } catch (err) {
+    if ((err instanceof DOMException && err.name === 'AbortError') || input.signal?.aborted) {
+      return {
+        text: textBuffer.trim()
+          ? `${textBuffer.trim()}\n\n[توسط کاربر متوقف شد]`
+          : 'اجرای Codex CLI توسط کاربر متوقف شد.',
+        exitCode: 130,
+        usage: lastUsage,
+      };
+    }
+
+    throw err;
   } finally {
     void fetchWebCodexStatus();
   }
 
+  if (exitCode !== 0 && !textBuffer.trim()) {
+    throw new Error(`اجرای Codex CLI با کد خطای ${exitCode} متوقف شد.`);
+  }
+
+  if (!textBuffer.trim() && syncedCount === 0) {
+    throw new Error('پاسخی از Codex CLI دریافت نشد. لطفاً مدل یا وضعیت اتصال ChatGPT را بررسی کنید.');
+  }
+
   return {
-    text: textBuffer.trim() || 'دستورات Codex CLI در پروژه اجرا شدند.',
+    text:
+      textBuffer.trim() ||
+      `تغییرات Codex CLI با موفقیت روی ${syncedCount.toLocaleString('fa-IR')} فایل پروژه اعمال شد.`,
     exitCode,
     usage: lastUsage,
   };

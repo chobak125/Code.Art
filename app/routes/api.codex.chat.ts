@@ -3,12 +3,25 @@ import { z } from 'zod';
 import { readJsonBody } from '~/lib/.server/api/read-body';
 import { createWebCodexStream, getServerCodexStatus } from '~/lib/.server/codex/server-codex';
 import type { RuntimeEnv } from '~/lib/.server/db/client';
+import { listRulesAndSkills } from '~/lib/.server/rules-skills/store';
 import { resolveWorkspaceOwner } from '~/lib/.server/runtime/workspace-auth';
+import { compileRulesAndSkillsPrompt, type RuleSkillItem } from '~/lib/rules-skills/types';
 
 const codexChatSchema = z.object({
-  prompt: z.string().trim().min(1).max(100_000),
+  prompt: z.string().trim().min(1).max(200_000),
   model: z.string().trim().max(120).optional().default('codex-auto'),
   workspaceId: z.string().trim().min(1).max(80).optional().default('default'),
+  chatMode: z.enum(['build', 'discuss']).optional().default('build'),
+  projectId: z.string().max(120).optional(),
+  filesSnapshot: z
+    .array(
+      z.object({
+        relativePath: z.string().min(1).max(400),
+        content: z.string().max(400_000),
+      }),
+    )
+    .max(120)
+    .optional(),
 });
 
 export async function action({ request, context }: ActionFunctionArgs) {
@@ -36,7 +49,7 @@ export async function action({ request, context }: ActionFunctionArgs) {
   let parsedBody: z.infer<typeof codexChatSchema>;
 
   try {
-    const raw = await readJsonBody(request, { maxBytes: 256 * 1024 });
+    const raw = await readJsonBody(request, { maxBytes: 4 * 1024 * 1024 });
     const parsed = codexChatSchema.safeParse(raw);
 
     if (!parsed.success) {
@@ -51,11 +64,30 @@ export async function action({ request, context }: ActionFunctionArgs) {
     );
   }
 
+  const rulesProjectId = parsedBody.projectId?.trim() || parsedBody.workspaceId || 'default';
+
+  const storedRules = await listRulesAndSkills(owner.ownerKey, rulesProjectId, env).catch(() => [] as RuleSkillItem[]);
+
+  const compiledRulesPrompt = compileRulesAndSkillsPrompt({
+    items: storedRules,
+    projectId: rulesProjectId,
+    userMessage: parsedBody.prompt,
+  });
+
+  const modeDirective =
+    parsedBody.chatMode === 'discuss'
+      ? '[MODE: DISCUSS ONLY — Answer thoughtfully and clearly in Persian (unless English is requested) without modifying project files.]'
+      : '[MODE: BUILD — Write clean, complete production files directly in the current workspace directory and summarize changes clearly in Persian.]';
+
+  const fullPrompt = [modeDirective, compiledRulesPrompt, parsedBody.prompt].filter(Boolean).join('\n\n');
+
   const stream = await createWebCodexStream({
     ownerKey: owner.ownerKey,
     workspaceId: parsedBody.workspaceId,
-    prompt: parsedBody.prompt,
+    prompt: fullPrompt,
     model: parsedBody.model,
+    chatMode: parsedBody.chatMode,
+    filesSnapshot: parsedBody.filesSnapshot,
     env,
     signal: request.signal,
   });

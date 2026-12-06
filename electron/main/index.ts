@@ -2,10 +2,12 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { createRequestHandler, RouterContextProvider } from 'react-router';
 import electron, { app, BrowserWindow, dialog, ipcMain, protocol, session } from 'electron';
 import log from 'electron-log';
+import { createRequestHandler, RouterContextProvider } from 'react-router';
 import * as pkg from '../../package.json';
+import { setupMenu } from './ui/menu';
+import { createWindow } from './ui/window';
 import { setupAutoUpdater } from './utils/auto-update';
 import {
   abortCodexExec,
@@ -17,14 +19,12 @@ import {
   spawnCodexExec,
 } from './utils/codex-bridge';
 import { isDev, DEFAULT_PORT } from './utils/constants';
-import { initViteServer, viteServer } from './utils/vite-server';
-import { setupMenu } from './ui/menu';
-import { createWindow } from './ui/window';
 import { initCookies, storeCookies } from './utils/cookie';
-import { loadServerBuild, serveAsset } from './utils/serve';
 import { reloadOnChange } from './utils/reload';
 import { readLocalApiKeys, readVaultSecret, saveLocalApiKeys, saveVaultSecret } from './utils/safe-vault';
+import { loadServerBuild, serveAsset } from './utils/serve';
 import { store } from './utils/store';
+import { initViteServer, viteServer } from './utils/vite-server';
 
 Object.assign(console, log.functions);
 app.setName('CodeArt');
@@ -64,7 +64,7 @@ process.on('unhandledRejection', async (error) => {
 })();
 
 declare global {
-  // eslint-disable-next-line no-var, @typescript-eslint/naming-convention
+  // eslint-disable-next-line @typescript-eslint/naming-convention
   var __electron__: typeof electron;
 }
 
@@ -86,20 +86,17 @@ function registerDesktopIpcHandlers(getMainWindow: () => BrowserWindow | null) {
     return { serverUrl, token };
   });
 
-  ipcMain.handle(
-    'codeart:vault:save-auth',
-    (_event, payload: { serverUrl?: string; token?: string | null }) => {
-      if (typeof payload?.serverUrl === 'string') {
-        store.set('desktop:serverUrl', payload.serverUrl.trim());
-      }
+  ipcMain.handle('codeart:vault:save-auth', (_event, payload: { serverUrl?: string; token?: string | null }) => {
+    if (typeof payload?.serverUrl === 'string') {
+      store.set('desktop:serverUrl', payload.serverUrl.trim());
+    }
 
-      if (payload?.token !== undefined) {
-        saveVaultSecret('desktopToken', payload.token);
-      }
+    if (payload?.token !== undefined) {
+      saveVaultSecret('desktopToken', payload.token);
+    }
 
-      return true;
-    },
-  );
+    return true;
+  });
 
   ipcMain.handle('codeart:codex:status', async () => {
     return checkCodexCliStatus(process.env);
@@ -129,6 +126,7 @@ function registerDesktopIpcHandlers(getMainWindow: () => BrowserWindow | null) {
 
   ipcMain.handle('codeart:codex:select-workspace-dir', async () => {
     const win = getMainWindow();
+
     const res = win
       ? await dialog.showOpenDialog(win, {
           title: 'انتخاب پوشه پروژه محلی در CodeArt',
@@ -157,13 +155,10 @@ function registerDesktopIpcHandlers(getMainWindow: () => BrowserWindow | null) {
     return readLocalWorkspaceSnapshot(dir, 250);
   });
 
-  ipcMain.handle(
-    'codeart:codex:read-file',
-    async (_event, payload: { workspaceDir: string; relativePath: string }) => {
-      const target = resolveSafeLocalPath(payload.workspaceDir, payload.relativePath);
-      return fs.readFile(target, 'utf8');
-    },
-  );
+  ipcMain.handle('codeart:codex:read-file', async (_event, payload: { workspaceDir: string; relativePath: string }) => {
+    const target = resolveSafeLocalPath(payload.workspaceDir, payload.relativePath);
+    return fs.readFile(target, 'utf8');
+  });
 
   ipcMain.handle(
     'codeart:codex:write-file',
@@ -180,7 +175,14 @@ function registerDesktopIpcHandlers(getMainWindow: () => BrowserWindow | null) {
     'codeart:codex:run',
     (
       _event,
-      payload: { requestId: string; workspaceDir: string; prompt: string; model?: string; fullAuto?: boolean },
+      payload: {
+        requestId: string;
+        workspaceDir: string;
+        prompt: string;
+        model?: string;
+        fullAuto?: boolean;
+        chatMode?: 'build' | 'discuss';
+      },
     ) => {
       if (!payload?.workspaceDir || !payload?.prompt) {
         return { started: false, error: 'مسیر پروژه محلی یا متن دستور نامعتبر است.' };
@@ -192,6 +194,7 @@ function registerDesktopIpcHandlers(getMainWindow: () => BrowserWindow | null) {
         prompt: payload.prompt,
         model: payload.model,
         fullAuto: payload.fullAuto,
+        chatMode: payload.chatMode,
         onEvent: (evt) => {
           const win = getMainWindow();
 
@@ -343,10 +346,7 @@ async function proxyDesktopRemoteApiRequest(req: Request, targetUrl: string, tok
   session.defaultSession.webRequest.onBeforeSendHeaders((details, callback) => {
     const remote = getConfiguredRemoteServer();
 
-    if (
-      remote &&
-      (details.url.startsWith(`${remote.origin}/`) || details.url.startsWith(`${remote.wsOrigin}/`))
-    ) {
+    if (remote && (details.url.startsWith(`${remote.origin}/`) || details.url.startsWith(`${remote.wsOrigin}/`))) {
       const requestHeaders = { ...details.requestHeaders };
       requestHeaders['X-CodeArt-Client'] = 'electron';
 
@@ -355,6 +355,7 @@ async function proxyDesktopRemoteApiRequest(req: Request, targetUrl: string, tok
       }
 
       callback({ requestHeaders });
+
       return;
     }
 
@@ -366,6 +367,7 @@ async function proxyDesktopRemoteApiRequest(req: Request, targetUrl: string, tok
   protocol.handle('http', async (req) => {
     try {
       const url = new URL(req.url);
+
       const isLocalDesktopOrigin =
         (url.hostname === 'localhost' || url.hostname === '127.0.0.1') && url.port === `${DEFAULT_PORT}`;
 
@@ -373,11 +375,7 @@ async function proxyDesktopRemoteApiRequest(req: Request, targetUrl: string, tok
         const remote = getConfiguredRemoteServer();
 
         if (remote) {
-          return await proxyDesktopRemoteApiRequest(
-            req,
-            `${remote.origin}${url.pathname}${url.search}`,
-            remote.token,
-          );
+          return await proxyDesktopRemoteApiRequest(req, `${remote.origin}${url.pathname}${url.search}`, remote.token);
         }
       }
     } catch {
@@ -414,6 +412,7 @@ async function proxyDesktopRemoteApiRequest(req: Request, targetUrl: string, tok
       const handler = createRequestHandler(serverBuild);
       const routerCtx = new RouterContextProvider();
       Object.assign(routerCtx, { cloudflare: { env: process.env }, clientAddress: '127.0.0.1' });
+
       const result = await handler(req, routerCtx);
 
       return result;
@@ -455,13 +454,12 @@ async function proxyDesktopRemoteApiRequest(req: Request, targetUrl: string, tok
   });
 
   return win;
-})()
-  .then((win) => {
-    ipcMain.handle('ipcTest', (event, ...args) => console.log('ipc: renderer -> main', { event, ...args }));
-    setupMenu(win);
+})().then((win) => {
+  ipcMain.handle('ipcTest', (event, ...args) => console.log('ipc: renderer -> main', { event, ...args }));
+  setupMenu(win);
 
-    return win;
-  });
+  return win;
+});
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') {

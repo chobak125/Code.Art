@@ -29,12 +29,14 @@ import { getWebResearchInstructions } from '~/lib/.server/llm/prompt-web-tools';
 import { getFilePaths, selectContext } from '~/lib/.server/llm/select-context';
 import { streamText, type StreamingOptions } from '~/lib/.server/llm/stream-text';
 import { extractPropertiesFromMessage } from '~/lib/.server/llm/utils';
+import { listRulesAndSkills } from '~/lib/.server/rules-skills/store';
 import { estimateMessageUsdCost } from '~/lib/billing/cost-format';
 import { getAgentLoopInstructions, getAgentLoopProgress } from '~/lib/common/agentLoop';
 import { CONTINUE_PROMPT } from '~/lib/common/prompts/prompts';
 import { getStarterBuildProgress } from '~/lib/common/starterBuild';
 import { createMessage, getMessageText } from '~/lib/persistence/messageMigration';
 import { getPluginToolDescriptions, getPluginTools } from '~/lib/plugins/adapters';
+import { compileRulesAndSkillsPrompt, type RuleSkillItem } from '~/lib/rules-skills/types';
 import { getProjectToolNames, projectToolDefinitions } from '~/lib/runtime/projectMcp.shared';
 import { withSecurity } from '~/lib/security';
 import { MCPService } from '~/lib/services/mcpService';
@@ -163,12 +165,15 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
             /<boltArtifact\b[^>]*\bid=["']imported-files["']/i.test(getMessageText(message)),
         );
 
-        const processedMessages = await mcpService.processToolInvocations(messages, writer, {
-          browserUseCloudEnabled: connectorEnabled?.browserUseCloud === true,
-          disabledTools: Object.entries(body.toolEnabled ?? {})
-            .filter(([, enabled]) => !enabled)
-            .map(([toolName]) => toolName),
-        });
+        const processedMessages =
+          chatMode === 'build'
+            ? await mcpService.processToolInvocations(messages, writer, {
+                browserUseCloudEnabled: connectorEnabled?.browserUseCloud === true,
+                disabledTools: Object.entries(body.toolEnabled ?? {})
+                  .filter(([, enabled]) => !enabled)
+                  .map(([toolName]) => toolName),
+              })
+            : messages;
 
         if (processedMessages.length > 3) {
           messageSliceId = processedMessages.length - 3;
@@ -296,14 +301,17 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
           // logger.debug('Code Files Selected');
         }
 
-        const mcpTools = mcpService.getToolsWithoutExecute({
-          disabledServers: connectorEnabled?.browserUseCloud === true ? [] : ['browser-use-cloud'],
-          disabledTools: Object.entries(body.toolEnabled ?? {})
-            .filter(([, enabled]) => !enabled)
-            .map(([toolName]) => toolName),
-        });
+        const mcpTools =
+          chatMode === 'build'
+            ? mcpService.getToolsWithoutExecute({
+                disabledServers: connectorEnabled?.browserUseCloud === true ? [] : ['browser-use-cloud'],
+                disabledTools: Object.entries(body.toolEnabled ?? {})
+                  .filter(([, enabled]) => !enabled)
+                  .map(([toolName]) => toolName),
+              })
+            : {};
 
-        const enabledPlugins = body.plugins ?? [];
+        const enabledPlugins = chatMode === 'build' ? (body.plugins ?? []) : [];
 
         const pluginTools = getPluginTools(
           enabledPlugins,
@@ -378,6 +386,22 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
         const mapStreamError = (error: unknown) =>
           toSafeStreamErrorMessage(recoveringAgent ? recovery.getError(error) : error);
 
+        const rulesProjectId =
+          typeof body.projectId === 'string' && body.projectId.trim() ? body.projectId.trim() : 'default';
+
+        const ownerRulesKey = guard.userId || 'local';
+
+        const storedRulesSkills = await listRulesAndSkills(ownerRulesKey, rulesProjectId, serverEnv as any).catch(
+          () => [] as RuleSkillItem[],
+        );
+        const mergedRulesSkills =
+          storedRulesSkills.length > 0 ? storedRulesSkills : ((body.rulesSkills ?? []) as RuleSkillItem[]);
+        const compiledRulesPrompt = compileRulesAndSkillsPrompt({
+          items: mergedRulesSkills,
+          projectId: rulesProjectId,
+          userMessage: lastUserMessage ? getMessageText(lastUserMessage) : '',
+        });
+
         const options: Omit<StreamingOptions, 'messages'> = {
           supabaseConnection: supabase,
           system: [
@@ -388,6 +412,7 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
               ),
             }),
             getAgentLoopInstructions(agentProgress),
+            compiledRulesPrompt,
           ]
             .filter(Boolean)
             .join('\n\n'),

@@ -399,18 +399,30 @@ export async function readLocalWorkspaceSnapshot(rootDir: string, maxFiles = 200
   return files;
 }
 
-export function buildCodexExecArgs(input: { prompt: string; model?: string; fullAuto?: boolean }): string[] {
-  const args = ['exec', '--skip-git-repo', '--json'];
+export function buildCodexExecArgs(input: {
+  prompt?: string;
+  model?: string;
+  fullAuto?: boolean;
+  chatMode?: 'build' | 'discuss';
+  useStdin?: boolean;
+}): string[] {
+  const args = ['exec', '--skip-git-repo-check', '--json'];
 
   if (input.model && input.model !== 'codex-auto') {
     args.push('--model', input.model);
   }
 
-  if (input.fullAuto !== false) {
-    args.push('--full-auto');
+  if (input.chatMode === 'discuss') {
+    args.push('-s', 'read-only', '-c', 'approval_policy=never');
+  } else if (input.fullAuto !== false) {
+    args.push('-s', 'workspace-write', '-c', 'approval_policy=never');
   }
 
-  args.push(input.prompt);
+  if (input.useStdin || !input.prompt) {
+    args.push('-');
+  } else {
+    args.push(input.prompt);
+  }
 
   return args;
 }
@@ -476,6 +488,7 @@ export function spawnCodexExec(input: {
   prompt: string;
   model?: string;
   fullAuto?: boolean;
+  chatMode?: 'build' | 'discuss';
   onEvent: (event: {
     requestId: string;
     type: 'chunk' | 'log' | 'error' | 'done';
@@ -486,17 +499,23 @@ export function spawnCodexExec(input: {
   const safeDir = path.resolve(input.workspaceDir);
 
   const args = buildCodexExecArgs({
-    prompt: input.prompt,
     model: input.model,
     fullAuto: input.fullAuto,
+    chatMode: input.chatMode,
+    useStdin: true,
   });
 
   const child = spawn('codex', args, {
     cwd: safeDir,
     shell: process.platform === 'win32',
-    stdio: ['ignore', 'pipe', 'pipe'],
+    stdio: ['pipe', 'pipe', 'pipe'],
     windowsHide: true,
   });
+
+  if (child.stdin) {
+    child.stdin.write(input.prompt, 'utf8');
+    child.stdin.end();
+  }
 
   activeCodexProcesses.set(input.requestId, child);
 
@@ -566,7 +585,12 @@ export function abortCodexExec(requestId: string): boolean {
   activeCodexProcesses.delete(requestId);
 
   try {
+    if (process.platform === 'win32' && child.pid) {
+      spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true });
+    }
+
     child.kill('SIGTERM');
+
     return true;
   } catch {
     return false;

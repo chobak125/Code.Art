@@ -171,6 +171,26 @@ export const chatRequestSchema = z
       })
       .optional(),
     toolEnabled: z.record(z.string().max(256), z.boolean()).optional(),
+    projectId: z.string().max(120).optional(),
+    rulesSkills: z
+      .array(
+        z.object({
+          id: z.string().max(64),
+          kind: z.enum(['rule', 'skill']),
+          scope: z.enum(['account', 'project']),
+          projectId: z.string().max(120).nullable().optional(),
+          name: z.string().max(120),
+          slug: z.string().max(120),
+          description: z.string().max(400).default(''),
+          content: z.string().max(20_000),
+          enabled: z.boolean(),
+          alwaysApply: z.boolean(),
+          createdAt: z.string().max(64).optional().default(''),
+          updatedAt: z.string().max(64).optional().default(''),
+        }),
+      )
+      .max(100)
+      .optional(),
     plugins: z
       .array(
         z.object({
