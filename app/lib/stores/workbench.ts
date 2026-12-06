@@ -1,7 +1,5 @@
-import { Octokit, type RestEndpointMethodTypes } from '@octokit/rest';
-import fileSaver from 'file-saver';
+import type { RestEndpointMethodTypes } from '@octokit/rest';
 import Cookies from 'js-cookie';
-import JSZip from 'jszip';
 import { atom, map, type MapStore, type ReadableAtom, type WritableAtom } from 'nanostores';
 import { EditorStore } from './editor';
 import { FilesStore, type FileMap } from './files';
@@ -11,15 +9,13 @@ import type { EditorDocument, ScrollPosition } from '~/components/editor/codemir
 import { description } from '~/lib/persistence';
 import { ActionRunner } from '~/lib/runtime/action-runner';
 import type { ActionCallbackData, ArtifactCallbackData } from '~/lib/runtime/message-parser';
-import { webcontainer } from '~/lib/webcontainer';
+import { webcontainer, webcontainerContext } from '~/lib/webcontainer';
 import type { ActionAlert, BoltAction, DeployAlert, SupabaseAlert } from '~/types/actions';
 import type { ITerminal } from '~/types/terminal';
 import { extractRelativePath } from '~/utils/diff';
 import { createScopedLogger } from '~/utils/logger';
 import { path } from '~/utils/path';
 import { unreachable } from '~/utils/unreachable';
-
-const { saveAs } = fileSaver;
 
 const logger = createScopedLogger('WorkbenchStore');
 
@@ -274,12 +270,13 @@ export class WorkbenchStore {
     this.userSelectedView.set(undefined);
     this.unsavedFiles.set(new Set<string>());
     this.setSelectedFile(undefined);
+    this.#editorStore.setDocuments({});
     this.clearAlert();
     this.clearSupabaseAlert();
     this.clearDeployAlert();
     this.#reloadedMessages.clear();
 
-    await this.#filesStore.reset();
+    await this.#filesStore.reset({ clearContainer: webcontainerContext.loaded, skipUnusedWorkspace: true });
   }
 
   toggleTerminal(value?: boolean) {
@@ -308,7 +305,7 @@ export class WorkbenchStore {
   setDocuments(files: FileMap) {
     this.#editorStore.setDocuments(files);
 
-    if (this.#filesStore.filesCount > 0 && this.currentDocument.get() === undefined) {
+    if (this.currentDocument.get() === undefined) {
       // we find the first file and select it
       for (const [filePath, dirent] of Object.entries(files)) {
         if (dirent?.type === 'file') {
@@ -906,8 +903,9 @@ export class WorkbenchStore {
   }
 
   async downloadZip() {
-    const zip = new JSZip();
     const files = this.files.get();
+    const [zipModule, fileSaverModule] = await Promise.all([import('jszip'), import('file-saver')]);
+    const zip = new zipModule.default();
 
     // Get the project name from the description input, or use a default name
     const projectName = (description.value ?? 'project').toLocaleLowerCase().split(' ').join('_');
@@ -940,7 +938,7 @@ export class WorkbenchStore {
 
     // Generate the zip file and save it
     const content = await zip.generateAsync({ type: 'blob' });
-    saveAs(content, `${uniqueProjectName}.zip`);
+    fileSaverModule.default.saveAs(content, `${uniqueProjectName}.zip`);
   }
 
   async syncFiles(targetHandle: FileSystemDirectoryHandle) {
@@ -1003,7 +1001,8 @@ export class WorkbenchStore {
 
       if (isGitHub) {
         // Initialize Octokit with the auth token
-        const octokit = new Octokit({ auth: authToken });
+        const octokitModule = await import('@octokit/rest');
+        const octokit = new octokitModule.Octokit({ auth: authToken });
 
         // Check if the repository already exists before creating it
         let repo: RestEndpointMethodTypes['repos']['get']['response']['data'];

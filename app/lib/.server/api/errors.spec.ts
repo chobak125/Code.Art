@@ -29,6 +29,47 @@ describe('toMissingCredentialError', () => {
 });
 
 describe('toSafeStreamErrorMessage', () => {
+  it.each([
+    ['{"newText":"private-source', 'For a full-file replacement, use project_write_file'],
+    [
+      JSON.stringify({
+        path: 'src/App.tsx',
+        startLine: 1,
+        endLine: 2,
+        expectedRevision: 'private-source',
+        newText: '',
+      }),
+      'Copy the entire revision from the latest numbered read',
+    ],
+  ])('gives safe recovery advice for invalid numbered edits', (toolInput, hint) => {
+    const error = new InvalidToolInputError({
+      toolName: 'project_replace_lines',
+      toolInput,
+      cause: new Error('invalid'),
+    });
+
+    const message = toSafeStreamErrorMessage(error);
+    expect(message).toContain(hint);
+    expect(message).not.toContain('private-source');
+  });
+
+  it.each(['{}', '{"content":"unfinished-private-content'])(
+    'gives recovery advice for missing or incomplete file write arguments',
+    (toolInput) => {
+      const error = new InvalidToolInputError({
+        toolName: 'project_write_file',
+        toolInput,
+        cause: new Error('invalid'),
+      });
+
+      const hint = toSafeStreamErrorMessage(error);
+
+      expect(hint).toContain('complete JSON object with path and content');
+      expect(hint).toContain('smaller complete files');
+      expect(hint).not.toContain('unfinished-private-content');
+    },
+  );
+
   it('explains tool validation failures without exposing raw arguments or provider details', () => {
     const invalid = new InvalidToolInputError({
       toolName: 'project_list_paths',
@@ -58,6 +99,32 @@ describe('toSafeStreamErrorMessage', () => {
     expect(toSafeStreamErrorMessage(new Error('Rate limit exceeded: free-models-per-day'))).toContain(
       'API rate limit exceeded',
     );
+  });
+
+  it('explains an upstream shared-pool 429 without echoing the provider payload', () => {
+    const error = Object.assign(new Error('[Google AI Studio] model is temporarily rate-limited upstream'), {
+      statusCode: 429,
+      responseBody: JSON.stringify({
+        error: {
+          message: 'Provider returned error',
+          code: 429,
+          metadata: { limit_source: 'upstream_provider_shared_pool', user_id: 'secret-user' },
+        },
+      }),
+    });
+
+    const hint = toSafeStreamErrorMessage(error);
+
+    expect(hint).toContain('upstream provider pool');
+    expect(hint).toContain('provider key');
+    expect(hint).not.toContain('secret-user');
+    expect(hint).not.toContain('Provider returned error');
+  });
+
+  it('keeps the generic rate-limit hint for ordinary 429s', () => {
+    const error = Object.assign(new Error('Too many requests'), { statusCode: 429 });
+
+    expect(toSafeStreamErrorMessage(error)).toContain('API rate limit exceeded');
   });
 
   it('returns a generic message instead of an unknown provider diagnostic', () => {

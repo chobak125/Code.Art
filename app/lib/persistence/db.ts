@@ -31,8 +31,29 @@ export async function openDatabase(): Promise<IDBDatabase | undefined> {
     return undefined;
   }
 
-  return new Promise((resolve) => {
-    const request = indexedDB.open('boltHistory', 2);
+  return tryOpenDatabase();
+}
+
+async function tryOpenDatabase(): Promise<IDBDatabase | undefined> {
+  try {
+    return await openChatDatabase(2).catch((error: DOMException) => {
+      if (error?.name === 'VersionError') {
+        // A newer compatible database already exists. Open it at its current version.
+        return openChatDatabase();
+      }
+
+      throw error;
+    });
+  } catch (error) {
+    logger.error(error);
+
+    return undefined;
+  }
+}
+
+function openChatDatabase(version?: number): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const request = version === undefined ? indexedDB.open('boltHistory') : indexedDB.open('boltHistory', version);
 
     request.onupgradeneeded = (event: IDBVersionChangeEvent) => {
       const db = (event.target as IDBOpenDBRequest).result;
@@ -53,23 +74,16 @@ export async function openDatabase(): Promise<IDBDatabase | undefined> {
       }
     };
 
-    request.onsuccess = (event: Event) => {
-      resolve((event.target as IDBOpenDBRequest).result);
-    };
-
-    request.onerror = (event: Event) => {
-      resolve(undefined);
-      logger.error((event.target as IDBOpenDBRequest).error);
-    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
   });
 }
 
-export async function getAll(db: IDBDatabase): Promise<ChatHistoryItem[]> {
+export async function getAllChatRecords(db: IDBDatabase): Promise<ChatHistoryItem[]> {
   await ensureAuthSessionLoaded();
 
   if (isServerPersistenceActive()) {
-    const serverChats = await serverGetAllChats();
-    return serverChats.map(migrateChatMessages);
+    return serverGetAllChats();
   }
 
   return new Promise((resolve, reject) => {
@@ -77,16 +91,22 @@ export async function getAll(db: IDBDatabase): Promise<ChatHistoryItem[]> {
     const store = transaction.objectStore('chats');
     const request = store.getAll();
 
-    /*
-     * Chats persisted by v4 have no `parts`. convertToModelMessages reads
-     * message.parts directly, so anything handed to useChat must be migrated
-     * first. migrateLegacyMessages is idempotent, so re-reading a chat that was
-     * already migrated on disk is a no-op.
-     */
-    request.onsuccess = () =>
-      resolve((request.result as ChatHistoryItem[]).map(migrateChatMessages) as ChatHistoryItem[]);
+    // The sidebar only needs metadata. The readers used to open chats still migrate their messages.
+    request.onsuccess = () => resolve(request.result as ChatHistoryItem[]);
     request.onerror = () => reject(request.error);
   });
+}
+
+export async function getAll(db: IDBDatabase): Promise<ChatHistoryItem[]> {
+  const chats = await getAllChatRecords(db);
+
+  /*
+   * Chats persisted by v4 have no `parts`. convertToModelMessages reads
+   * message.parts directly, so anything handed to useChat must be migrated
+   * first. migrateLegacyMessages is idempotent, so re-reading a chat that was
+   * already migrated on disk is a no-op.
+   */
+  return chats.map(migrateChatMessages);
 }
 
 /*
@@ -213,46 +233,12 @@ export async function deleteById(db: IDBDatabase, id: string): Promise<void> {
   }
 
   await new Promise<void>((resolve, reject) => {
-    const transaction = db.transaction(['chats', 'snapshots'], 'readwrite'); // Add snapshots store to transaction
-    const chatStore = transaction.objectStore('chats');
-    const snapshotStore = transaction.objectStore('snapshots');
+    const transaction = db.transaction(['chats', 'snapshots'], 'readwrite');
+    transaction.objectStore('chats').delete(id);
+    deleteChatSnapshots(transaction.objectStore('snapshots'), id);
 
-    const deleteChatRequest = chatStore.delete(id);
-    const deleteSnapshotRequest = snapshotStore.delete(id); // Also delete snapshot
-
-    let chatDeleted = false;
-    let snapshotDeleted = false;
-
-    const checkCompletion = () => {
-      if (chatDeleted && snapshotDeleted) {
-        resolve(undefined);
-      }
-    };
-
-    deleteChatRequest.onsuccess = () => {
-      chatDeleted = true;
-      checkCompletion();
-    };
-    deleteChatRequest.onerror = () => reject(deleteChatRequest.error);
-
-    deleteSnapshotRequest.onsuccess = () => {
-      snapshotDeleted = true;
-      checkCompletion();
-    };
-
-    deleteSnapshotRequest.onerror = (event) => {
-      if ((event.target as IDBRequest).error?.name === 'NotFoundError') {
-        snapshotDeleted = true;
-        checkCompletion();
-      } else {
-        reject(deleteSnapshotRequest.error);
-      }
-    };
-
-    transaction.oncomplete = () => {
-      // This might resolve before checkCompletion if one operation finishes much faster
-    };
-    transaction.onerror = () => reject(transaction.error);
+    transaction.oncomplete = () => resolve();
+    transaction.onabort = () => reject(transaction.error || new Error('Chat deletion was aborted'));
   });
 }
 
@@ -280,11 +266,11 @@ export async function createChatWithNextId(
     const store = transaction.objectStore('chats');
 
     let created: { id: string; urlId?: string } | undefined;
-    let highestId = 0;
+    let highestId = 0n;
 
-    const usedUrlIds = new Set<string>();
+    const usedRouteIds = new Set<string>();
 
-    let scansRemaining = ensureUrlId ? 2 : 1;
+    let scansRemaining = 2;
 
     const finishScan = () => {
       scansRemaining--;
@@ -293,7 +279,13 @@ export async function createChatWithNextId(
         return;
       }
 
-      const id = String(highestId + 1);
+      let candidate = highestId + 1n;
+
+      while (usedRouteIds.has(String(candidate))) {
+        candidate++;
+      }
+
+      const id = String(candidate);
       const baseUrlId = urlId || id;
 
       let finalUrlId = urlId;
@@ -303,12 +295,12 @@ export async function createChatWithNextId(
 
         let suffix = 2;
 
-        while (usedUrlIds.has(finalUrlId)) {
+        while (usedRouteIds.has(finalUrlId)) {
           finalUrlId = `${baseUrlId}-${suffix++}`;
         }
       }
 
-      store.add({
+      const request = store.add({
         id,
         messages,
         urlId: finalUrlId,
@@ -316,6 +308,7 @@ export async function createChatWithNextId(
         timestamp: new Date().toISOString(),
         metadata,
       });
+      request.onerror = () => reject(request.error);
       created = { id, urlId: finalUrlId };
     };
 
@@ -325,7 +318,18 @@ export async function createChatWithNextId(
       const cursor = idCursorRequest.result;
 
       if (cursor) {
-        highestId = Math.max(highestId, Number(cursor.key) || 0);
+        if (typeof cursor.key === 'string') {
+          usedRouteIds.add(cursor.key);
+
+          if (/^[0-9]+$/.test(cursor.key)) {
+            const numericId = BigInt(cursor.key);
+
+            if (numericId > highestId) {
+              highestId = numericId;
+            }
+          }
+        }
+
         cursor.continue();
       } else {
         finishScan();
@@ -333,25 +337,22 @@ export async function createChatWithNextId(
     };
     idCursorRequest.onerror = () => reject(idCursorRequest.error);
 
-    if (ensureUrlId) {
-      const urlIdIndex = store.index('urlId');
-      const urlIdCursorRequest = urlIdIndex.openKeyCursor();
+    const urlIdCursorRequest = store.index('urlId').openKeyCursor();
 
-      urlIdCursorRequest.onsuccess = () => {
-        const cursor = urlIdCursorRequest.result;
+    urlIdCursorRequest.onsuccess = () => {
+      const cursor = urlIdCursorRequest.result;
 
-        if (cursor) {
-          if (typeof cursor.key === 'string') {
-            usedUrlIds.add(cursor.key);
-          }
-
-          cursor.continue();
-        } else {
-          finishScan();
+      if (cursor) {
+        if (typeof cursor.key === 'string') {
+          usedRouteIds.add(cursor.key);
         }
-      };
-      urlIdCursorRequest.onerror = () => reject(urlIdCursorRequest.error);
-    }
+
+        cursor.continue();
+      } else {
+        finishScan();
+      }
+    };
+    urlIdCursorRequest.onerror = () => reject(urlIdCursorRequest.error);
 
     transaction.oncomplete = () => {
       if (created) {
@@ -517,6 +518,42 @@ export async function getSnapshot(db: IDBDatabase, chatId: string): Promise<Snap
   });
 }
 
+// Latest snapshots use the original string key. Archived snapshots use [chatId, messageId].
+function archivedSnapshotKeys(chatId: string) {
+  return IDBKeyRange.bound([chatId], [chatId, []], true, true);
+}
+
+export async function getArchivedSnapshot(
+  db: IDBDatabase,
+  chatId: string,
+  messages: UIMessage[],
+): Promise<Snapshot | undefined> {
+  if (isServerPersistenceActive()) {
+    return undefined;
+  }
+
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction('snapshots', 'readonly');
+    const store = transaction.objectStore('snapshots');
+    const keys = store.getAllKeys(archivedSnapshotKeys(chatId));
+
+    keys.onsuccess = () => {
+      const messageIds = new Set((keys.result as [string, string][]).map(([, messageId]) => messageId));
+      const checkpoint = messages.findLast((message) => messageIds.has(message.id));
+
+      if (!checkpoint) {
+        resolve(undefined);
+        return;
+      }
+
+      const request = store.get([chatId, checkpoint.id]);
+      request.onsuccess = () => resolve(request.result?.snapshot as Snapshot | undefined);
+    };
+
+    transaction.onabort = () => reject(transaction.error || new Error('Chat checkpoint lookup was aborted'));
+  });
+}
+
 export async function setSnapshot(db: IDBDatabase, chatId: string, snapshot: Snapshot): Promise<void> {
   await ensureAuthSessionLoaded();
 
@@ -528,29 +565,33 @@ export async function setSnapshot(db: IDBDatabase, chatId: string, snapshot: Sna
   await new Promise<void>((resolve, reject) => {
     const transaction = db.transaction('snapshots', 'readwrite');
     const store = transaction.objectStore('snapshots');
-    const request = store.put({ chatId, snapshot });
+    const previous = store.get(chatId);
+
+    previous.onsuccess = () => {
+      const saved: Snapshot | undefined = previous.result?.snapshot;
+
+      if (saved && saved.chatIndex !== snapshot.chatIndex) {
+        store.put({ chatId: [chatId, saved.chatIndex], snapshot: saved });
+      }
+
+      store.put({ chatId, snapshot });
+    };
 
     transaction.oncomplete = () => resolve();
-    request.onerror = () => reject(request.error);
-    transaction.onerror = () => reject(transaction.error || request.error);
     transaction.onabort = () => reject(transaction.error || new Error('Chat snapshot save was aborted'));
   });
+}
+
+function deleteChatSnapshots(store: IDBObjectStore, chatId: string) {
+  store.delete(chatId);
+  store.delete(archivedSnapshotKeys(chatId));
 }
 
 export async function deleteSnapshot(db: IDBDatabase, chatId: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const transaction = db.transaction('snapshots', 'readwrite');
-    const store = transaction.objectStore('snapshots');
-    const request = store.delete(chatId);
-
-    request.onsuccess = () => resolve();
-
-    request.onerror = (event) => {
-      if ((event.target as IDBRequest).error?.name === 'NotFoundError') {
-        resolve();
-      } else {
-        reject(request.error);
-      }
-    };
+    deleteChatSnapshots(transaction.objectStore('snapshots'), chatId);
+    transaction.oncomplete = () => resolve();
+    transaction.onabort = () => reject(transaction.error || new Error('Chat snapshot deletion was aborted'));
   });
 }

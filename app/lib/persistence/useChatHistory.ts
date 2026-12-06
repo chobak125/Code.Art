@@ -1,10 +1,13 @@
+import type { FileSystemTree } from '@webcontainer/api';
 import { generateId, type UIMessage } from 'ai';
 import { atom } from 'nanostores';
 import { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react';
 import { useLoaderData, useNavigate, useParams, useSearchParams, type NavigateFunction } from 'react-router';
 import { toast } from 'react-toastify';
 import { getCachedMessages, getCachedSnapshot, invalidateChatCache } from './chatCache';
+import { createChatSaveQueue } from './chatSaveQueue';
 import {
+  getArchivedSnapshot,
   getMessagesByIdRaw,
   getMessagesByUrlIdRaw,
   openDatabase,
@@ -23,8 +26,10 @@ import type { FileMap } from '~/lib/stores/files';
 import { logStore } from '~/lib/stores/logs'; // Import logStore
 import { workbenchStore } from '~/lib/stores/workbench';
 import { webcontainer, webcontainerContext } from '~/lib/webcontainer';
+import { markWorkspaceUsed } from '~/lib/webcontainer/workspace-usage';
 import type { ContextAnnotation } from '~/types/context';
-import { detectProjectCommands, createCommandActionsString } from '~/utils/projectCommands';
+import { WORK_DIR } from '~/utils/constants';
+import { detectProjectCommands, type ProjectCommands } from '~/utils/projectCommands';
 
 async function syncWorkspaceRuntime(workspaceId: string): Promise<void> {
   const isVitest =
@@ -61,6 +66,21 @@ export interface ChatHistoryItem {
   timestamp: string;
   metadata?: IChatMetadata;
   projectId?: string | null;
+}
+
+export type ChatHistoryEntry = Pick<ChatHistoryItem, 'id' | 'timestamp' | 'projectId'> & {
+  urlId: string;
+  description: string;
+};
+
+export function getChatHistoryTitle({ description, messages }: Pick<ChatHistoryItem, 'description' | 'messages'>) {
+  if (description?.trim()) {
+    return description;
+  }
+
+  const firstTextPart = messages?.[0]?.parts?.find((part) => part.type === 'text') as { text?: string } | undefined;
+
+  return firstTextPart?.text?.trim().slice(0, 120) || 'گفتگوی جدید';
 }
 
 const persistenceEnabled = !import.meta.env.VITE_DISABLE_PERSISTENCE;
@@ -118,6 +138,7 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
 
   const [archivedMessages, setArchivedMessages] = useState<UIMessage[]>([]);
   const [initialMessages, setInitialMessages] = useState<UIMessage[]>([]);
+  const [restoredProject, setRestoredProject] = useState<ProjectCommands>();
   const [ready, setReady] = useState<boolean>(false);
   const [urlId, setUrlId] = useState<string | undefined>();
 
@@ -136,20 +157,33 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
    */
   const loadedChatIdRef = useRef<string | undefined>(undefined);
   const loadedRewindIdRef = useRef<string | null>(null);
+  const workbenchResetPendingRef = useRef(false);
   const loadGenerationRef = useRef(0);
   const routeHandoffChatIdRef = useRef<string | undefined>(undefined);
   const pendingChatCreationRef = useRef<Promise<{ id: string; urlId?: string }> | undefined>(undefined);
   const pendingChatNavigationRef = useRef<{ id: string; urlId?: string } | undefined>(undefined);
-  const messageHistoryQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const [messageHistoryQueue] = useState(createChatSaveQueue);
   const messageHistoryGenerationRef = useRef(0);
   const persistenceRouteRef = useRef(mixedId);
+  const persistenceMountedRef = useRef(false);
+
+  useLayoutEffect(() => {
+    persistenceMountedRef.current = true;
+
+    return () => {
+      persistenceMountedRef.current = false;
+      messageHistoryGenerationRef.current++;
+      messageHistoryQueue.discardCheckpoint();
+    };
+  }, [messageHistoryQueue]);
 
   useLayoutEffect(() => {
     if (persistenceRouteRef.current !== mixedId) {
       persistenceRouteRef.current = mixedId;
       messageHistoryGenerationRef.current++;
+      messageHistoryQueue.discardCheckpoint();
     }
-  }, [mixedId]);
+  }, [mixedId, messageHistoryQueue]);
 
   useEffect(() => {
     let cleanup: () => void = () => undefined;
@@ -206,6 +240,7 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
 
             if (
               !rewindId &&
+              !workbenchResetPendingRef.current &&
               routeHandoffChatIdRef.current === storedMessages.id &&
               loadedChatIdRef.current === storedMessages.id
             ) {
@@ -226,14 +261,21 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
              * workbench and restore the checkpoint files cleanly.
              */
             const replaceProject =
-              loadedChatIdRef.current !== storedMessages.id || loadedRewindIdRef.current !== rewindId;
+              loadedChatIdRef.current !== storedMessages.id ||
+              loadedRewindIdRef.current !== rewindId ||
+              workbenchResetPendingRef.current;
 
             if (replaceProject) {
               await serializeFilesystemTransition(async () => {
                 if (isCurrentLoad()) {
+                  workbenchResetPendingRef.current = true;
                   loadedChatIdRef.current = undefined;
                   await workbenchStore.resetWorkbench(isCurrentLoad);
                   await syncWorkspaceRuntime(storedMessages.id);
+
+                  if (isCurrentLoad()) {
+                    workbenchResetPendingRef.current = false;
+                  }
                 }
               });
 
@@ -242,16 +284,34 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
               }
             }
 
-            const validSnapshot: Snapshot = snapshot || { chatIndex: '', files: {} }; // Ensure snapshot is not undefined
-            const summary = validSnapshot.summary;
-
-            let startingIdx = -1;
+            let validSnapshot: Snapshot = snapshot || { chatIndex: '', files: {} }; // Ensure snapshot is not undefined
 
             const endingIdx = rewindId
               ? storedMessages.messages.findIndex((m) => m.id === rewindId) + 1
               : storedMessages.messages.length;
 
-            const snapshotIndex = storedMessages.messages.findIndex((m) => m.id === validSnapshot.chatIndex);
+            let snapshotIndex = storedMessages.messages.findIndex((m) => m.id === validSnapshot.chatIndex);
+
+            if (rewindId && snapshotIndex >= endingIdx && db) {
+              const checkpoint = await getArchivedSnapshot(
+                db,
+                storedMessages.id,
+                storedMessages.messages.slice(0, endingIdx),
+              );
+
+              if (!isCurrentLoad()) {
+                return;
+              }
+
+              if (checkpoint) {
+                validSnapshot = checkpoint;
+                snapshotIndex = storedMessages.messages.findIndex((m) => m.id === validSnapshot.chatIndex);
+              }
+            }
+
+            const summary = validSnapshot.summary;
+
+            let startingIdx = -1;
 
             if (snapshotIndex >= 0 && snapshotIndex < endingIdx) {
               startingIdx = snapshotIndex;
@@ -263,61 +323,26 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
 
             let filteredMessages = storedMessages.messages.slice(startingIdx + 1, endingIdx);
             let archivedMessages: UIMessage[] = [];
+            let restoredProject: ProjectCommands | undefined;
 
             if (startingIdx >= 0) {
               archivedMessages = storedMessages.messages.slice(0, startingIdx + 1);
             }
 
-            if (startingIdx > 0 && validSnapshot.preserveMessagesOnRestore) {
-              archivedMessages = [];
+            if (startingIdx >= 0 && replaceProject) {
               await restoreSnapshot(validSnapshot, isCurrentLoad);
 
               if (!isCurrentLoad()) {
                 return;
               }
+            }
 
+            if (startingIdx >= 0 && validSnapshot.preserveMessagesOnRestore) {
+              archivedMessages = [];
               filteredMessages = storedMessages.messages.slice(0, endingIdx);
-            } else if (startingIdx > 0) {
-              const files = Object.entries(validSnapshot?.files || {})
-                .map(([key, value]) => {
-                  if (value?.type !== 'file') {
-                    return null;
-                  }
-
-                  return {
-                    content: value.content,
-                    path: key,
-                  };
-                })
-                .filter((x): x is { content: string; path: string } => !!x); // Type assertion
-
-              const projectCommands = await detectProjectCommands(files);
-
-              if (!isCurrentLoad()) {
-                return;
-              }
-
-              // Call the modified function to get only the command actions string
-              const commandActionsString = createCommandActionsString(projectCommands);
-
-              const restoredAssistantText = `CodeArt گفتگوی شما را از یک نقطه ذخیره (Snapshot) بازیابی کرد. برای مشاهده کل تاریخچه گفتگو می‌توانید به نسخه قبلی برگردید.
-                  <boltArtifact id="restored-project-setup" title="Restored Project & Setup" type="bundled">
-                  ${Object.entries(snapshot?.files || {})
-                    .map(([key, value]) => {
-                      if (value?.type === 'file') {
-                        return `
-                      <boltAction type="file" filePath="${key}">
-${value.content}
-                      </boltAction>
-                      `;
-                      } else {
-                        return ``;
-                      }
-                    })
-                    .join('\n')}
-                  ${commandActionsString}
-                  </boltArtifact>
-                  `;
+            } else if (startingIdx >= 0) {
+              const restoredAssistantText =
+                'CodeArt گفتگوی شما را از یک نقطه ذخیره (Snapshot) بازیابی کرد. برای مشاهده کل تاریخچه گفتگو می‌توانید به نسخه قبلی برگردید.';
 
               const restoredSummary = summary
                 ? [
@@ -377,16 +402,32 @@ ${value.content}
 
                 ...filteredMessages,
               ];
-              await restoreSnapshot(validSnapshot, isCurrentLoad);
+            }
 
-              if (!isCurrentLoad()) {
-                return;
-              }
-            } else if (startingIdx >= 0 && replaceProject) {
-              await restoreSnapshot(validSnapshot, isCurrentLoad);
+            if (startingIdx >= 0 && replaceProject) {
+              // Existing import setup actions are already handled by the message parser.
+              const hasSetupActions = filteredMessages.some(
+                (message) =>
+                  message.role === 'assistant' &&
+                  /<boltAction\b[^>]*\btype\s*=\s*["']start["']/.test(getMessageText(message)),
+              );
 
-              if (!isCurrentLoad()) {
-                return;
+              if (!hasSetupActions) {
+                const files = Object.entries(validSnapshot.files).flatMap(([filePath, file]) => {
+                  const relativePath = filePath.startsWith(`${WORK_DIR}/`)
+                    ? filePath.slice(WORK_DIR.length + 1)
+                    : filePath;
+
+                  return file?.type === 'file' && !relativePath.split('/').includes('node_modules')
+                    ? [{ path: relativePath, content: file.content }]
+                    : [];
+                });
+
+                const commands = await detectProjectCommands(files);
+
+                if (commands.setupCommand || commands.startCommand) {
+                  restoredProject = commands;
+                }
               }
             }
 
@@ -398,6 +439,7 @@ ${value.content}
             loadedRewindIdRef.current = rewindId;
             setArchivedMessages(archivedMessages);
             setChatChanged(replaceProject);
+            setRestoredProject(restoredProject);
             setInitialMessages(filteredMessages);
 
             setUrlId(storedMessages.urlId);
@@ -426,7 +468,12 @@ ${value.content}
           try {
             await serializeFilesystemTransition(async () => {
               if (isCurrentLoad()) {
+                workbenchResetPendingRef.current = true;
                 await workbenchStore.resetWorkbench(isCurrentLoad);
+
+                if (isCurrentLoad()) {
+                  workbenchResetPendingRef.current = false;
+                }
               }
             });
           } catch (resetError) {
@@ -441,6 +488,7 @@ ${value.content}
           routeHandoffChatIdRef.current = undefined;
           setInitialMessages([]);
           setArchivedMessages([]);
+          setRestoredProject(undefined);
           setChatChanged(true);
           setUrlId(undefined);
           description.set(undefined);
@@ -462,9 +510,10 @@ ${value.content}
       }
 
       // Clean reset when switching to a fresh chat (e.g., /)
-      const leftChat = loadedChatIdRef.current !== undefined;
+      const leftChat = loadedChatIdRef.current !== undefined || workbenchResetPendingRef.current;
 
       if (leftChat) {
+        workbenchResetPendingRef.current = true;
         loadedChatIdRef.current = undefined;
       }
 
@@ -480,6 +529,7 @@ ${value.content}
       })
         .then(() => {
           if (isCurrentLoad()) {
+            workbenchResetPendingRef.current = false;
             setReady(true);
           }
         })
@@ -494,6 +544,7 @@ ${value.content}
       setChatChanged(leftChat);
       setArchivedMessages([]);
       setInitialMessages([]);
+      setRestoredProject(undefined);
       setUrlId(undefined);
       description.set(undefined);
       chatId.set(undefined);
@@ -528,21 +579,85 @@ ${value.content}
   );
 
   const restoreSnapshot = useCallback(async (snapshot?: Snapshot, isCurrentLoad: () => boolean = () => true) => {
+    const validSnapshot = snapshot || { chatIndex: '', files: {} };
+    const entries = Object.entries(validSnapshot.files ?? {});
+
+    if (!entries.some(([, entry]) => entry)) {
+      return;
+    }
+
     await serializeFilesystemTransition(async () => {
-      // const snapshotStr = localStorage.getItem(`snapshot:${id}`); // Remove localStorage usage
       const container = await webcontainer;
 
       if (!isCurrentLoad()) {
         return;
       }
 
-      const validSnapshot = snapshot || { chatIndex: '', files: {} };
+      const restoredFiles: FileMap = {};
 
-      if (!validSnapshot?.files) {
+      if (typeof container.mount === 'function') {
+        const tree: FileSystemTree = Object.create(null);
+        const workdirPrefix = `${container.workdir}/`;
+
+        for (const [filePath, value] of entries) {
+          if (!value) {
+            continue;
+          }
+
+          const relativePath = filePath.startsWith(workdirPrefix)
+            ? filePath.slice(workdirPrefix.length)
+            : filePath.replace(/^\/+/, '');
+
+          const segments = relativePath.split('/').filter((segment) => segment && segment !== '.');
+          const name = segments.pop();
+
+          if (!name) {
+            continue;
+          }
+
+          if (name === '..' || segments.includes('..')) {
+            throw new Error(`Invalid snapshot path: ${filePath}`);
+          }
+
+          let directory = tree;
+
+          for (const segment of segments) {
+            const entry = (directory[segment] ??= { directory: Object.create(null) });
+
+            if (!('directory' in entry)) {
+              throw new Error(`Invalid snapshot directory: ${filePath}`);
+            }
+
+            directory = entry.directory;
+          }
+
+          if (value.type === 'folder') {
+            directory[name] ??= { directory: Object.create(null) };
+          } else {
+            directory[name] = {
+              file: {
+                contents: value.isBinary
+                  ? Uint8Array.from(atob(value.content), (character) => character.charCodeAt(0))
+                  : value.content,
+              },
+            };
+          }
+
+          restoredFiles[`${workdirPrefix}${[...segments, name].join('/')}`] = value;
+        }
+
+        // A single mount avoids one filesystem round trip per entry.
+        markWorkspaceUsed(container);
+        await container.mount(tree);
+
+        if (isCurrentLoad()) {
+          workbenchStore.files.set({ ...workbenchStore.files.get(), ...restoredFiles });
+        }
+
         return;
       }
 
-      const entries = Object.entries(validSnapshot.files);
+      const directories = new Set<string>();
 
       const getContainerPath = (filePath: string) => {
         const workdirPrefix = `${container.workdir}/`;
@@ -560,7 +675,10 @@ ${value.content}
 
       for (const [filePath, value] of entries) {
         if (value?.type === 'folder') {
-          await container.fs.mkdir(getContainerPath(filePath), { recursive: true });
+          const relativePath = getContainerPath(filePath);
+          await container.fs.mkdir(relativePath, { recursive: true });
+          directories.add(relativePath);
+          restoredFiles[`${container.workdir}/${relativePath}`] = value;
 
           if (!isCurrentLoad()) {
             return;
@@ -570,12 +688,26 @@ ${value.content}
 
       for (const [filePath, value] of entries) {
         if (value?.type === 'file') {
+          const relativePath = getContainerPath(filePath);
+          const parent = relativePath.slice(0, Math.max(0, relativePath.lastIndexOf('/')));
+
+          if (parent && !directories.has(parent)) {
+            await container.fs.mkdir(parent, { recursive: true });
+            directories.add(parent);
+
+            if (!isCurrentLoad()) {
+              return;
+            }
+          }
+
           if (value.isBinary) {
             const binaryContent = Uint8Array.from(atob(value.content), (character) => character.charCodeAt(0));
-            await container.fs.writeFile(getContainerPath(filePath), binaryContent);
+            await container.fs.writeFile(relativePath, binaryContent);
           } else {
-            await container.fs.writeFile(getContainerPath(filePath), value.content, { encoding: 'utf8' });
+            await container.fs.writeFile(relativePath, value.content, { encoding: 'utf8' });
           }
+
+          restoredFiles[`${container.workdir}/${relativePath}`] = value;
 
           if (!isCurrentLoad()) {
             return;
@@ -583,13 +715,16 @@ ${value.content}
         }
       }
 
-      // workbenchStore.files.setKey(snapshot?.files)
+      workbenchStore.files.set({ ...workbenchStore.files.get(), ...restoredFiles });
     });
   }, []);
 
   return {
     ready,
+    openingSavedChat: Boolean(mixedId && !ready),
     initialMessages,
+    archivedMessages,
+    restoredProject,
     chatChanged,
     updateChatMestaData: async (metadata: IChatMetadata) => {
       const id = chatId.get();
@@ -607,6 +742,10 @@ ${value.content}
       }
     },
     storeMessageHistory: (messages: UIMessage[], isStreaming = false) => {
+      if (!persistenceMountedRef.current || persistenceRouteRef.current !== mixedId) {
+        return Promise.resolve();
+      }
+
       const messageHistoryGeneration = messageHistoryGenerationRef.current;
 
       const persistMessageHistory = async () => {
@@ -767,13 +906,7 @@ ${value.content}
         }
       };
 
-      const queuedPersistence = messageHistoryQueueRef.current.then(persistMessageHistory, persistMessageHistory);
-      messageHistoryQueueRef.current = queuedPersistence.then(
-        () => undefined,
-        () => undefined,
-      );
-
-      return queuedPersistence;
+      return messageHistoryQueue.submit(persistMessageHistory, isStreaming);
     },
     duplicateCurrentChat: async (listItemId: string) => {
       if (!db || (!mixedId && !listItemId)) {

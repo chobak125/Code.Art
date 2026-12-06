@@ -73,8 +73,6 @@ if (!import.meta.env.SSR) {
         forwardPreviewErrors: true,
       });
 
-      webcontainerContext.loaded = true;
-
       const { workbenchStore } = await import('~/lib/stores/workbench');
 
       const response = await fetch('/inspector-script.js');
@@ -96,6 +94,8 @@ if (!import.meta.env.SSR) {
           });
         }
       });
+
+      webcontainerContext.loaded = true;
 
       return wc;
     });

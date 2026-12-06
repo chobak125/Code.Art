@@ -1,15 +1,11 @@
 import vazirmatnStyles from '@fontsource-variable/vazirmatn/index.css?url';
 import { useStore } from '@nanostores/react';
 import tailwindReset from '@unocss/reset/tailwind-compat.css?url';
-import xtermStyles from '@xterm/xterm/css/xterm.css?url';
 import { useEffect } from 'react';
-import { DndProvider } from 'react-dnd';
-import { HTML5Backend } from 'react-dnd-html5-backend';
 import { Links, Meta, Outlet, Scripts, ScrollRestoration, type LinksFunction } from 'react-router';
 import { cssTransition, ToastContainer } from 'react-toastify';
 
 import reactToastifyStyles from 'react-toastify/dist/ReactToastify.css?url';
-import { ClientOnly } from 'remix-utils/client-only';
 
 import 'virtual:uno.css';
 
@@ -28,7 +24,6 @@ export const links: LinksFunction = () => [
   { rel: 'stylesheet', href: reactToastifyStyles },
   { rel: 'stylesheet', href: tailwindReset },
   { rel: 'stylesheet', href: globalStyles },
-  { rel: 'stylesheet', href: xtermStyles },
 ];
 
 const inlineThemeCode = stripIndents`
@@ -83,15 +78,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
         <script dangerouslySetInnerHTML={{ __html: inlineThemeCode }} />
       </head>
       <body className="w-full h-full">
-        {/*
-          The app boots a WebContainer and reads IndexedDB/localStorage, so it is
-          genuinely client-only. `ClientOnly` renders `fallback` on the server and
-          on the first client render (keeping hydration in sync), then swaps in the
-          real tree once mounted.
-        */}
-        <ClientOnly fallback={<div className="w-full h-full" />}>
-          {() => <DndProvider backend={HTML5Backend}>{children}</DndProvider>}
-        </ClientOnly>
+        {children}
         <ToastContainer
           closeButton={({ closeToast }) => {
             return (
@@ -152,32 +139,6 @@ export default function App() {
 
     // Pre-boot WebContainer in background
     prebootWebContainer();
-
-    // Initialize debug logging with improved error handling
-    import('./utils/debugLogger')
-      .then(({ debugLogger }) => {
-        /*
-         * The debug logger initializes itself and starts disabled by default
-         * It will only start capturing when enableDebugMode() is called
-         */
-        const status = debugLogger.getStatus();
-        logStore.logSystem('Debug logging ready', {
-          initialized: status.initialized,
-          capturing: status.capturing,
-          enabled: status.enabled,
-        });
-      })
-      .catch((error) => {
-        logStore.logError('Failed to initialize debug logging', error);
-      });
-
-    // Mark app as interactive
-    journeys.appLaunch.interactive({
-      theme,
-      performance: {
-        navigation: performance.getEntriesByType('navigation')[0],
-      },
-    });
   }, []);
 
   /*

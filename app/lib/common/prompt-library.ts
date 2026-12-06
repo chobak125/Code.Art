@@ -32,10 +32,7 @@ export class PromptLibrary {
     default: {
       label: 'پرامپت پیش‌فرض',
       description: 'الگوی بهینه با کارایی بالاتر در استفاده از ابزارها و بازیابی خطا',
-      get: (options) =>
-        options.projectTools
-          ? getProjectToolPrompt(options)
-          : getFineTunedPrompt(options.cwd, options.supabase, options.designScheme),
+      get: (options) => getFineTunedPrompt(options.cwd, options.supabase, options.designScheme),
     },
     'tiny-tim': {
       label: 'فشرده و سریع (Tiny Tim)',
@@ -59,6 +56,10 @@ export class PromptLibrary {
     });
   }
   static getPromptFromLibrary(promptId: string, options: PromptOptions): string {
+    if (options.projectTools) {
+      return getProjectToolPrompt(options);
+    }
+
     const prompt = this.library[promptId] ?? this.library.default;
 
     if (!prompt) {

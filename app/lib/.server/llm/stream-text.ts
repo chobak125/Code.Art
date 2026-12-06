@@ -1,9 +1,10 @@
-import { streamText as _streamText, type ModelMessage, type UIMessage } from 'ai';
+import { streamText as _streamText, type ModelMessage, type TextStreamPart, type ToolSet, type UIMessage } from 'ai';
 import { withAgentStreamDeadlines, withAgentToolCallRecovery } from './agent-stream';
 import { MAX_TOKENS, PROVIDER_COMPLETION_LIMITS, isReasoningModel, type FileMap } from './constants';
 import { prepareModelMessages } from './model-messages';
 import { withDevelopmentCommentaryWorkstyle } from './prompt-workstyle';
 import { createFilesContext, extractPropertiesFromMessage } from './utils';
+import { toSafeStreamErrorMessage } from '~/lib/.server/api/errors';
 import { PromptLibrary } from '~/lib/common/prompt-library';
 import { discussPrompt } from '~/lib/common/prompts/discuss-prompt';
 import { getSystemPrompt } from '~/lib/common/prompts/prompts';
@@ -115,7 +116,6 @@ export async function streamText(props: {
     chatMode,
     agentMode,
     designScheme,
-    onChunk,
   } = props;
 
   let currentModel = props.model ?? DEFAULT_MODEL;
@@ -221,7 +221,7 @@ export async function streamText(props: {
       allowedHtmlElements: allowedHTMLElements,
       modificationTagName: MODIFICATIONS_TAG_NAME,
       designScheme,
-      projectTools: chatMode === 'build' && Boolean(options?.prepareStep),
+      projectTools: chatMode === 'build' && Boolean(options?.tools?.project_read_file),
       supabase: {
         isConnected: options?.supabaseConnection?.isConnected || false,
         hasSelectedProject: options?.supabaseConnection?.hasSelectedProject || false,
@@ -240,7 +240,7 @@ export async function streamText(props: {
 <agent_mode_workflow>
   The user enabled Agent Mode for this build request. Work autonomously through the available project tools, within the request's tool-step limit.
   - Follow Plan -> edit -> run -> test -> repair. Record a short plan and explicit observable completion criteria with agent_plan, and explain it briefly to the user.
-  - Inspect the relevant project files before editing. For follow-ups, use small exact patches to relevant files and preserve unrelated code; replace entire files only with a concrete reason.
+  - Inspect the relevant project files before editing. For follow-ups, use targeted patches to relevant files, preserve unrelated code, and replace entire files only with a concrete reason.
   - Run the requested app/program, then the smallest relevant available checks. Inspect actual outputs and exit codes. If a check fails, patch its cause and rerun it; edits invalidate earlier passing checks.
   - Call agent_complete with successful tool evidence for every planned criterion. If blocked or the task limit is reached, clearly state unmet criteria and failed or missing checks.
   - Do not claim a task or check is complete without tool evidence. Keep the plan focused on the user's request and do not invent extra work.
@@ -268,17 +268,7 @@ export async function streamText(props: {
       ---
       `;
 
-      /*
-       * The summary replaces older conversation history. Keep only the recent
-       * turns that the context optimizer selected, while pruning empty parts.
-       * A zero slice ID means no cutoff was selected, so keep only the latest
-       * message because the summary carries the earlier context.
-       */
-      const recentMessages =
-        props.messageSliceId && props.messageSliceId > 0
-          ? processedMessages.slice(props.messageSliceId)
-          : processedMessages.slice(-1);
-      processedMessages = recentMessages;
+      processedMessages = processedMessages.slice(props.messageSliceId ?? 0);
     }
   }
 
@@ -342,21 +332,11 @@ export async function streamText(props: {
         )
       : options || {};
 
-  // DEBUG: Log filtered options
   logger.info(
-    `DEBUG STREAM: Options filtering for model "${modelDetails.name}":`,
-    JSON.stringify(
-      {
-        isReasoning,
-        originalOptions: options || {},
-        filteredOptions,
-        originalOptionsKeys: options ? Object.keys(options) : [],
-        filteredOptionsKeys: Object.keys(filteredOptions),
-        removedParams: options ? Object.keys(options).filter((key) => !(key in filteredOptions)) : [],
-      },
-      null,
-      2,
-    ),
+    `Streaming options: ${JSON.stringify({
+      isReasoning,
+      optionKeys: Object.keys(filteredOptions),
+    })}`,
   );
 
   /*
@@ -373,20 +353,7 @@ export async function streamText(props: {
     ...forwardedOptions
   } = filteredOptions as StreamingOptions & Record<string, unknown>;
 
-  if (provider.name === 'OpenRouter' && forwardedOptions.tools && Object.keys(forwardedOptions.tools).length > 0) {
-    const routing = forwardedOptions.providerOptions?.openrouter?.provider;
-    forwardedOptions.providerOptions = {
-      ...forwardedOptions.providerOptions,
-      openrouter: {
-        ...forwardedOptions.providerOptions?.openrouter,
-        provider: {
-          ...(routing && typeof routing === 'object' && !Array.isArray(routing) ? routing : {}),
-          require_parameters: true,
-        },
-      },
-    };
-  }
-
+  // Honor explicit routing options. Forcing require_parameters can exclude usable OpenRouter providers.
   const selectedModel = provider.getModelInstance({
     model: modelDetails.name,
     serverEnv,
@@ -395,6 +362,9 @@ export async function streamText(props: {
   });
   const boundedModel =
     forwardedOptions.streamRetries !== undefined ? withAgentStreamDeadlines(selectedModel) : selectedModel;
+
+  let modelRequestStartedAt: number | undefined;
+
   const streamParams = {
     model: onToolCallRetry ? withAgentToolCallRecovery(boundedModel, onToolCallRetry) : boundedModel,
     system: [chatMode === 'build' ? systemPrompt : discussPrompt(), additionalSystemInstructions]
@@ -404,28 +374,45 @@ export async function streamText(props: {
     messages: await prepareModelMessages(processedMessages as UIMessage[]),
     ...forwardedOptions,
 
-    ...(onChunk ? { onChunk } : {}),
+    async onChunk(event: { chunk: TextStreamPart<ToolSet> }) {
+      const { type } = event.chunk;
+
+      if (
+        modelRequestStartedAt !== undefined &&
+        (type === 'text-delta' || type === 'reasoning-delta' || type === 'tool-input-delta')
+      ) {
+        const duration = Math.round(performance.now() - modelRequestStartedAt);
+        logger.info(`[PERF] Model first token: ${duration}ms (${provider.name}/${modelDetails.name})`);
+        modelRequestStartedAt = undefined;
+      }
+
+      // Record the original SDK error before it is wrapped for the UI stream.
+      if (type === 'error') {
+        toSafeStreamErrorMessage(event.chunk.error);
+      }
+
+      await forwardedOptions.onChunk?.(event);
+    },
+
+    // The SDK's default callback logs the raw error. Diagnostics are handled in onChunk.
+    onError: forwardedOptions.onError ?? (() => undefined),
 
     // Set temperature to 1 for reasoning models (required by OpenAI API)
     ...(isReasoning ? { temperature: 1 } : {}),
   };
 
-  // DEBUG: Log final streaming parameters
   logger.info(
-    `DEBUG STREAM: Final streaming params for model "${modelDetails.name}":`,
-    JSON.stringify(
-      {
-        hasTemperature: 'temperature' in streamParams,
-        hasMaxOutputTokens: 'maxOutputTokens' in streamParams,
-        paramKeys: Object.keys(streamParams).filter((key) => !['model', 'messages', 'system'].includes(key)),
-        streamParams: Object.fromEntries(
-          Object.entries(streamParams).filter(([key]) => !['model', 'messages', 'system'].includes(key)),
-        ),
-      },
-      null,
-      2,
-    ),
+    `Sending model request: ${JSON.stringify({
+      provider: provider.name,
+      model: modelDetails.name,
+      maxOutputTokens: streamParams.maxOutputTokens,
+      toolCount: Object.keys(forwardedOptions.tools ?? {}).length,
+    })}`,
   );
+
+  if (import.meta.env.DEV) {
+    modelRequestStartedAt = performance.now();
+  }
 
   return await _streamText(streamParams);
 }

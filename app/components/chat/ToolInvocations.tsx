@@ -520,13 +520,19 @@ function activityLabel(toolName: string, rawInput: unknown, rawOutput?: unknown,
       return output.blocked === true ? 'اجرای کار متوقف شد' : 'معیارهای تکمیل برآورده نشد';
     }
 
-    return `خطا در: ${typeof input.command === 'string' ? input.command : shortPath || toolName}`;
+    const command = input.command ?? output.command;
+
+    return `خطا در: ${typeof command === 'string' ? command : shortPath || toolName}`;
+  }
+
+  if (output.status === 'waiting-for-install' && typeof output.command === 'string') {
+    return `در انتظار نصب پیش‌نیازها پیش از اجرای ${output.command}`;
   }
 
   if (
     state === 'output-available' &&
     output.changed === false &&
-    ['project_write_file', 'project_patch_file'].includes(toolName)
+    ['project_write_file', 'project_replace_lines', 'project_patch_file'].includes(toolName)
   ) {
     return `بدون تغییر: ${shortPath || 'فایل پروژه'}`;
   }
@@ -551,6 +557,7 @@ function activityLabel(toolName: string, rawInput: unknown, rawOutput?: unknown,
     case 'project_write_file':
       return `${output.created === true ? 'ایجاد' : output.created === false ? 'ویرایش' : state === 'output-available' ? 'نوشتن' : 'در حال نوشتن'} ${shortPath || 'فایل پروژه'}`;
     case 'project_patch_file':
+    case 'project_replace_lines':
       return `${state === 'output-available' ? 'اصلاح' : 'در حال اصلاح'} ${shortPath || 'فایل پروژه'}`;
     case 'project_create_directory':
       return `${state === 'output-available' ? 'ایجاد پوشه' : 'در حال ایجاد پوشه'} ${shortPath || 'پروژه'}`;
@@ -658,7 +665,7 @@ function ToolActivityRow({
       ? 'i-ph:eye'
       : name === 'project_write_file' || name === 'project_create_directory'
         ? 'i-ph:file-plus'
-        : name === 'project_patch_file'
+        : name === 'project_patch_file' || name === 'project_replace_lines'
           ? 'i-ph:pen'
           : name === 'project_delete_path'
             ? 'i-ph:trash'

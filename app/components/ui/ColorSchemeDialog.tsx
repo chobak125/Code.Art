@@ -8,9 +8,16 @@ import { defaultDesignScheme, designFeatures, designFonts, paletteRoles } from '
 export interface ColorSchemeDialogProps {
   designScheme?: DesignScheme;
   setDesignScheme?: (scheme: DesignScheme) => void;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }
 
-export const ColorSchemeDialog: React.FC<ColorSchemeDialogProps> = ({ setDesignScheme, designScheme }) => {
+export const ColorSchemeDialog: React.FC<ColorSchemeDialogProps> = ({
+  setDesignScheme,
+  designScheme,
+  open,
+  onOpenChange,
+}) => {
   const [palette, setPalette] = useState<{ [key: string]: string }>(() => {
     if (designScheme?.palette) {
       return { ...defaultDesignScheme.palette, ...designScheme.palette };
@@ -23,6 +30,16 @@ export const ColorSchemeDialog: React.FC<ColorSchemeDialogProps> = ({ setDesignS
   const [font, setFont] = useState<string[]>(designScheme?.font || defaultDesignScheme.font);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [activeSection, setActiveSection] = useState<'colors' | 'typography' | 'features'>('colors');
+  const isControlled = open !== undefined;
+  const dialogOpen = open ?? isDialogOpen;
+
+  const setDialogOpen = (next: boolean) => {
+    if (!isControlled) {
+      setIsDialogOpen(next);
+    }
+
+    onOpenChange?.(next);
+  };
 
   useEffect(() => {
     if (designScheme) {
@@ -50,7 +67,7 @@ export const ColorSchemeDialog: React.FC<ColorSchemeDialogProps> = ({ setDesignS
 
   const handleSave = () => {
     setDesignScheme?.({ palette, features, font });
-    setIsDialogOpen(false);
+    setDialogOpen(false);
   };
 
   const handleReset = () => {
@@ -272,11 +289,13 @@ export const ColorSchemeDialog: React.FC<ColorSchemeDialogProps> = ({ setDesignS
 
   return (
     <div>
-      <IconButton title="پالت رنگ و طراحی" className="transition-all" onClick={() => setIsDialogOpen(!isDialogOpen)}>
-        <div className="i-ph:palette text-xl"></div>
-      </IconButton>
+      {!isControlled && (
+        <IconButton title="پالت رنگ و طراحی" className="transition-all" onClick={() => setDialogOpen(!dialogOpen)}>
+          <div className="i-ph:palette text-xl"></div>
+        </IconButton>
+      )}
 
-      <DialogRoot open={isDialogOpen} onOpenChange={setIsDialogOpen}>
+      <DialogRoot open={dialogOpen} onOpenChange={setDialogOpen}>
         <Dialog>
           <div className="py-4 px-4 min-w-[480px] max-w-[90vw] max-h-[85vh] flex flex-col gap-6 overflow-hidden">
             <div className="">
@@ -323,7 +342,7 @@ export const ColorSchemeDialog: React.FC<ColorSchemeDialogProps> = ({ setDesignS
                 {Object.keys(palette).length} رنگ • {font.length} فونت • {features.length} ویژگی
               </div>
               <div className="flex gap-3">
-                <Button variant="secondary" onClick={() => setIsDialogOpen(false)}>
+                <Button variant="secondary" onClick={() => setDialogOpen(false)}>
                   انصراف
                 </Button>
                 <Button

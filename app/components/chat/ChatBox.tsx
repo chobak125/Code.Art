@@ -6,8 +6,6 @@ import { APIKeyManager } from './APIKeyManager';
 import { AttachmentMenu } from './AttachmentMenu';
 import styles from './BaseChat.module.scss';
 import FilePreview from './FilePreview';
-import { McpTools } from './MCPTools';
-import { RulesSkillsModal } from './RulesSkillsModal';
 import { ScreenshotStateManager } from './ScreenshotStateManager';
 import { SendButton } from './SendButton.client';
 import { SupabaseConnection } from './SupabaseConnection';
@@ -15,9 +13,7 @@ import { TerminalContextAttachments } from './TerminalContextAttachments';
 import { ToolAccessMenu } from './ToolAccessMenu';
 import { ModelSelector } from '~/components/chat/ModelSelector';
 import { SpeechRecognitionButton } from '~/components/chat/SpeechRecognition';
-import { ColorSchemeDialog } from '~/components/ui/ColorSchemeDialog';
 import { IconButton } from '~/components/ui/IconButton';
-import { ExpoQrModal } from '~/components/workbench/ExpoQrModal';
 import type { ElementInfo } from '~/components/workbench/Inspector';
 import { isConnectorEnabledInPlatform, PLATFORM_CONFIG } from '~/config/platform';
 import { isGitHubConnected } from '~/lib/stores/githubConnection';
@@ -33,6 +29,19 @@ import type { DesignScheme } from '~/types/design-scheme';
 import type { ProviderInfo } from '~/types/model';
 import { classNames } from '~/utils/classNames';
 import { PROVIDER_LIST } from '~/utils/constants';
+
+const ExpoQrModal = React.lazy(() =>
+  import('~/components/workbench/ExpoQrModal').then((module) => ({ default: module.ExpoQrModal })),
+);
+const ColorSchemeDialog = React.lazy(() =>
+  import('~/components/ui/ColorSchemeDialog').then((module) => ({ default: module.ColorSchemeDialog })),
+);
+
+const McpTools = React.lazy(() => import('./MCPTools').then((module) => ({ default: module.McpTools })));
+
+const RulesSkillsModal = React.lazy(() =>
+  import('./RulesSkillsModal').then((module) => ({ default: module.RulesSkillsModal })),
+);
 
 interface ChatBoxProps {
   isModelSettingsCollapsed: boolean;
@@ -80,14 +89,15 @@ interface ChatBoxProps {
 }
 
 export const ChatBox: React.FC<ChatBoxProps> = (props) => {
-  const [isMcpToolsOpen, setIsMcpToolsOpen] = React.useState(false);
+  const [isMcpToolsOpen, setIsMcpToolsOpen] = React.useState<boolean>();
+  const [isDesignDialogOpen, setIsDesignDialogOpen] = React.useState<boolean>();
   const mcpToolsInitialized = useMCPStore((state) => state.isInitialized);
   const mcpSettings = useMCPStore((state) => state.settings);
   const setWebSearchEnabled = useMCPStore((state) => state.setWebSearchEnabled);
   const setConnectorEnabled = useMCPStore((state) => state.setConnectorEnabled);
   const serverTools = useMCPStore((state) => state.serverTools);
   const rulesSkillsState = useStore(rulesSkillsStore);
-  const [isRulesModalOpen, setIsRulesModalOpen] = React.useState(false);
+  const [isRulesModalOpen, setIsRulesModalOpen] = React.useState<boolean>();
   const attachedTerminalContexts = useStore(terminalContextAttachments);
 
   const activeRulesCount = rulesSkillsState.items.filter(
@@ -279,6 +289,7 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
       >
         <textarea
           ref={props.textareaRef}
+          disabled={!props.handleInputChange}
           className={classNames(
             'w-full ps-4 pt-4 pe-16 outline-none resize-none text-bolt-elements-textPrimary placeholder-bolt-elements-textTertiary bg-transparent text-sm',
             'transition-all duration-200',
@@ -384,14 +395,7 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
               {() => (
                 <AttachmentMenu
                   onAttachFile={() => props.handleFileUpload()} // Opens image file picker (image/* only)
-                  onOpenDesignDialog={() => {
-                    /*
-                     * Trigger the design dialog by programmatically clicking the hidden button
-                     * This is a workaround since ColorSchemeDialog manages its own state
-                     */
-                    const designButton = document.querySelector('[title="پالت رنگ و طراحی"]') as HTMLButtonElement;
-                    designButton?.click();
-                  }}
+                  onOpenDesignDialog={() => setIsDesignDialogOpen(true)}
                   onEnhancePrompt={() => {
                     props.enhancePrompt?.();
                   }}
@@ -407,12 +411,26 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
               )}
             </ClientOnly>
             <ClientOnly>{() => <ToolAccessMenu />}</ClientOnly>
-            {/* Hidden components for programmatic access from menu */}
-            <div className="hidden">
-              <ColorSchemeDialog designScheme={props.designScheme} setDesignScheme={props.setDesignScheme} />
-              {PLATFORM_CONFIG.features.externalCloudConnectors.supabase && <SupabaseConnection />}
-            </div>
-            <McpTools open={isMcpToolsOpen} onOpenChange={setIsMcpToolsOpen} />
+            {PLATFORM_CONFIG.features.externalCloudConnectors.supabase && (
+              <div className="hidden">
+                <SupabaseConnection />
+              </div>
+            )}
+            {isDesignDialogOpen !== undefined && (
+              <React.Suspense fallback={null}>
+                <ColorSchemeDialog
+                  open={isDesignDialogOpen}
+                  onOpenChange={setIsDesignDialogOpen}
+                  designScheme={props.designScheme}
+                  setDesignScheme={props.setDesignScheme}
+                />
+              </React.Suspense>
+            )}
+            {isMcpToolsOpen !== undefined && (
+              <React.Suspense fallback={null}>
+                <McpTools open={isMcpToolsOpen} onOpenChange={setIsMcpToolsOpen} />
+              </React.Suspense>
+            )}
             <DropdownMenu.Root>
               <DropdownMenu.Trigger asChild>
                 <button
@@ -514,19 +532,23 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
                 قوانین و مهارت‌ها{activeRulesCount > 0 ? ` (${activeRulesCount.toLocaleString('fa-IR')})` : ''}
               </span>
             </IconButton>
-            <RulesSkillsModal
-              open={isRulesModalOpen}
-              onOpenChange={setIsRulesModalOpen}
-              activeProvider={props.provider?.name}
-              activeModel={props.model}
-              projectId={rulesSkillsState.activeProjectId}
-              onInsertSkillCommand={(slug) => {
-                const prefix = props.input.trim() ? `${props.input.trimEnd()} /${slug} ` : `/${slug} `;
-                props.handleInputChange?.({
-                  target: { value: prefix },
-                } as React.ChangeEvent<HTMLTextAreaElement>);
-              }}
-            />
+            {isRulesModalOpen !== undefined && (
+              <React.Suspense fallback={null}>
+                <RulesSkillsModal
+                  open={isRulesModalOpen}
+                  onOpenChange={setIsRulesModalOpen}
+                  activeProvider={props.provider?.name}
+                  activeModel={props.model}
+                  projectId={rulesSkillsState.activeProjectId}
+                  onInsertSkillCommand={(slug) => {
+                    const prefix = props.input.trim() ? `${props.input.trimEnd()} /${slug} ` : `/${slug} `;
+                    props.handleInputChange?.({
+                      target: { value: prefix },
+                    } as React.ChangeEvent<HTMLTextAreaElement>);
+                  }}
+                />
+              </React.Suspense>
+            )}
             <IconButton
               title="دیتابیس داخلی پروژه (PostgreSQL)"
               className="transition-all flex items-center gap-1 bg-bolt-elements-item-backgroundDefault text-bolt-elements-item-contentDefault hover:text-emerald-500"
@@ -555,7 +577,11 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
               )}
             </IconButton>
           </div>
-          <ExpoQrModal open={props.qrModalOpen} onClose={() => props.setQrModalOpen(false)} />
+          {props.qrModalOpen && (
+            <React.Suspense fallback={null}>
+              <ExpoQrModal open={props.qrModalOpen} onClose={() => props.setQrModalOpen(false)} />
+            </React.Suspense>
+          )}
         </div>
       </div>
     </div>

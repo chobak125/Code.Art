@@ -3,27 +3,21 @@ import { logger } from './logger';
 import { isMobile } from './mobile';
 import { isMac, isWindows, isLinux } from './os';
 
-// Lazy import to avoid circular dependencies
-let logStore: any = null;
+// Lazy loading keeps the debug logger independent of the log store at startup.
+type DebugLogStore = typeof import('~/lib/stores/logs').logStore;
 
-const getLogStore = () => {
-  if (!logStore && typeof window !== 'undefined') {
-    try {
-      // Import and set the logStore on first access
-      import('~/lib/stores/logs')
-        .then(({ logStore: store }) => {
-          logStore = store;
-        })
-        .catch(() => {
-          // Ignore import errors
-        });
-    } catch {
-      // Ignore errors
-    }
-  }
+let pendingLogStore: Promise<DebugLogStore | undefined> | undefined;
 
-  return logStore;
-};
+function loadLogStore() {
+  pendingLogStore ??= import('~/lib/stores/logs')
+    .then(({ logStore }) => logStore)
+    .catch(() => {
+      pendingLogStore = undefined;
+      return undefined;
+    });
+
+  return pendingLogStore;
+}
 
 // Configuration interface for debug logger
 export interface DebugLoggerConfig {
@@ -707,26 +701,23 @@ class DebugLogger {
         this._flushTerminalLogs();
       }
 
-      const [systemInfo, appInfo, performanceInfo, state] = await Promise.all([
+      const [systemInfo, appInfo, performanceInfo, store] = await Promise.all([
         this._collectSystemInfo(),
         this._collectAppInfo(),
         Promise.resolve(this._collectPerformanceInfo()),
-        Promise.resolve(this._collectStateInfo()),
+        loadLogStore(),
       ]);
-
-      // Get logs from logStore with proper error handling
-      const logStoreLogs = await this._getLogStoreLogs();
 
       const debugData: DebugLogData = {
         timestamp: new Date().toISOString(),
         sessionId: this._generateSessionId(),
         systemInfo,
         appInfo,
-        logs: [...this._logs.toArray(), ...logStoreLogs],
+        logs: [...this._logs.toArray(), ...this._getLogStoreLogs(store)],
         errors: this._errors.toArray(),
         networkRequests: this._networkRequests.toArray(),
         performance: performanceInfo,
-        state,
+        state: this._collectStateInfo(store),
         userActions: this._userActions.toArray(),
         terminalLogs: this._terminalLogs.toArray(),
       };
@@ -743,23 +734,9 @@ class DebugLogger {
     }
   }
 
-  private async _getLogStoreLogs(): Promise<LogEntry[]> {
+  private _getLogStoreLogs(store?: DebugLogStore): LogEntry[] {
     try {
-      const store = getLogStore();
-
-      if (!store) {
-        // Try to load the store if not already loaded
-        try {
-          const { logStore: storeModule } = await import('~/lib/stores/logs');
-          logStore = storeModule;
-
-          return this._getLogStoreLogs();
-        } catch {
-          return [];
-        }
-      }
-
-      const logs = store.getLogs?.() || [];
+      const logs = store?.getLogs?.() || [];
 
       return logs.slice(0, 500).map((log: any) => ({
         timestamp: log.timestamp,
@@ -988,9 +965,7 @@ class DebugLogger {
     };
   }
 
-  private _collectStateInfo(): StateEntry {
-    const store = getLogStore();
-
+  private _collectStateInfo(store?: DebugLogStore): StateEntry {
     let alerts: StateEntry['alerts'] = [];
 
     // Get recent alerts from logStore

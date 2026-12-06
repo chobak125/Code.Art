@@ -153,53 +153,67 @@ export const TerminalTabs = memo(() => {
           <div className="flex items-center bg-bolt-elements-background-depth-2 border-y border-bolt-elements-borderColor gap-1.5 min-h-[34px] p-2">
             {Array.from({ length: terminalCount + 1 }, (_, index) => {
               const isActive = activeTerminal === index;
+              const terminalName = index === 0 ? 'ترمینال CodeArt' : `ترمینال ${terminalCount > 1 ? index : ''}`.trim();
 
               return (
                 <React.Fragment key={index}>
                   {index == 0 ? (
-                    <button
-                      key={index}
-                      className={classNames(
-                        'flex items-center text-sm cursor-pointer gap-1.5 px-3 py-2 h-full whitespace-nowrap rounded-full',
-                        {
-                          'bg-bolt-elements-terminals-buttonBackground text-bolt-elements-textSecondary hover:text-bolt-elements-textPrimary':
-                            isActive,
-                          'bg-bolt-elements-background-depth-2 text-bolt-elements-textSecondary hover:bg-bolt-elements-terminals-buttonBackground':
-                            !isActive,
-                        },
-                      )}
-                      onClick={() => setActiveTerminal(index)}
+                    <div
+                      className={classNames('flex items-center gap-1 rounded-full px-1.5 py-1', {
+                        'bg-bolt-elements-terminals-buttonBackground text-bolt-elements-textSecondary hover:text-bolt-elements-textPrimary':
+                          isActive,
+                        'bg-bolt-elements-background-depth-2 text-bolt-elements-textSecondary hover:bg-bolt-elements-terminals-buttonBackground':
+                          !isActive,
+                      })}
                     >
-                      <div className="i-ph:terminal-window-duotone text-lg" />
-                      ترمینال CodeArt
-                    </button>
-                  ) : (
-                    <React.Fragment>
                       <button
-                        key={index}
-                        className={classNames(
-                          'flex items-center text-sm cursor-pointer gap-1.5 px-3 py-2 h-full whitespace-nowrap rounded-full',
-                          {
-                            'bg-bolt-elements-terminals-buttonBackground text-bolt-elements-textPrimary': isActive,
-                            'bg-bolt-elements-background-depth-2 text-bolt-elements-textSecondary hover:bg-bolt-elements-terminals-buttonBackground':
-                              !isActive,
-                          },
-                        )}
+                        type="button"
+                        className="flex items-center text-sm cursor-pointer gap-1.5 px-1.5 whitespace-nowrap bg-transparent"
                         onClick={() => setActiveTerminal(index)}
                       >
                         <div className="i-ph:terminal-window-duotone text-lg" />
-                        ترمینال {terminalCount > 1 && index}
-                        <button
-                          className="bg-transparent text-bolt-elements-textTertiary hover:text-bolt-elements-textPrimary hover:bg-transparent rounded"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            closeTerminal(index);
-                          }}
-                        >
-                          <div className="i-ph:x text-xs" />
-                        </button>
+                        {terminalName}
                       </button>
-                    </React.Fragment>
+                      <TerminalContextMenu
+                        terminalName={terminalName}
+                        getTerminal={() => terminalRefs.current.get(index)?.getTerminal()}
+                        commands={commandHistory}
+                        className="text-bolt-elements-textSecondary hover:text-bolt-elements-textPrimary"
+                      />
+                    </div>
+                  ) : (
+                    <div
+                      className={classNames('flex items-center gap-1 rounded-full px-1.5 py-1', {
+                        'bg-bolt-elements-terminals-buttonBackground text-bolt-elements-textSecondary hover:text-bolt-elements-textPrimary':
+                          isActive,
+                        'bg-bolt-elements-background-depth-2 text-bolt-elements-textSecondary hover:bg-bolt-elements-terminals-buttonBackground':
+                          !isActive,
+                      })}
+                    >
+                      <button
+                        type="button"
+                        className="flex items-center text-sm cursor-pointer gap-1.5 px-1.5 whitespace-nowrap bg-transparent"
+                        onClick={() => setActiveTerminal(index)}
+                      >
+                        <div className="i-ph:terminal-window-duotone text-lg" />
+                        {terminalName}
+                      </button>
+                      <TerminalContextMenu
+                        terminalName={terminalName}
+                        getTerminal={() => terminalRefs.current.get(index)?.getTerminal()}
+                        commands={commandHistory.filter((command) => command.terminalName === terminalName)}
+                        className="text-bolt-elements-textSecondary hover:text-bolt-elements-textPrimary"
+                      />
+                      <button
+                        type="button"
+                        title="بستن ترمینال"
+                        aria-label={`بستن ${terminalName}`}
+                        className="rounded-full bg-transparent p-1 text-bolt-elements-textSecondary hover:bg-bolt-elements-item-backgroundActive hover:text-bolt-elements-textPrimary"
+                        onClick={() => closeTerminal(index)}
+                      >
+                        <div className="i-ph:x text-xs" />
+                      </button>
+                    </div>
                   )}
                 </React.Fragment>
               );
@@ -224,11 +238,6 @@ export const TerminalTabs = memo(() => {
                   }
                 }
               }}
-            />
-            <TerminalContextMenu
-              terminalName={activeTerminal === 0 ? 'ترمینال CodeArt' : `ترمینال ${activeTerminal}`}
-              getTerminal={() => terminalRefs.current.get(activeTerminal)?.getTerminal()}
-              commands={commandHistory}
             />
             <IconButton
               className="ms-auto"
@@ -306,10 +315,12 @@ function TerminalContextMenu({
   terminalName,
   getTerminal,
   commands,
+  className,
 }: {
   terminalName: string;
   getTerminal: () => XTerm | undefined;
   commands: TerminalCommandRecord[];
+  className?: string;
 }) {
   const attachBuffer = (kind: Extract<TerminalContextKind, 'last-lines' | 'session' | 'selection'>) => {
     const terminal = getTerminal();
@@ -354,7 +365,10 @@ function TerminalContextMenu({
           type="button"
           title="افزودن خروجی ترمینال به گفتگو"
           aria-label={`افزودن خروجی ${terminalName} به گفتگو`}
-          className="rounded-md p-1.5 text-bolt-elements-textTertiary hover:bg-bolt-elements-item-backgroundActive hover:text-bolt-elements-textPrimary"
+          className={classNames(
+            'rounded-md bg-transparent p-1.5 hover:bg-bolt-elements-item-backgroundActive',
+            className ?? 'text-bolt-elements-textTertiary hover:text-bolt-elements-textPrimary',
+          )}
         >
           <span className="i-ph:paperclip text-base" />
         </button>

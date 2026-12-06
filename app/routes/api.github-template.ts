@@ -1,4 +1,11 @@
 import JSZip from 'jszip';
+import { STARTER_TEMPLATES } from '~/utils/constants';
+
+const starterRepositories = new Set(STARTER_TEMPLATES.map(({ githubRepo }) => githubRepo));
+
+function canIncludeTemplateFile(path: string, size: number) {
+  return size < 100_000 || /(?:package-lock\.json|yarn\.lock|pnpm-lock\.yaml)$/.test(path);
+}
 
 function decodeTextFile(bytes: Uint8Array): string | null {
   /*
@@ -14,6 +21,26 @@ function decodeTextFile(bytes: Uint8Array): string | null {
   } catch {
     return null;
   }
+}
+
+async function fetchGitHub(url: string, githubToken: string | undefined, headers: HeadersInit = {}) {
+  const requestHeaders = new Headers(headers);
+  requestHeaders.set('User-Agent', 'CodeArt');
+
+  if (githubToken) {
+    requestHeaders.set('Authorization', `Bearer ${githubToken}`);
+  }
+
+  const response = await fetch(url, { headers: requestHeaders });
+
+  // A stale or invalid optional token should not prevent access to public templates.
+  if (response.status === 401 && githubToken) {
+    requestHeaders.delete('Authorization');
+
+    return fetch(url, { headers: requestHeaders });
+  }
+
+  return response;
 }
 
 // Function to detect if we're running in Cloudflare
@@ -44,12 +71,8 @@ async function fetchRepoContentsCloudflare(repo: string, githubToken?: string) {
   const baseUrl = 'https://api.github.com';
 
   // Get repository info to find default branch
-  const repoResponse = await fetch(`${baseUrl}/repos/${repo}`, {
-    headers: {
-      Accept: 'application/vnd.github.v3+json',
-      'User-Agent': 'CodeArt',
-      ...(githubToken ? { Authorization: `Bearer ${githubToken}` } : {}),
-    },
+  const repoResponse = await fetchGitHub(`${baseUrl}/repos/${repo}`, githubToken, {
+    Accept: 'application/vnd.github.v3+json',
   });
 
   if (!repoResponse.ok) {
@@ -69,13 +92,11 @@ async function fetchRepoContentsCloudflare(repo: string, githubToken?: string) {
   const defaultBranch = repoData.default_branch;
 
   // Get the tree recursively
-  const treeResponse = await fetch(`${baseUrl}/repos/${repo}/git/trees/${defaultBranch}?recursive=1`, {
-    headers: {
-      Accept: 'application/vnd.github.v3+json',
-      'User-Agent': 'CodeArt',
-      ...(githubToken ? { Authorization: `Bearer ${githubToken}` } : {}),
-    },
-  });
+  const treeResponse = await fetchGitHub(
+    `${baseUrl}/repos/${repo}/git/trees/${defaultBranch}?recursive=1`,
+    githubToken,
+    { Accept: 'application/vnd.github.v3+json' },
+  );
 
   if (!treeResponse.ok) {
     throw new Error(`Failed to fetch repository tree: ${treeResponse.status}`);
@@ -93,18 +114,7 @@ async function fetchRepoContentsCloudflare(repo: string, githubToken?: string) {
       return false;
     }
 
-    // Allow lock files even if they're large
-    const isLockFile =
-      item.path.endsWith('package-lock.json') ||
-      item.path.endsWith('yarn.lock') ||
-      item.path.endsWith('pnpm-lock.yaml');
-
-    // For non-lock files, limit size to 100KB
-    if (!isLockFile && item.size >= 100000) {
-      return false;
-    }
-
-    return true;
+    return canIncludeTemplateFile(item.path, item.size);
   });
 
   // Fetch file contents in batches to avoid overwhelming the API
@@ -116,12 +126,8 @@ async function fetchRepoContentsCloudflare(repo: string, githubToken?: string) {
 
     const batchPromises = batch.map(async (file: any) => {
       try {
-        const contentResponse = await fetch(`${baseUrl}/repos/${repo}/contents/${file.path}`, {
-          headers: {
-            Accept: 'application/vnd.github.v3+json',
-            'User-Agent': 'CodeArt',
-            ...(githubToken ? { Authorization: `Bearer ${githubToken}` } : {}),
-          },
+        const contentResponse = await fetchGitHub(`${baseUrl}/repos/${repo}/contents/${file.path}`, githubToken, {
+          Accept: 'application/vnd.github.v3+json',
         });
 
         if (!contentResponse.ok) {
@@ -166,12 +172,8 @@ async function fetchRepoContentsZip(repo: string, githubToken?: string) {
   const baseUrl = 'https://api.github.com';
 
   // Get the latest release
-  const releaseResponse = await fetch(`${baseUrl}/repos/${repo}/releases/latest`, {
-    headers: {
-      Accept: 'application/vnd.github.v3+json',
-      'User-Agent': 'CodeArt',
-      ...(githubToken ? { Authorization: `Bearer ${githubToken}` } : {}),
-    },
+  const releaseResponse = await fetchGitHub(`${baseUrl}/repos/${repo}/releases/latest`, githubToken, {
+    Accept: 'application/vnd.github.v3+json',
   });
 
   if (!releaseResponse.ok) {
@@ -186,11 +188,7 @@ async function fetchRepoContentsZip(repo: string, githubToken?: string) {
   const zipballUrl = releaseData.zipball_url;
 
   // Fetch the zipball
-  const zipResponse = await fetch(zipballUrl, {
-    headers: {
-      ...(githubToken ? { Authorization: `Bearer ${githubToken}` } : {}),
-    },
-  });
+  const zipResponse = await fetchGitHub(zipballUrl, githubToken);
 
   if (!zipResponse.ok) {
     throw new Error(`Failed to fetch release zipball: ${zipResponse.status}`);
@@ -262,33 +260,72 @@ async function fetchRepoContentsBranchArchive(repo: string) {
       throw new Error(`Failed to fetch ${branch} branch archive: ${response.status}`);
     }
 
-    const zip = await JSZip.loadAsync(await response.arrayBuffer());
-
-    const rootFolder = Object.keys(zip.files)
-      .find((path) => path.includes('/'))
-      ?.split('/')[0];
-
-    if (!rootFolder) {
-      throw new Error(`The ${branch} branch archive for ${repo} is empty`);
-    }
-
-    const files = await Promise.all(
-      Object.entries(zip.files).map(async ([filename, entry]) => {
-        if (entry.dir || !filename.startsWith(`${rootFolder}/`)) {
-          return null;
-        }
-
-        const path = filename.slice(rootFolder.length + 1);
-        const content = decodeTextFile(await entry.async('uint8array'));
-
-        return content === null ? null : { name: path.split('/').pop() || '', path, content };
-      }),
-    );
-
-    return files.filter((file) => file !== null);
+    return readBranchArchive(response);
   }
 
   throw new Error(`No main or master branch archive found for ${repo}`);
+}
+
+async function readBranchArchive(response: Response, limitFileSizes = false) {
+  const zip = await JSZip.loadAsync(await response.arrayBuffer());
+
+  const rootFolder = Object.keys(zip.files)
+    .find((path) => path.includes('/'))
+    ?.split('/')[0];
+
+  if (!rootFolder) {
+    throw new Error('The branch archive is empty');
+  }
+
+  const files = await Promise.all(
+    Object.entries(zip.files).map(async ([filename, entry]) => {
+      if (entry.dir || !filename.startsWith(`${rootFolder}/`)) {
+        return null;
+      }
+
+      const path = filename.slice(rootFolder.length + 1);
+      const bytes = await entry.async('uint8array');
+
+      if (limitFileSizes && !canIncludeTemplateFile(path, bytes.length)) {
+        return null;
+      }
+
+      const content = decodeTextFile(bytes);
+
+      return content === null ? null : { name: path.split('/').pop() || '', path, content };
+    }),
+  );
+
+  return files.filter((file) => file !== null);
+}
+
+async function fetchCloudflareTemplate(repo: string, githubToken: string | undefined) {
+  if (starterRepositories.has(repo)) {
+    try {
+      // HEAD resolves to the default branch in one public GitHub request.
+      const response = await fetch(`https://codeload.github.com/${repo}/zip/HEAD`);
+
+      if (response.ok) {
+        const files = await readBranchArchive(response, true);
+
+        if (files.length > 0) {
+          return files;
+        }
+      }
+    } catch (error) {
+      console.warn('Failed to load the starter archive, falling back to the GitHub API:', error);
+    }
+  }
+
+  try {
+    return await fetchRepoContentsCloudflare(repo, githubToken);
+  } catch (error) {
+    if (!(error instanceof Error) || !error.message.includes('GitHub API rate limit exceeded')) {
+      throw error;
+    }
+
+    return fetchRepoContentsBranchArchive(repo);
+  }
 }
 
 export async function loader({ request, context }: { request: Request; context: any }) {
@@ -304,21 +341,9 @@ export async function loader({ request, context }: { request: Request; context: 
     const githubToken =
       context?.cloudflare?.env?.GITHUB_TOKEN || process.env.GITHUB_TOKEN || process.env.VITE_GITHUB_ACCESS_TOKEN;
 
-    let fileList;
-
-    if (isCloudflareEnvironment(context)) {
-      try {
-        fileList = await fetchRepoContentsCloudflare(repo, githubToken);
-      } catch (error) {
-        if (!(error instanceof Error) || !error.message.includes('GitHub API rate limit exceeded')) {
-          throw error;
-        }
-
-        fileList = await fetchRepoContentsBranchArchive(repo);
-      }
-    } else {
-      fileList = await fetchRepoContentsZip(repo, githubToken);
-    }
+    const fileList = isCloudflareEnvironment(context)
+      ? await fetchCloudflareTemplate(repo, githubToken)
+      : await fetchRepoContentsZip(repo, githubToken);
 
     // Filter out Git metadata for both methods
     const filteredFiles = fileList.filter((file: any) => file.path !== '.git' && !file.path.startsWith('.git/'));

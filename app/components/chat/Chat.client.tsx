@@ -1,16 +1,19 @@
 import { useChat } from '@ai-sdk/react';
 import { useStore } from '@nanostores/react';
-import { DefaultChatTransport, lastAssistantMessageIsCompleteWithToolCalls, type UIMessage } from 'ai';
+import { DefaultChatTransport, type UIMessage } from 'ai';
 import { useAnimate } from 'framer-motion';
 import Cookies from 'js-cookie';
-import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { toast } from 'react-toastify';
 import { BaseChat } from './BaseChat';
+import { loadTranscript } from './load-transcript';
+import { shouldContinueAfterToolResults } from './toolActivity';
 import type { ElementInfo } from '~/components/workbench/Inspector';
 import { API_KEYS_UPDATED_EVENT, type ApiKeysUpdatedDetail } from '~/lib/api/apiKeys';
 import { removeSecureCookie, setSecureCookie } from '~/lib/api/secure-cookies';
 import { isServerAgentTool } from '~/lib/common/agentLoop';
+import { getChatRequestFiles } from '~/lib/common/chatRequestFiles';
 import { STARTER_BUILD_FLAG } from '~/lib/common/starterBuild';
 import {
   CODEX_CLI_PROVIDER,
@@ -24,6 +27,7 @@ import {
 import { buildCodexOrchestratedPrompt } from '~/lib/desktop/codex-protocol';
 import { useMessageParser, usePromptEnhancer, useShortcuts } from '~/lib/hooks';
 import { useSettings } from '~/lib/hooks/useSettings';
+import { journeys } from '~/lib/performance/metrics';
 import { description, useChatHistory } from '~/lib/persistence';
 import {
   createMessage,
@@ -41,7 +45,7 @@ import { pluginDatabase } from '~/lib/plugins/database';
 import type { PluginManifest } from '~/lib/plugins/schema';
 import { pluginManifestSchema } from '~/lib/plugins/schema';
 import { compileRulesAndSkillsPrompt } from '~/lib/rules-skills/types';
-import { callProjectMcpTool, PROJECT_TOOL_NAMES } from '~/lib/runtime/projectMcp';
+import { PROJECT_TOOL_NAMES } from '~/lib/runtime/projectMcp.tools';
 import { authStore, getApiBaseUrl, getClientHeaders, refreshAuthSession } from '~/lib/stores/auth';
 import { chatStore } from '~/lib/stores/chat';
 import { logStore } from '~/lib/stores/logs';
@@ -69,7 +73,7 @@ import { cubicEasingFn } from '~/utils/easings';
 import { filesToArtifacts } from '~/utils/fileUtils';
 import { createScopedLogger, renderLogger } from '~/utils/logger';
 import { resolveProjectCallContext } from '~/utils/projectCallContext';
-import { createCommandsMessage, detectProjectCommands } from '~/utils/projectCommands';
+import { createCommandsMessage, detectProjectCommands, type ProjectCommands } from '~/utils/projectCommands';
 import { createSampler } from '~/utils/sampler';
 import { getTemplates, selectStarterTemplate } from '~/utils/selectStarterTemplate';
 
@@ -78,23 +82,46 @@ const logger = createScopedLogger('Chat');
 export function Chat() {
   renderLogger.trace('Chat');
 
-  const { ready, initialMessages, chatChanged, storeMessageHistory, importChat, exportChat } = useChatHistory();
+  const {
+    ready,
+    openingSavedChat,
+    initialMessages,
+    archivedMessages,
+    restoredProject,
+    chatChanged,
+    storeMessageHistory,
+    importChat,
+    exportChat,
+  } = useChatHistory();
+
   const title = useStore(description);
+
+  useEffect(() => {
+    if (openingSavedChat) {
+      void loadTranscript().catch(() => undefined);
+    }
+  }, [openingSavedChat]);
+
   useEffect(() => {
     workbenchStore.setReloadedMessages(initialMessages.map((m) => m.id));
   }, [initialMessages]);
 
   return (
     <>
-      {ready && (
+      {ready ? (
         <ChatImpl
           description={title}
           initialMessages={initialMessages}
+          archivedMessages={archivedMessages}
+          restoredProject={restoredProject}
           chatChanged={chatChanged}
+          isSavedChat={openingSavedChat || initialMessages.length > 0 || archivedMessages.length > 0}
           exportChat={exportChat}
           storeMessageHistory={storeMessageHistory}
           importChat={importChat}
         />
+      ) : (
+        <BaseChat />
       )}
     </>
   );
@@ -130,6 +157,9 @@ const processSampledMessages = createSampler(
 
 interface ChatProps {
   initialMessages: UIMessage[];
+  archivedMessages: UIMessage[];
+  restoredProject?: ProjectCommands;
+  isSavedChat?: boolean;
 
   /** True when `initialMessages` belong to a different chat than the ones they replace. */
   chatChanged: boolean;
@@ -141,17 +171,35 @@ interface ChatProps {
 }
 
 export const ChatImpl = memo(
-  ({ description, initialMessages, chatChanged, storeMessageHistory, importChat, exportChat }: ChatProps) => {
+  ({
+    description,
+    initialMessages,
+    archivedMessages,
+    restoredProject,
+    isSavedChat = false,
+    chatChanged,
+    storeMessageHistory,
+    importChat,
+    exportChat,
+  }: ChatProps) => {
     useShortcuts();
 
     const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+    useEffect(() => {
+      if (textareaRef.current && performance.getEntriesByName('app-launch:interactive', 'measure').length === 0) {
+        journeys.appLaunch.interactive();
+      }
+    }, []);
+
     const hasAppliedInitialMessagesRef = useRef(false);
-    const [chatStarted, setChatStarted] = useState(initialMessages.length > 0);
+    const startedRestoredProjectRef = useRef<ProjectCommands>(undefined);
+    const hasStoredMessages = initialMessages.length > 0 || archivedMessages.length > 0;
+    const [chatStarted, setChatStarted] = useState(hasStoredMessages);
     const [uploadedFiles, setUploadedFiles] = useState<File[]>([]);
     const [imageDataList, setImageDataList] = useState<string[]>([]);
     const [searchParams, setSearchParams] = useSearchParams();
     const [fakeLoading, setFakeLoading] = useState(false);
-    const files = useStore(workbenchStore.files);
     const [designScheme, setDesignScheme] = useState<DesignScheme>(defaultDesignScheme);
     const actionAlert = useStore(workbenchStore.alert);
     const deployAlert = useStore(workbenchStore.deployAlert);
@@ -201,12 +249,17 @@ export const ChatImpl = memo(
     const [agentMode, setAgentMode] = useState(() => Cookies.get('agentMode') === 'true');
     const [selectedElement, setSelectedElement] = useState<ElementInfo | null>(null);
     const mcpSettings = useMCPStore((state) => state.settings);
+    const initializeMcp = useMCPStore((state) => state.initialize);
     const installedPlugins = usePluginStore((state) => state.plugins);
     const initializePlugins = usePluginStore((state) => state.initialize);
 
     useEffect(() => {
       void initializePlugins();
     }, [initializePlugins]);
+
+    useEffect(() => {
+      void initializeMcp();
+    }, [initializeMcp]);
 
     /*
      * v5 removed the managed input state: `input`, `setInput` and
@@ -227,12 +280,24 @@ export const ChatImpl = memo(
       () => undefined,
     );
 
-    const bodyRef = useRef({
+    const activePlugins = useMemo(
+      () =>
+        installedPlugins
+          .filter((plugin) => plugin.enabled)
+          .map((plugin) => {
+            const manifest = plugin.manifest as PluginManifest;
+            const tools = manifest.tools.filter((tool) => plugin.configuration[`toolDisabled:${tool}`] !== true);
+
+            return { id: plugin.id, adapter: manifest.contribution.adapter, tools };
+          })
+          .filter((plugin) => plugin.tools.length > 0),
+      [installedPlugins],
+    );
+
+    const requestSettings = {
       apiKeys,
-      files,
       promptId,
       projectId: activeChatId || 'default',
-      rulesSkills: rulesSkillsStore.get().items,
       contextOptimization: contextOptimizationEnabled,
       chatMode,
       agentMode,
@@ -251,51 +316,33 @@ export const ChatImpl = memo(
       webSearchEnabled: mcpSettings.webSearchEnabled,
       connectorEnabled: mcpSettings.connectorEnabled,
       toolEnabled: mcpSettings.toolEnabled,
-      plugins: installedPlugins
-        .filter((plugin) => plugin.enabled)
-        .map((plugin) => {
-          const manifest = plugin.manifest as PluginManifest;
-          const tools = manifest.tools.filter((tool) => plugin.configuration[`toolDisabled:${tool}`] !== true);
-
-          return { id: plugin.id, adapter: manifest.contribution.adapter, tools };
-        })
-        .filter((plugin) => plugin.tools.length > 0),
-    });
-
-    bodyRef.current = {
-      apiKeys,
-      files,
-      promptId,
-      projectId: activeChatId || 'default',
-      rulesSkills: rulesSkillsStore.get().items,
-      contextOptimization: contextOptimizationEnabled,
-      chatMode,
-      agentMode,
-      designScheme,
-      supabase: {
-        isConnected: Boolean(projectDb.database),
-        hasSelectedProject: Boolean(projectDb.database),
-        credentials: projectDb.database
-          ? {
-              supabaseUrl: '/api/project-db/rest',
-              anonKey: projectDb.database.apiKey,
-            }
-          : undefined,
-      },
-      maxLLMSteps: mcpSettings.maxLLMSteps,
-      webSearchEnabled: mcpSettings.webSearchEnabled,
-      connectorEnabled: mcpSettings.connectorEnabled,
-      toolEnabled: mcpSettings.toolEnabled,
-      plugins: installedPlugins
-        .filter((plugin) => plugin.enabled)
-        .map((plugin) => {
-          const manifest = plugin.manifest as PluginManifest;
-          const tools = manifest.tools.filter((tool) => plugin.configuration[`toolDisabled:${tool}`] !== true);
-
-          return { id: plugin.id, adapter: manifest.contribution.adapter, tools };
-        })
-        .filter((plugin) => plugin.tools.length > 0),
+      plugins: activePlugins,
     };
+
+    const requestSettingsRef = useRef(requestSettings);
+    requestSettingsRef.current = requestSettings;
+
+    const [transport] = useState(
+      () =>
+        new DefaultChatTransport({
+          api: `${getApiBaseUrl()}/api/chat`,
+          headers: () => getClientHeaders(),
+
+          // Read the latest project files on send without subscribing the chat UI to file updates.
+          body: () => {
+            const settings = requestSettingsRef.current;
+
+            return {
+              ...settings,
+              files: getChatRequestFiles(
+                workbenchStore.files.get(),
+                settings.chatMode === 'build' && settings.agentMode,
+              ),
+              rulesSkills: rulesSkillsStore.get().items,
+            };
+          },
+        }),
+    );
 
     const {
       messages,
@@ -306,23 +353,7 @@ export const ChatImpl = memo(
       error,
       addToolOutput,
     } = useChat({
-      transport: new DefaultChatTransport({
-        api: `${getApiBaseUrl()}/api/chat`,
-        headers: () => getClientHeaders(),
-
-        /*
-         * body is resolved per request, but only if it is a function. Passing a
-         * plain object froze every value here at first render, which silently
-         * staled the API keys, chat mode and step limit. Without this the
-         * server received no chatMode at all and answered with discussPrompt()
-         * instead of the build prompt, so no artifacts were ever produced.
-         */
-        body: () => ({
-          ...bodyRef.current,
-          projectId: activeChatId || 'default',
-          rulesSkills: rulesSkillsStore.get().items,
-        }),
-      }),
+      transport,
 
       /*
        * v5 removed useChat's `data` array. data-progress parts now arrive here
@@ -344,7 +375,7 @@ export const ChatImpl = memo(
        * Without this, approving an MCP tool updated the UI locally and never
        * reached the server, stalling the conversation.
        */
-      sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithToolCalls,
+      sendAutomaticallyWhen: shouldContinueAfterToolResults,
       onError: (e) => {
         setFakeLoading(false);
         void refreshAuthSession(true);
@@ -575,8 +606,6 @@ export const ChatImpl = memo(
           return;
         }
 
-        executingProjectCallsRef.current.add(toolCallId);
-
         const origin = projectCallGenerationsRef.current.get(toolCallId);
 
         const executionContext = resolveProjectCallContext(
@@ -594,13 +623,20 @@ export const ChatImpl = memo(
           return;
         }
 
+        executingProjectCallsRef.current.add(toolCallId);
+
         const abortController = new AbortController();
         projectToolControllersRef.current.set(toolCallId, abortController);
-        void callProjectMcpTool(tool, input as Record<string, unknown>, {
-          signal: abortController.signal,
-          generation: executionContext?.generation,
-          chatId: executionContext?.chatId,
-        })
+        void import('~/lib/runtime/projectMcp')
+          .then(({ callProjectMcpTool }) => {
+            abortController.signal.throwIfAborted();
+
+            return callProjectMcpTool(tool, input as Record<string, unknown>, {
+              signal: abortController.signal,
+              generation: executionContext?.generation,
+              chatId: executionContext?.chatId,
+            });
+          })
           .then((result) => {
             if (abortController.signal.aborted) {
               return;
@@ -721,13 +757,13 @@ export const ChatImpl = memo(
 
       setMessages(initialMessages);
 
-      const hasMessages = initialMessages.length > 0;
+      const hasMessages = initialMessages.length > 0 || archivedMessages.length > 0;
       setChatStarted(hasMessages);
       chatStore.setKey('started', hasMessages);
       setProgressAnnotations([]);
       resetEnhancer();
 
-      if (!hasMessages) {
+      if (!hasMessages && chatChanged) {
         setInput('');
       }
 
@@ -743,10 +779,31 @@ export const ChatImpl = memo(
 
       parseMessages(initialMessages, false);
 
-      if (initialMessages.length > 0) {
+      const activeChatId = chatId.get();
+
+      if (restoredProject && activeChatId && startedRestoredProjectRef.current !== restoredProject) {
+        startedRestoredProjectRef.current = restoredProject;
+
+        const generation = workbenchStore.projectGeneration.get();
+
+        void workbenchStore
+          .waitForExecutionQueue()
+          .then(() => import('~/lib/runtime/projectMcp'))
+          .then(({ startRestoredProject }) =>
+            startRestoredProject(restoredProject, { generation, chatId: activeChatId }),
+          )
+          .catch((error) => {
+            if (workbenchStore.projectGeneration.get() === generation && chatId.get() === activeChatId) {
+              logStore.logError('Failed to start the restored project', error);
+              toast.error('اجرای پروژه بازیابی‌شده ناموفق بود. جزئیات را در ترمینال بررسی کنید.');
+            }
+          });
+      }
+
+      if (hasMessages) {
         hasAppliedInitialMessagesRef.current = true;
       }
-    }, [initialMessages, chatChanged]);
+    }, [initialMessages, archivedMessages, chatChanged, restoredProject]);
 
     useEffect(() => {
       if (chatChanged) {
@@ -1509,6 +1566,7 @@ export const ChatImpl = memo(
      * @param event - The change event from the textarea.
      */
     const onTextareaChange = (event: React.ChangeEvent<HTMLTextAreaElement>) => {
+      resetEnhancer();
       setInput(event.target.value);
     };
 
@@ -1551,6 +1609,16 @@ export const ChatImpl = memo(
       setSecureCookie('selectedProvider', newProvider.name, { expires: 30 });
     };
 
+    const append = useCallback((message: UIMessage) => sendChatMessage(message), [sendChatMessage]);
+
+    const displayMessages = useMemo(
+      () =>
+        messages.map((message, index) =>
+          message.role === 'user' ? message : { ...message, parsedContent: parsedMessages[index] || '' },
+        ),
+      [messages, parsedMessages],
+    );
+
     return (
       <BaseChat
         ref={animationScope}
@@ -1558,10 +1626,9 @@ export const ChatImpl = memo(
         input={input}
         showChat={showChat}
         chatStarted={chatStarted}
+        isSavedChat={isSavedChat}
         isStreaming={isLoading || fakeLoading}
-        onStreamingChange={(streaming) => {
-          streamingState.set(streaming);
-        }}
+        onStreamingChange={streamingState.set}
         enhancingPrompt={enhancingPrompt}
         promptEnhanced={promptEnhanced}
         sendMessage={sendMessage}
@@ -1586,22 +1653,14 @@ export const ChatImpl = memo(
         description={description}
         importChat={importChat}
         exportChat={exportChat}
-        messages={messages.map((message, i) => {
-          if (message.role === 'user') {
-            return message;
-          }
-
-          return {
-            ...message,
-            parsedContent: parsedMessages[i] || '',
-          };
-        })}
+        archivedMessages={archivedMessages}
+        messages={displayMessages}
 
         /*
          * Markdown's quick-action buttons (__boltQuickAction__) call append to
          * re-send a message. Without this they rendered but did nothing.
          */
-        append={(message) => sendChatMessage(message as UIMessage)}
+        append={append}
         enhancePrompt={() => {
           enhancePrompt(
             input,

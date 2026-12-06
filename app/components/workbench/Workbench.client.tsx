@@ -36,7 +36,7 @@ import { debounce } from '~/utils/debounce';
 const DiffView = lazy(() => import('./DiffView').then((m) => ({ default: m.DiffView })));
 const Preview = lazy(() => import('./Preview').then((m) => ({ default: m.Preview })));
 import { cubicEasingFn } from '~/utils/easings';
-import { getLanguageFromExtension } from '~/utils/getLanguageFromExtension';
+import { getLanguageFromFilename } from '~/utils/getLanguageFromExtension';
 import { renderLogger } from '~/utils/logger';
 
 interface WorkspaceProps {
@@ -151,8 +151,7 @@ const FileModifiedDropdown = memo(
                 <div className="max-h-60 overflow-y-auto">
                   {filteredFiles.length > 0 ? (
                     filteredFiles.map(([filePath, history]) => {
-                      const extension = filePath.split('.').pop() || '';
-                      const language = getLanguageFromExtension(extension);
+                      const language = getLanguageFromFilename(filePath);
 
                       return (
                         <button

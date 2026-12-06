@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { getAgentCompletionProblems, getAgentLoopInstructions, getAgentLoopProgress } from '~/lib/common/agentLoop';
 import type { AnyMessage } from '~/lib/persistence/messageMigration';
 
-const planSchema = z
+export const agentPlanSchema = z
   .object({
     goal: z.string().min(1).max(500),
     steps: z.array(z.string().min(1).max(250)).min(1).max(6),
@@ -31,7 +31,7 @@ export function createAgentLoopTools<TaskToolName extends string = never>(
     agent_plan: tool({
       description:
         'Record a concise task plan and observable completion criteria before editing. Use stable criterion IDs. Require a preview for a web app, and preserve the existing project on follow-up requests.',
-      inputSchema: planSchema,
+      inputSchema: agentPlanSchema,
       execute: async (plan) => ({ plan: { ...plan, requiresPreview: requiresPreview || plan.requiresPreview } }),
     }),
     agent_complete: tool({
@@ -179,17 +179,22 @@ export function createAgentLoopTools<TaskToolName extends string = never>(
       const editingTools = new Set([
         'project_read_file',
         'project_write_file',
+        'project_replace_lines',
         'project_patch_file',
         'project_create_directory',
         'project_list_paths',
         'project_search_content',
         'project_find_related_files',
+        'project_get_process_output',
+        'project_stop_process',
+        'project_db_tables',
+        'project_db_query',
         'web_search',
         'web_fetch',
       ]);
 
       const activeProjectTools = taskToolNames?.filter((toolName) => {
-        return progress.needsRepair || !progress.edited ? editingTools.has(toolName) : true;
+        return progress.edited || progress.needsCommandRepair || editingTools.has(toolName);
       });
 
       return {
