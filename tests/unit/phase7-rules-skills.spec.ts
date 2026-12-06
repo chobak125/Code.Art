@@ -3,7 +3,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { deleteRuleOrSkill, listRulesAndSkills, upsertRuleOrSkill } from '~/lib/.server/rules-skills/store';
-import { buildCodexOrchestratedPrompt, formatCodexConversationContext } from '~/lib/desktop/codex-protocol';
+import {
+  buildCodexOrchestratedPrompt,
+  extractCodexProgressFromJsonLine,
+  formatCodexConversationContext,
+} from '~/lib/desktop/codex-protocol';
 import {
   BUILTIN_RULE_SKILL_TEMPLATES,
   compileRulesAndSkillsPrompt,
@@ -184,6 +188,37 @@ describe('Phase 7 Lovable-style Rules & Skills System', () => {
     expect(prompt).toContain('LBank Futures');
     expect(prompt).toContain('<codeart_rules_and_skills>');
     expect(prompt).toContain('execute them IMMEDIATELY');
+    expect(prompt).toContain('NEVER launch persistent dev/watch servers');
     expect(prompt).toContain('خب کار رو شروع کن');
+
+    expect(extractCodexProgressFromJsonLine(JSON.stringify({ type: 'turn.started' }))).toMatchObject({
+      label: 'codex-turn',
+      status: 'in-progress',
+    });
+
+    expect(
+      extractCodexProgressFromJsonLine(
+        JSON.stringify({
+          type: 'item.completed',
+          item: { id: 'f1', type: 'file_change', changes: [{ path: 'src/App.tsx', kind: 'add' }] },
+        }),
+      ),
+    ).toMatchObject({
+      label: 'codex-file-f1',
+      status: 'complete',
+      fileChanged: true,
+    });
+
+    expect(
+      extractCodexProgressFromJsonLine(
+        JSON.stringify({
+          type: 'item.started',
+          item: { id: 'c1', type: 'command_execution', command: 'npm run build' },
+        }),
+      ),
+    ).toMatchObject({
+      label: 'codex-cmd-c1',
+      status: 'in-progress',
+    });
   });
 });

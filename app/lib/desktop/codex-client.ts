@@ -56,13 +56,20 @@ export interface LocalFileEntry {
   isBinary: boolean;
 }
 
+export interface CodexProgressInfo {
+  label: string;
+  status: 'in-progress' | 'complete';
+  message: string;
+}
+
 export interface CodexEvent {
   requestId?: string;
-  type: 'chunk' | 'log' | 'error' | 'done' | 'usage' | 'files';
+  type: 'chunk' | 'log' | 'error' | 'done' | 'usage' | 'files' | 'progress';
   text?: string;
   exitCode?: number;
   usage?: CodexUsagePayload;
   files?: LocalFileEntry[];
+  progress?: CodexProgressInfo;
 }
 
 export interface CodeArtDesktopBridge {
@@ -526,6 +533,7 @@ export async function executeCodexPromptStreaming(input: {
   chatMode?: 'build' | 'discuss';
   onChunk: (fullText: string) => void;
   onLog?: (line: string) => void;
+  onProgress?: (progress: CodexProgressInfo) => void;
   signal?: AbortSignal;
 }): Promise<{ text: string; exitCode: number }> {
   const bridge = getDesktopBridge();
@@ -550,6 +558,8 @@ export async function executeCodexPromptStreaming(input: {
         if (evt.type === 'chunk' && evt.text) {
           textBuffer += (textBuffer ? '\n\n' : '') + evt.text;
           input.onChunk(textBuffer);
+        } else if (evt.type === 'progress' && evt.progress) {
+          input.onProgress?.(evt.progress);
         } else if (evt.type === 'log' && evt.text) {
           input.onLog?.(evt.text);
           workbenchStore.writeToBoltTerminal(`${evt.text}\r\n`);
@@ -804,9 +814,10 @@ export async function executeWebCodexPromptStreaming(input: {
   conversationHistory?: Array<{ role: string; text: string }>;
   rulesSkills?: unknown[];
   onChunk: (fullText: string) => void;
+  onProgress?: (progress: CodexProgressInfo) => void;
   onUsage?: (usage: CodexUsagePayload) => void;
   signal?: AbortSignal;
-}): Promise<{ text: string; exitCode: number; usage?: CodexUsagePayload }> {
+}): Promise<{ text: string; exitCode: number; usage?: CodexUsagePayload; syncedCount?: number }> {
   const workbenchStore = await getWorkbenchStore();
   workbenchStore.writeToBoltTerminal('\r\n[Codex CLI] در حال پردازش با اکانت ChatGPT شما...\r\n');
 
@@ -901,6 +912,8 @@ export async function executeWebCodexPromptStreaming(input: {
           if (evt.type === 'chunk' && evt.text) {
             textBuffer += (textBuffer ? '\n\n' : '') + evt.text;
             input.onChunk(textBuffer);
+          } else if (evt.type === 'progress' && evt.progress) {
+            input.onProgress?.(evt.progress);
           } else if (evt.type === 'usage' && evt.usage) {
             lastUsage = evt.usage;
             input.onUsage?.(evt.usage);
@@ -950,5 +963,6 @@ export async function executeWebCodexPromptStreaming(input: {
       `تغییرات Codex CLI با موفقیت روی ${syncedCount.toLocaleString('fa-IR')} فایل پروژه اعمال شد.`,
     exitCode,
     usage: lastUsage,
+    syncedCount,
   };
 }

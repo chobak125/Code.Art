@@ -10,7 +10,12 @@ import {
 import type { RuntimeEnv } from '~/lib/.server/db/client';
 import { dockerOrchestrator } from '~/lib/.server/runtime/docker-orchestrator';
 import { getWorkspaceHostDir, resolveRuntimeEnvVar, sanitizeIdSegment } from '~/lib/.server/runtime/workspace-paths';
-import { buildCodexExecArgs, extractTextFromCodexJsonLine, parseCodexOAuthUrl } from '~/lib/desktop/codex-protocol';
+import {
+  buildCodexExecArgs,
+  extractCodexProgressFromJsonLine,
+  extractTextFromCodexJsonLine,
+  parseCodexOAuthUrl,
+} from '~/lib/desktop/codex-protocol';
 import type { ModelInfo } from '~/lib/modules/llm/types';
 
 export interface PendingOAuthInfo {
@@ -579,6 +584,34 @@ export async function createWebCodexStream(input: {
 
       activeServerCodexRuns.set(runKey, child);
 
+      let sawFileChange = false;
+      let syncInFlight = false;
+      emit({
+        type: 'progress',
+        progress: {
+          label: 'codex-turn',
+          status: 'in-progress',
+          message: 'در حال ارسال درخواست و راه‌اندازی Codex...',
+        },
+      });
+
+      const pushLiveFilesSnapshot = () => {
+        if (input.chatMode === 'discuss' || syncInFlight || closed) {
+          return;
+        }
+
+        syncInFlight = true;
+        void readWorkspaceFilesSnapshot(workspaceDir)
+          .then((files) => {
+            if (files.length > 0 && !closed) {
+              emit({ type: 'files', files });
+            }
+          })
+          .finally(() => {
+            syncInFlight = false;
+          });
+      };
+
       child.stdout?.on('data', (chunk: Buffer) => {
         lineBuf += Buffer.from(chunk).toString('utf8');
 
@@ -586,6 +619,24 @@ export async function createWebCodexStream(input: {
         lineBuf = lines.pop() ?? '';
 
         for (const line of lines) {
+          const progress = extractCodexProgressFromJsonLine(line);
+
+          if (progress) {
+            emit({
+              type: 'progress',
+              progress: {
+                label: progress.label,
+                status: progress.status,
+                message: progress.message,
+              },
+            });
+
+            if (progress.fileChanged) {
+              sawFileChange = true;
+              pushLiveFilesSnapshot();
+            }
+          }
+
           try {
             const rawJson = JSON.parse(line.trim()) as Record<string, unknown>;
 
@@ -615,6 +666,10 @@ export async function createWebCodexStream(input: {
             emittedTextChunks += 1;
             emit({ type: 'chunk', text: parsed.text });
           } else {
+            if (parsed.kind === 'file') {
+              sawFileChange = true;
+            }
+
             if (parsed.kind === 'status' || parsed.kind === 'raw') {
               recordDiagnostic(parsed.text);
             }
@@ -665,12 +720,12 @@ export async function createWebCodexStream(input: {
 
           const exitCode = code ?? 0;
 
-          if (exitCode !== 0 && emittedTextChunks === 0) {
+          if (exitCode !== 0 && emittedTextChunks === 0 && !sawFileChange) {
             emit({
               type: 'error',
               text: diagnosticsTail.join('\n') || `فرآیند Codex CLI با کد خطای ${exitCode} متوقف شد.`,
             });
-          } else if (input.chatMode !== 'discuss' && exitCode === 0) {
+          } else if (input.chatMode !== 'discuss' && (exitCode === 0 || emittedTextChunks > 0 || sawFileChange)) {
             const files = await readWorkspaceFilesSnapshot(workspaceDir);
 
             if (files.length > 0) {

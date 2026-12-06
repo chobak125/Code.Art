@@ -89,6 +89,98 @@ export function extractTextFromCodexJsonLine(line: string): {
   }
 }
 
+export interface CodexProgressEvent {
+  label: string;
+  status: 'in-progress' | 'complete';
+  message: string;
+  fileChanged?: boolean;
+}
+
+export function extractCodexProgressFromJsonLine(line: string): CodexProgressEvent | null {
+  const trimmed = line.trim();
+
+  if (!trimmed.startsWith('{')) {
+    return null;
+  }
+
+  try {
+    const evt = JSON.parse(trimmed) as Record<string, unknown>;
+    const evtType = String(evt.type || '');
+
+    if (evtType === 'turn.started') {
+      return {
+        label: 'codex-turn',
+        status: 'in-progress',
+        message: 'در حال تحلیل و برنامه‌ریزی پروژه با Codex...',
+      };
+    }
+
+    if (evtType === 'turn.completed') {
+      return {
+        label: 'codex-turn',
+        status: 'complete',
+        message: 'پردازش و ساخت پروژه کامل شد',
+      };
+    }
+
+    if (evtType === 'item.started' || evtType === 'item.updated' || evtType === 'item.completed') {
+      const item = (evt.item as Record<string, unknown> | undefined) ?? evt;
+      const itemType = String(item.type || '');
+      const itemId = String(item.id || 'item');
+      const isDone = evtType === 'item.completed';
+
+      if (itemType === 'reasoning') {
+        return {
+          label: 'codex-reason',
+          status: isDone ? 'complete' : 'in-progress',
+          message: isDone ? 'تحلیل معماری و ساختار انجام شد' : 'در حال تفکر و بررسی ساختار کد...',
+        };
+      }
+
+      if (itemType === 'file_change') {
+        const changes = Array.isArray(item.changes) ? item.changes : [];
+
+        const names = changes
+          .map((c) => {
+            const raw = String((c as Record<string, unknown>)?.path || '');
+            const parts = raw.replace(/\\/g, '/').split('/');
+
+            return parts.slice(-2).join('/') || raw;
+          })
+          .filter(Boolean)
+          .slice(0, 3);
+
+        const summary = names.length > 0 ? names.join('، ') : 'فایل‌های پروژه';
+
+        return {
+          label: `codex-file-${itemId}`,
+          status: isDone ? 'complete' : 'in-progress',
+          message: isDone ? `فایل آماده شد: ${summary}` : `در حال نوشتن فایل: ${summary}`,
+          fileChanged: isDone,
+        };
+      }
+
+      if (itemType === 'command_execution') {
+        const rawCmd = String(item.command || '')
+          .replace(/\s+/g, ' ')
+          .trim();
+
+        const shortCmd = rawCmd.length > 48 ? `${rawCmd.slice(0, 45)}...` : rawCmd;
+
+        return {
+          label: `codex-cmd-${itemId}`,
+          status: isDone ? 'complete' : 'in-progress',
+          message: isDone ? `اجرای دستور تکمیل شد: ${shortCmd}` : `در حال اجرای دستور: ${shortCmd}`,
+        };
+      }
+    }
+
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export function stripAnsiSequences(raw: string): string {
   // Strip VT100/ANSI escape sequences emitted by interactive CLI banners
   return raw.replace(/\x1B\[[0-9;?]*[ -/]*[@-~]/g, '');
@@ -202,6 +294,7 @@ export function buildCodexOrchestratedPrompt(input: {
           files.length === 0
             ? '- The workspace currently has 0 project files. Scaffold a complete, production-quality, runnable app (including `package.json`, build config, styles, components, and real logic — preferring React + Vite + TypeScript + Tailwind unless specified otherwise).'
             : `- Existing workspace files (${files.length}): ${files.slice(0, 60).join(', ')}${files.length > 60 ? ' ...' : ''}`,
+          '- NEVER launch persistent dev/watch servers (such as `npm run dev`, `vite`, `vite preview`, or `--watch` commands) inside your shell calls because they hang non-interactive execution; only run bounded checks that terminate cleanly (e.g. `npm install`, `npx tsc --noEmit`, `npm run build`).',
           '- Work cleanly end-to-end inside this workspace and finish with a clear Persian summary of implemented files and how to preview/use the app.',
         ].join('\n');
 

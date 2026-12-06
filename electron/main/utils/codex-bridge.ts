@@ -501,9 +501,10 @@ export function spawnCodexExec(input: {
   chatMode?: 'build' | 'discuss';
   onEvent: (event: {
     requestId: string;
-    type: 'chunk' | 'log' | 'error' | 'done';
+    type: 'chunk' | 'log' | 'error' | 'done' | 'progress';
     text?: string;
     exitCode?: number;
+    progress?: { label: string; status: 'in-progress' | 'complete'; message: string };
   }) => void;
 }): void {
   const safeDir = path.resolve(input.workspaceDir);
@@ -530,6 +531,11 @@ export function spawnCodexExec(input: {
   }
 
   activeCodexProcesses.set(input.requestId, child);
+  input.onEvent({
+    requestId: input.requestId,
+    type: 'progress',
+    progress: { label: 'codex-turn', status: 'in-progress', message: 'در حال شروع و بررسی با Codex محلی...' },
+  });
 
   let lineBuf = '';
 
@@ -540,6 +546,43 @@ export function spawnCodexExec(input: {
     lineBuf = lines.pop() ?? '';
 
     for (const line of lines) {
+      if (line.trim().startsWith('{')) {
+        try {
+          const rawEvt = JSON.parse(line.trim()) as Record<string, unknown>;
+          const rawType = String(rawEvt.type || '');
+          const rawItem = (rawEvt.item as Record<string, unknown> | undefined) ?? rawEvt;
+          const itemType = String(rawItem.type || '');
+          const isDone = rawType === 'item.completed';
+
+          if (rawType === 'item.started' || rawType === 'item.completed') {
+            if (itemType === 'file_change') {
+              input.onEvent({
+                requestId: input.requestId,
+                type: 'progress',
+                progress: {
+                  label: `codex-file-${String(rawItem.id || 'item')}`,
+                  status: isDone ? 'complete' : 'in-progress',
+                  message: isDone ? 'تغییرات فایل در پروژه محلی اعمال شد' : 'در حال ویرایش فایل در پروژه محلی...',
+                },
+              });
+            } else if (itemType === 'command_execution') {
+              const cmd = String(rawItem.command || '').slice(0, 45);
+              input.onEvent({
+                requestId: input.requestId,
+                type: 'progress',
+                progress: {
+                  label: `codex-cmd-${String(rawItem.id || 'item')}`,
+                  status: isDone ? 'complete' : 'in-progress',
+                  message: isDone ? `اجرای دستور تکمیل شد: ${cmd}` : `در حال اجرای دستور: ${cmd}`,
+                },
+              });
+            }
+          }
+        } catch {
+          /* ignore */
+        }
+      }
+
       const parsed = extractTextFromCodexJsonLine(line);
 
       if (!parsed) {

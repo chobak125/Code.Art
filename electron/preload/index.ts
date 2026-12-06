@@ -52,9 +52,10 @@ const codeartDesktop = {
     onEvent: (
       callback: (event: {
         requestId: string;
-        type: 'chunk' | 'log' | 'error' | 'done';
+        type: 'chunk' | 'log' | 'error' | 'done' | 'progress';
         text?: string;
         exitCode?: number;
+        progress?: { label: string; status: 'in-progress' | 'complete'; message: string };
       }) => void,
     ) => {
       const listener = (_event: IpcRendererEvent, data: any) => callback(data);

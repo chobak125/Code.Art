@@ -1020,6 +1020,31 @@ export const ChatImpl = memo(
       }
 
       if (provider.name === 'CodexCLI') {
+        const pushCodexProgress = (progress: {
+          label: string;
+          status: 'in-progress' | 'complete';
+          message: string;
+        }) => {
+          setProgressAnnotations((previous) => {
+            const existingIdx = previous.findIndex((a) => a.label === progress.label);
+            const nextOrder = existingIdx >= 0 ? previous[existingIdx].order : previous.length + 1;
+
+            const entry: ProgressAnnotation = {
+              type: 'progress',
+              label: progress.label,
+              status: progress.status,
+              order: nextOrder,
+              message: progress.message,
+            };
+
+            if (existingIdx >= 0) {
+              return previous.map((a, idx) => (idx === existingIdx ? entry : a));
+            }
+
+            return [...previous, entry];
+          });
+        };
+
         if (!desktop.isDesktop) {
           if (auth.policy.billingEnforced && !auth.authenticated) {
             toast.error('برای استفاده از Codex CLI ابتدا وارد حساب کاربری خود شوید.');
@@ -1086,6 +1111,7 @@ export const ChatImpl = memo(
               conversationHistory,
               rulesSkills: rulesSkillsStore.get().items,
               signal: abortController.signal,
+              onProgress: pushCodexProgress,
               onChunk: (fullText) => {
                 setMessages(
                   baseMessages.map((m) =>
@@ -1101,33 +1127,46 @@ export const ChatImpl = memo(
               },
             });
 
-            setMessages(
-              baseMessages.map((m) => {
-                if (m.id !== assistantMsgId) {
-                  return m;
-                }
+            const completedMessages = baseMessages.map((m) => {
+              if (m.id !== assistantMsgId) {
+                return m;
+              }
 
-                const msg = createMessage({
-                  id: assistantMsgId,
-                  role: 'assistant',
-                  text: result.text,
-                }) as unknown as { parts: unknown[] };
+              const msg = createMessage({
+                id: assistantMsgId,
+                role: 'assistant',
+                text: result.text,
+              }) as unknown as { parts: unknown[] };
 
-                if (result.usage) {
-                  msg.parts.push({
-                    type: 'data-usage',
-                    data: {
-                      ...result.usage,
-                      estimatedCostUsd: 0,
-                      provider: 'CodexCLI',
-                      model,
-                    },
-                  });
-                }
+              if (result.usage) {
+                msg.parts.push({
+                  type: 'data-usage',
+                  data: {
+                    ...result.usage,
+                    estimatedCostUsd: 0,
+                    provider: 'CodexCLI',
+                    model,
+                  },
+                });
+              }
 
-                return msg as unknown as UIMessage;
-              }),
-            );
+              return msg as unknown as UIMessage;
+            });
+
+            setMessages(completedMessages);
+
+            if (chatMode === 'build' && (result.syncedCount ?? 0) > 0 && workbenchStore.previews.get().length === 0) {
+              const projectFiles = Object.entries(workbenchStore.files.get()).flatMap(([filePath, file]) =>
+                file?.type === 'file' ? [{ path: filePath, content: file.content }] : [],
+              );
+
+              const commands = await detectProjectCommands(projectFiles);
+              const setupMessage = createCommandsMessage(commands);
+
+              if (setupMessage) {
+                setMessages([...completedMessages, setupMessage]);
+              }
+            }
           } catch (err) {
             const errText = err instanceof Error ? err.message : 'اجرای Codex CLI با خطا مواجه شد.';
             toast.error(errText);
@@ -1145,6 +1184,7 @@ export const ChatImpl = memo(
           } finally {
             codexAbortRef.current = null;
             setFakeLoading(false);
+            setProgressAnnotations([]);
           }
 
           return;
@@ -1235,6 +1275,7 @@ export const ChatImpl = memo(
             workspaceDir: targetDir,
             chatMode,
             signal: abortController.signal,
+            onProgress: pushCodexProgress,
             onChunk: (fullText) => {
               setMessages(
                 baseMessages.map((m) =>
@@ -1269,6 +1310,7 @@ export const ChatImpl = memo(
         } finally {
           codexAbortRef.current = null;
           setFakeLoading(false);
+          setProgressAnnotations([]);
         }
 
         return;
