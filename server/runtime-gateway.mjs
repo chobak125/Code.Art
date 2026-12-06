@@ -48,6 +48,73 @@ export function buildDeterministicContainerName(ownerKey, workspaceId) {
   return `codeart-ws-${safeWs}-${hash}`;
 }
 
+const INTERNAL_CODEART_API_PREFIXES = [
+  '/api/auth/',
+  '/api/runtime/',
+  '/api/chat',
+  '/api/billing/',
+  '/api/project-db/',
+  '/api/enhancer',
+  '/api/models',
+  '/api/configured-providers',
+  '/api/health',
+  '/api/git/',
+  '/api/deploy',
+  '/api/check-env-key',
+];
+
+function applyPreviewFrameHeaders(res) {
+  res.setHeader('Cross-Origin-Embedder-Policy', 'credentialless');
+  res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+}
+
+export function resolvePreviewRequestTarget(req) {
+  if (!req.url) {
+    return null;
+  }
+
+  const parsed = new URL(req.url, 'http://localhost');
+  const direct = parsePreviewRoute(parsed.pathname);
+
+  if (direct) {
+    return { ...direct, search: parsed.search, explicit: true };
+  }
+
+  const referer = req.headers.referer;
+
+  if (typeof referer !== 'string' || !referer) {
+    return null;
+  }
+
+  if (
+    parsed.pathname === '/inspector-script.js' ||
+    parsed.pathname.startsWith('/preview/') ||
+    parsed.pathname === '/__manifest' ||
+    INTERNAL_CODEART_API_PREFIXES.some((prefix) => parsed.pathname.startsWith(prefix))
+  ) {
+    return null;
+  }
+
+  try {
+    const refUrl = new URL(referer);
+    const refRoute = parsePreviewRoute(refUrl.pathname);
+
+    if (!refRoute) {
+      return null;
+    }
+
+    return {
+      workspaceId: refRoute.workspaceId,
+      containerPort: refRoute.containerPort,
+      forwardPath: parsed.pathname,
+      search: parsed.search,
+      explicit: false,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function parsePreviewRoute(pathname) {
   const match = pathname.match(/^\/preview\/([^/]+)\/(\d+)(\/.*)?$/);
 
@@ -170,17 +237,94 @@ export async function resolveHostPreviewPort(ownerKey, workspaceId, containerPor
   });
 }
 
+const bridgeCooldowns = new Map();
+
+export async function ensureContainerLoopbackBridge(ownerKey, workspaceId, containerPort) {
+  const containerName = buildDeterministicContainerName(ownerKey, workspaceId);
+  const key = `${containerName}:${containerPort}`;
+  const now = Date.now();
+  const prev = bridgeCooldowns.get(key) || 0;
+
+  if (now - prev < 2000) {
+    return false;
+  }
+
+  bridgeCooldowns.set(key, now);
+
+  /*
+   * Dev servers like Vite default to binding localhost (127.0.0.1 / ::1) inside the container,
+   * which drops Docker port-forwarded traffic arriving via eth0 (ECONNRESET). Bridge eth0:<port>
+   * to container loopback so previews and HMR work without requiring --host in user projects.
+   */
+  const hexPort = containerPort.toString(16).toUpperCase().padStart(4, '0');
+
+  const script = [
+    "const net=require('node:net'),os=require('node:os'),fs=require('node:fs');",
+    'const port=Number(process.argv[1]);',
+    'let host=null;',
+    'for(const list of Object.values(os.networkInterfaces())){',
+    '  for(const i of list||[]){',
+    "    if(i&&i.family==='IPv4'&&!i.internal){host=i.address;break;}",
+    '  }',
+    '  if(host)break;',
+    '}',
+    'if(!port||!host)process.exit(0);',
+    'function hasLoopbackListener(){',
+    '  const target=":"+process.argv[2];',
+    "  for(const f of ['/proc/net/tcp','/proc/net/tcp6']){",
+    '    try{',
+    "      for(const line of fs.readFileSync(f,'utf8').split(/\\r?\\n/)){",
+    '        const p=line.trim().split(/\\s+/);',
+    "        if(p.length>=4&&p[3]==='0A'&&p[1].endsWith(target)){",
+    '          const ip=p[1].slice(0,-target.length);',
+    "          if(ip==='0100007F'||ip==='00000000000000000000000001000000')return true;",
+    '        }',
+    '      }',
+    '    }catch{}',
+    '  }',
+    '  return false;',
+    '}',
+    'function dial(cb){',
+    "  const a=net.connect({host:'127.0.0.1',port});",
+    "  a.once('connect',()=>cb(a));",
+    "  a.once('error',()=>{a.destroy();const b=net.connect({host:'::1',port});b.once('connect',()=>cb(b));b.once('error',()=>{b.destroy();cb(null);});});",
+    '}',
+    'const srv=net.createServer((c)=>{',
+    '  c.pause();',
+    '  dial((t)=>{if(!t){c.destroy();srv.close(()=>process.exit(0));return;}c.pipe(t);t.pipe(c);c.resume();c.on("error",()=>t.destroy());t.on("error",()=>c.destroy());});',
+    '});',
+    'srv.on("error",()=>process.exit(0));',
+    'const tmr=setInterval(()=>{if(!hasLoopbackListener()){clearInterval(tmr);srv.close(()=>process.exit(0));}},2000);',
+    'tmr.unref();',
+    'srv.listen(port,host);',
+  ].join('');
+
+  const res = await runDockerSimple([
+    'exec',
+    '-d',
+    containerName,
+    'node',
+    '-e',
+    script,
+    String(containerPort),
+    hexPort,
+  ]);
+
+  return res.exitCode === 0;
+}
+
 export async function handlePreviewHttpRequest(req, res, env = process.env) {
   if (!req.url) {
     return false;
   }
 
-  const parsed = new URL(req.url, 'http://localhost');
-  const route = parsePreviewRoute(parsed.pathname);
+  const route = resolvePreviewRequestTarget(req);
 
   if (!route) {
     return false;
   }
+
+  applyPreviewFrameHeaders(res);
 
   const owner = await resolveGatewayOwner(req, env);
 
@@ -205,106 +349,140 @@ export async function handlePreviewHttpRequest(req, res, env = process.env) {
   }
 
   const previewUpstreamHost = env.CODEART_PREVIEW_UPSTREAM_HOST?.trim() || '127.0.0.1';
-  const targetPath = `${route.forwardPath}${parsed.search}`;
+  const targetPath = `${route.forwardPath}${route.search || ''}`;
   const previewBasePrefix = `/preview/${encodeURIComponent(route.workspaceId)}/${route.containerPort}`;
   const proxyHeaders = { ...req.headers };
   delete proxyHeaders.host;
   delete proxyHeaders.cookie;
   delete proxyHeaders.authorization;
 
-  const proxyReq = http.request(
-    {
-      hostname: previewUpstreamHost,
-      port: hostPort,
-      path: targetPath,
-      method: req.method,
-      headers: {
-        ...proxyHeaders,
-        host: `${previewUpstreamHost}:${hostPort}`,
-        'x-forwarded-host': req.headers.host || '',
-        'x-forwarded-prefix': previewBasePrefix,
+  const canRetryBodyless = req.method === 'GET' || req.method === 'HEAD';
+
+  const forwardOnce = (allowRetry) => {
+    const proxyReq = http.request(
+      {
+        hostname: previewUpstreamHost,
+        port: hostPort,
+        path: targetPath,
+        method: req.method,
+        headers: {
+          ...proxyHeaders,
+          host: `localhost:${route.containerPort}`,
+          'x-forwarded-host': req.headers.host || '',
+          'x-forwarded-prefix': previewBasePrefix,
+        },
       },
-    },
-    (proxyRes) => {
-      const headers = { ...proxyRes.headers };
-      delete headers['x-frame-options'];
+      (proxyRes) => {
+        const headers = { ...proxyRes.headers };
+        delete headers['x-frame-options'];
+        headers['cross-origin-embedder-policy'] = 'credentialless';
+        headers['cross-origin-resource-policy'] = 'cross-origin';
 
-      if (typeof headers['content-security-policy'] === 'string') {
-        headers['content-security-policy'] = headers['content-security-policy']
-          .replace(/frame-ancestors[^;]*;?/gi, '')
-          .trim();
+        if (typeof headers['content-security-policy'] === 'string') {
+          headers['content-security-policy'] = headers['content-security-policy']
+            .replace(/frame-ancestors[^;]*;?/gi, '')
+            .trim();
 
-        if (!headers['content-security-policy']) {
-          delete headers['content-security-policy'];
+          if (!headers['content-security-policy']) {
+            delete headers['content-security-policy'];
+          }
+        }
+
+        if (typeof headers.location === 'string' && headers.location.startsWith('/')) {
+          headers.location = `${previewBasePrefix}${headers.location}`;
+        }
+
+        const contentType = String(headers['content-type'] || '');
+        const contentEncoding = String(headers['content-encoding'] || '');
+
+        if (contentType.includes('text/html') && (!contentEncoding || contentEncoding === 'identity')) {
+          const chunks = [];
+
+          let totalLen = 0;
+
+          proxyRes.on('data', (chunk) => {
+            totalLen += chunk.length;
+
+            if (totalLen <= 2 * 1024 * 1024) {
+              chunks.push(chunk);
+            }
+          });
+
+          proxyRes.on('end', () => {
+            if (totalLen > 2 * 1024 * 1024) {
+              res.writeHead(proxyRes.statusCode || 200, headers);
+              res.end(Buffer.concat(chunks));
+
+              return;
+            }
+
+            let html = Buffer.concat(chunks).toString('utf8');
+
+            if (!/<base\b/i.test(html)) {
+              const baseTag = `<base href="${previewBasePrefix}/">`;
+
+              if (/<head[^>]*>/i.test(html)) {
+                html = html.replace(/<head[^>]*>/i, (m) => `${m}${baseTag}`);
+              } else {
+                html = `${baseTag}${html}`;
+              }
+            }
+
+            const tag = '<script src="/inspector-script.js" defer></script>';
+
+            if (!html.includes('/inspector-script.js')) {
+              if (html.includes('</body>')) {
+                html = html.replace('</body>', `${tag}</body>`);
+              } else if (html.includes('</head>')) {
+                html = html.replace('</head>', `${tag}</head>`);
+              } else {
+                html += tag;
+              }
+            }
+
+            const outBuf = Buffer.from(html, 'utf8');
+            delete headers['transfer-encoding'];
+            headers['content-length'] = String(outBuf.byteLength);
+            res.writeHead(proxyRes.statusCode || 200, headers);
+            res.end(outBuf);
+          });
+
+          return;
+        }
+
+        res.writeHead(proxyRes.statusCode || 200, headers);
+        proxyRes.pipe(res);
+      },
+    );
+
+    proxyReq.on('error', async (err) => {
+      const code = err && typeof err === 'object' ? err.code : undefined;
+      const isConnErr = code === 'ECONNRESET' || code === 'ECONNREFUSED' || code === 'EPIPE';
+
+      if (allowRetry && isConnErr && !res.headersSent) {
+        const bridged = await ensureContainerLoopbackBridge(owner.ownerKey, route.workspaceId, route.containerPort);
+
+        if (bridged) {
+          setTimeout(() => forwardOnce(false), 180);
+          return;
         }
       }
 
-      if (typeof headers.location === 'string' && headers.location.startsWith('/')) {
-        headers.location = `${previewBasePrefix}${headers.location}`;
+      if (!res.headersSent) {
+        res.statusCode = 502;
+        res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+        res.end('Preview target unreachable');
       }
+    });
 
-      const contentType = String(headers['content-type'] || '');
-      const contentEncoding = String(headers['content-encoding'] || '');
-
-      if (contentType.includes('text/html') && (!contentEncoding || contentEncoding === 'identity')) {
-        const chunks = [];
-
-        let totalLen = 0;
-
-        proxyRes.on('data', (chunk) => {
-          totalLen += chunk.length;
-
-          if (totalLen <= 2 * 1024 * 1024) {
-            chunks.push(chunk);
-          }
-        });
-
-        proxyRes.on('end', () => {
-          if (totalLen > 2 * 1024 * 1024) {
-            res.writeHead(proxyRes.statusCode || 200, headers);
-            res.end(Buffer.concat(chunks));
-
-            return;
-          }
-
-          let html = Buffer.concat(chunks).toString('utf8');
-
-          const tag = '<script src="/inspector-script.js" defer></script>';
-
-          if (!html.includes('/inspector-script.js')) {
-            if (html.includes('</body>')) {
-              html = html.replace('</body>', `${tag}</body>`);
-            } else if (html.includes('</head>')) {
-              html = html.replace('</head>', `${tag}</head>`);
-            } else {
-              html += tag;
-            }
-          }
-
-          const outBuf = Buffer.from(html, 'utf8');
-          delete headers['transfer-encoding'];
-          headers['content-length'] = String(outBuf.byteLength);
-          res.writeHead(proxyRes.statusCode || 200, headers);
-          res.end(outBuf);
-        });
-
-        return;
-      }
-
-      res.writeHead(proxyRes.statusCode || 200, headers);
-      proxyRes.pipe(res);
-    },
-  );
-
-  proxyReq.on('error', () => {
-    if (!res.headersSent) {
-      res.statusCode = 502;
-      res.setHeader('Content-Type', 'text/plain; charset=utf-8');
-      res.end('Preview target unreachable');
+    if (canRetryBodyless) {
+      proxyReq.end();
+    } else {
+      req.pipe(proxyReq);
     }
-  });
+  };
 
-  req.pipe(proxyReq);
+  forwardOnce(canRetryBodyless);
 
   return true;
 }
@@ -574,31 +752,57 @@ export function attachRuntimeWebSocketGateway(httpServer, env = process.env) {
 
       const previewUpstreamHost = env.CODEART_PREVIEW_UPSTREAM_HOST?.trim() || '127.0.0.1';
 
-      const upstream = net.connect(hostPort, previewUpstreamHost, () => {
-        const targetPath = `${previewRoute.forwardPath}${parsed.search}`;
-        const lines = [`${req.method || 'GET'} ${targetPath} HTTP/${req.httpVersion || '1.1'}`];
+      const connectUpgrade = (allowRetry) => {
+        let connected = false;
 
-        for (const [k, v] of Object.entries(req.headers)) {
-          if (k === 'host') {
-            lines.push(`host: ${previewUpstreamHost}:${hostPort}`);
-          } else if (k !== 'cookie' && k !== 'authorization' && v !== undefined) {
-            lines.push(`${k}: ${Array.isArray(v) ? v.join(', ') : v}`);
+        const upstream = net.connect(hostPort, previewUpstreamHost, () => {
+          connected = true;
+
+          const targetPath = `${previewRoute.forwardPath}${parsed.search}`;
+          const lines = [`${req.method || 'GET'} ${targetPath} HTTP/${req.httpVersion || '1.1'}`];
+
+          for (const [k, v] of Object.entries(req.headers)) {
+            if (k === 'host') {
+              lines.push(`host: localhost:${previewRoute.containerPort}`);
+            } else if (k !== 'cookie' && k !== 'authorization' && v !== undefined) {
+              lines.push(`${k}: ${Array.isArray(v) ? v.join(', ') : v}`);
+            }
           }
-        }
 
-        lines.push('', '');
-        upstream.write(lines.join('\r\n'));
+          lines.push('', '');
+          upstream.write(lines.join('\r\n'));
 
-        if (head && head.length > 0) {
-          upstream.write(head);
-        }
+          if (head && head.length > 0) {
+            upstream.write(head);
+          }
 
-        socket.pipe(upstream);
-        upstream.pipe(socket);
-      });
+          socket.pipe(upstream);
+          upstream.pipe(socket);
+        });
 
-      upstream.on('error', () => socket.destroy());
-      socket.on('error', () => upstream.destroy());
+        upstream.on('error', async (err) => {
+          const code = err && typeof err === 'object' ? err.code : undefined;
+          const isConnErr = code === 'ECONNRESET' || code === 'ECONNREFUSED' || code === 'EPIPE';
+
+          if (!connected && allowRetry && isConnErr && !socket.destroyed) {
+            const bridged = await ensureContainerLoopbackBridge(
+              owner.ownerKey,
+              previewRoute.workspaceId,
+              previewRoute.containerPort,
+            );
+
+            if (bridged) {
+              setTimeout(() => connectUpgrade(false), 180);
+              return;
+            }
+          }
+
+          socket.destroy();
+        });
+        socket.on('error', () => upstream.destroy());
+      };
+
+      connectUpgrade(true);
 
       return;
     }

@@ -26,6 +26,7 @@ export default defineConfig((config) => {
       watch: {
         ignored: ['**/data/**', '**/build/**', '**/.git/**'],
       },
+
       // Warm up frequently used dependencies
       warmup: {
         clientFiles: [
@@ -281,11 +282,6 @@ function dockerRuntimeGatewayPlugin() {
       }
 
       server.middlewares.use((req, res, next) => {
-        if (!req.url?.startsWith('/preview/')) {
-          next();
-          return;
-        }
-
         void handlePreviewHttpRequest(req, res, process.env).then((handled) => {
           if (!handled) {
             next();

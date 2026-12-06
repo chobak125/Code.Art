@@ -242,6 +242,8 @@ export function buildHardenedDockerRunArgs(input: {
     `WORKSPACE=${CONTAINER_WORKDIR}`,
     '-e',
     'NODE_ENV=development',
+    '-e',
+    'HOST=0.0.0.0',
     '-v',
     `${input.hostDir}:${CONTAINER_WORKDIR}`,
   ];
