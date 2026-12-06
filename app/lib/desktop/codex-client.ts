@@ -799,7 +799,10 @@ export async function executeWebCodexPromptStreaming(input: {
   prompt: string;
   model?: string;
   workspaceId?: string;
+  projectId?: string;
   chatMode?: 'build' | 'discuss';
+  conversationHistory?: Array<{ role: string; text: string }>;
+  rulesSkills?: unknown[];
   onChunk: (fullText: string) => void;
   onUsage?: (usage: CodexUsagePayload) => void;
   signal?: AbortSignal;
@@ -843,7 +846,10 @@ export async function executeWebCodexPromptStreaming(input: {
         prompt: input.prompt,
         model: input.model || 'codex-auto',
         workspaceId: input.workspaceId || 'default',
+        projectId: input.projectId || input.workspaceId || 'default',
         chatMode: input.chatMode || 'build',
+        conversationHistory: input.conversationHistory,
+        rulesSkills: input.rulesSkills,
         filesSnapshot: filesSnapshot.length > 0 ? filesSnapshot : undefined,
       }),
     });

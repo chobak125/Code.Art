@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { deleteRuleOrSkill, listRulesAndSkills, upsertRuleOrSkill } from '~/lib/.server/rules-skills/store';
+import { buildCodexOrchestratedPrompt, formatCodexConversationContext } from '~/lib/desktop/codex-protocol';
 import {
   BUILTIN_RULE_SKILL_TEMPLATES,
   compileRulesAndSkillsPrompt,
@@ -153,5 +154,36 @@ describe('Phase 7 Lovable-style Rules & Skills System', () => {
 
     expect(await deleteRuleOrSkill('user-1', created.id, env)).toBe(true);
     expect(await listRulesAndSkills('user-1', 'proj-2', env)).toHaveLength(0);
+  });
+
+  it('preserves Discuss mode conversation history when switching to Codex Build/Agent mode', () => {
+    const history = formatCodexConversationContext([
+      {
+        role: 'user',
+        text: '[Model: gpt-5.6-luna]\n\n[Provider: CodexCLI]\n\nفقط سیگنال - هدف lbank - وب اپ موبایل PWA',
+      },
+      { role: 'assistant', text: 'ساختار PWA موبایلی با LBank Futures و تایم‌فریم‌های 4h/1h/15m/5m طراحی شد.' },
+    ]);
+
+    expect(history).not.toContain('[Model:');
+    expect(history).toContain('lbank');
+    expect(history).toContain('4h/1h/15m/5m');
+
+    const prompt = buildCodexOrchestratedPrompt({
+      chatMode: 'build',
+      userPrompt: 'خب کار رو شروع کن',
+      conversationTurns: [
+        { role: 'user', text: 'پنل سیگنال LBank Futures بساز' },
+        { role: 'assistant', text: 'طراحی تایید شد.' },
+      ],
+      rulesAndSkillsPrompt: '<codeart_rules_and_skills>RTL Rule</codeart_rules_and_skills>',
+      existingFilePaths: [],
+    });
+
+    expect(prompt).toContain('<conversation_history>');
+    expect(prompt).toContain('LBank Futures');
+    expect(prompt).toContain('<codeart_rules_and_skills>');
+    expect(prompt).toContain('execute them IMMEDIATELY');
+    expect(prompt).toContain('خب کار رو شروع کن');
   });
 });

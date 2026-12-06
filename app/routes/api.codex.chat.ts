@@ -5,6 +5,7 @@ import { createWebCodexStream, getServerCodexStatus } from '~/lib/.server/codex/
 import type { RuntimeEnv } from '~/lib/.server/db/client';
 import { listRulesAndSkills } from '~/lib/.server/rules-skills/store';
 import { resolveWorkspaceOwner } from '~/lib/.server/runtime/workspace-auth';
+import { buildCodexOrchestratedPrompt } from '~/lib/desktop/codex-protocol';
 import { compileRulesAndSkillsPrompt, type RuleSkillItem } from '~/lib/rules-skills/types';
 
 const codexChatSchema = z.object({
@@ -13,6 +14,16 @@ const codexChatSchema = z.object({
   workspaceId: z.string().trim().min(1).max(80).optional().default('default'),
   chatMode: z.enum(['build', 'discuss']).optional().default('build'),
   projectId: z.string().max(120).optional(),
+  conversationHistory: z
+    .array(
+      z.object({
+        role: z.string().max(32),
+        text: z.string().max(80_000),
+      }),
+    )
+    .max(200)
+    .optional(),
+  rulesSkills: z.array(z.any()).max(100).optional(),
   filesSnapshot: z
     .array(
       z.object({
@@ -67,19 +78,21 @@ export async function action({ request, context }: ActionFunctionArgs) {
   const rulesProjectId = parsedBody.projectId?.trim() || parsedBody.workspaceId || 'default';
 
   const storedRules = await listRulesAndSkills(owner.ownerKey, rulesProjectId, env).catch(() => [] as RuleSkillItem[]);
+  const effectiveRules = storedRules.length > 0 ? storedRules : ((parsedBody.rulesSkills ?? []) as RuleSkillItem[]);
 
   const compiledRulesPrompt = compileRulesAndSkillsPrompt({
-    items: storedRules,
+    items: effectiveRules,
     projectId: rulesProjectId,
     userMessage: parsedBody.prompt,
   });
 
-  const modeDirective =
-    parsedBody.chatMode === 'discuss'
-      ? '[MODE: DISCUSS ONLY — Answer thoughtfully and clearly in Persian (unless English is requested) without modifying project files.]'
-      : '[MODE: BUILD — You have full file write and shell execution access inside the current workspace directory (`-C` root). Never modify files outside the workspace directory. Implement complete, runnable project files directly inside this workspace and summarize your changes clearly in Persian.]';
-
-  const fullPrompt = [modeDirective, compiledRulesPrompt, parsedBody.prompt].filter(Boolean).join('\n\n');
+  const fullPrompt = buildCodexOrchestratedPrompt({
+    chatMode: parsedBody.chatMode,
+    userPrompt: parsedBody.prompt,
+    conversationTurns: parsedBody.conversationHistory,
+    rulesAndSkillsPrompt: compiledRulesPrompt,
+    existingFilePaths: parsedBody.filesSnapshot?.map((f) => f.relativePath),
+  });
 
   const stream = await createWebCodexStream({
     ownerKey: owner.ownerKey,

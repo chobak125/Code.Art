@@ -20,6 +20,7 @@ import {
   initializeDesktopBridge,
   selectLocalProjectFolder,
 } from '~/lib/desktop/codex-client';
+import { buildCodexOrchestratedPrompt } from '~/lib/desktop/codex-protocol';
 import { useMessageParser, usePromptEnhancer, useShortcuts } from '~/lib/hooks';
 import { useSettings } from '~/lib/hooks/useSettings';
 import { description, useChatHistory } from '~/lib/persistence';
@@ -1069,11 +1070,21 @@ export const ChatImpl = memo(
           setMessages(baseMessages);
 
           try {
+            const conversationHistory = messages
+              .filter((m) => m.role === 'user' || m.role === 'assistant')
+              .map((m) => ({
+                role: m.role,
+                text: getMessageText(m),
+              }));
+
             const result = await executeWebCodexPromptStreaming({
               prompt: messageContent,
               model,
               workspaceId: chatId.get() || 'default',
+              projectId: activeChatId || 'default',
               chatMode,
+              conversationHistory,
+              rulesSkills: rulesSkillsStore.get().items,
               signal: abortController.signal,
               onChunk: (fullText) => {
                 setMessages(
@@ -1204,15 +1215,19 @@ export const ChatImpl = memo(
             projectId: activeChatId || 'default',
             userMessage: messageContent,
           });
-          const desktopPrompt = [
-            chatMode === 'discuss'
-              ? '[MODE: DISCUSS ONLY — Answer thoughtfully in Persian without editing project files.]'
-              : '[MODE: BUILD — Implement files cleanly inside the workspace directory and summarize in Persian.]',
-            desktopRules,
-            messageContent,
-          ]
-            .filter(Boolean)
-            .join('\n\n');
+          const desktopHistory = messages
+            .filter((m) => m.role === 'user' || m.role === 'assistant')
+            .map((m) => ({
+              role: m.role,
+              text: getMessageText(m),
+            }));
+          const desktopPrompt = buildCodexOrchestratedPrompt({
+            chatMode,
+            userPrompt: messageContent,
+            conversationTurns: desktopHistory,
+            rulesAndSkillsPrompt: desktopRules,
+            existingFilePaths: Object.keys(workbenchStore.files.get()),
+          });
 
           const result = await executeCodexPromptStreaming({
             prompt: desktopPrompt,

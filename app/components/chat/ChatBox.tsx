@@ -542,17 +542,6 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
                 <span />
               )}
             </IconButton>
-            {props.isStreaming && (
-              <button
-                type="button"
-                onClick={() => props.handleStop?.()}
-                title="توقف فوری فرآیند در حال اجرا"
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium bg-red-500/15 text-red-400 border border-red-500/40 hover:bg-red-500/25 transition-colors"
-              >
-                <span className="i-ph:stop-circle-bold text-sm" />
-                <span>توقف</span>
-              </button>
-            )}
           </div>
           <ExpoQrModal open={props.qrModalOpen} onClose={() => props.setQrModalOpen(false)} />
         </div>
