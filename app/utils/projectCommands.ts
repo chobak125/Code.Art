@@ -14,12 +14,51 @@ interface FileContent {
   path: string;
 }
 
+type ProjectFileEntry = { type: string; content?: string } | undefined;
+
+export function stripProjectWorkDirPrefix(filePath: string, workDir = '/home/project'): string {
+  const normalizedWorkDir = workDir.replace(/\/+$/, '');
+  const prefix = `${normalizedWorkDir}/`;
+
+  if (filePath.startsWith(prefix)) {
+    return filePath.slice(prefix.length);
+  }
+
+  return filePath.replace(/^\/+/, '');
+}
+
+export function collectRelativeProjectFiles(
+  files: Record<string, ProjectFileEntry>,
+  workDir = '/home/project',
+): FileContent[] {
+  return Object.entries(files).flatMap(([filePath, file]) => {
+    if (file?.type !== 'file' || typeof file.content !== 'string') {
+      return [];
+    }
+
+    const relativePath = stripProjectWorkDirPrefix(filePath, workDir);
+
+    if (!relativePath || relativePath.split('/').includes('node_modules')) {
+      return [];
+    }
+
+    return [{ path: relativePath, content: file.content }];
+  });
+}
+
 export async function detectProjectCommands(files: FileContent[]): Promise<ProjectCommands> {
-  const manifests = files.filter((file) => file.path.split('/').at(-1) === 'package.json');
+  const normalizedFiles = files
+    .map((file) => ({
+      ...file,
+      path: stripProjectWorkDirPrefix(file.path),
+    }))
+    .filter((file) => file.path && !file.path.split('/').includes('node_modules'));
+
+  const manifests = normalizedFiles.filter((file) => file.path.split('/').at(-1) === 'package.json');
   const packageFile = manifests.sort((a, b) => a.path.split('/').length - b.path.split('/').length)[0];
 
   if (!packageFile) {
-    const htmlFile = files
+    const htmlFile = normalizedFiles
       .filter((file) => file.path.split('/').at(-1) === 'index.html')
       .sort((a, b) => a.path.split('/').length - b.path.split('/').length)[0];
 
@@ -40,7 +79,7 @@ export async function detectProjectCommands(files: FileContent[]): Promise<Proje
     const projectDirectory = packageFile.path.split('/').slice(0, -1).join('/');
 
     const hasFileInProject = (name: string) =>
-      files.some((file) => {
+      normalizedFiles.some((file) => {
         const directory = file.path.split('/').slice(0, -1).join('/');
         return directory === projectDirectory && file.path.split('/').at(-1) === name;
       });

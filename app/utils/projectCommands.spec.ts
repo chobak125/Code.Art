@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { detectProjectCommands } from './projectCommands';
+import { collectRelativeProjectFiles, detectProjectCommands } from './projectCommands';
 
 describe('detectProjectCommands', () => {
   it('uses the package manager from the lockfile and starts the detected script', async () => {
@@ -41,5 +41,21 @@ describe('detectProjectCommands', () => {
 
     expect(commands.setupCommand).toBeUndefined();
     expect(commands.startCommand).toBe('cd "site" && npx --yes serve');
+  });
+
+  it('strips /home/project workdir prefixes and ignores node_modules', async () => {
+    const relative = collectRelativeProjectFiles({
+      '/home/project/package.json': { type: 'file', content: JSON.stringify({ scripts: { dev: 'vite' } }) },
+      '/home/project/node_modules/pkg/package.json': { type: 'file', content: '{}' },
+      '/home/project/src': { type: 'folder' },
+    });
+
+    expect(relative).toEqual([{ path: 'package.json', content: JSON.stringify({ scripts: { dev: 'vite' } }) }]);
+
+    const commands = await detectProjectCommands([
+      { path: '/home/project/package.json', content: JSON.stringify({ scripts: { dev: 'vite' } }) },
+    ]);
+    expect(commands.setupCommand).toBe('npm install --no-audit --no-fund');
+    expect(commands.startCommand).toBe('npm run dev');
   });
 });

@@ -79,6 +79,14 @@ function openChatDatabase(version?: number): Promise<IDBDatabase> {
   });
 }
 
+export function hasChats(db: IDBDatabase): Promise<boolean> {
+  return new Promise((resolve, reject) => {
+    const request = db.transaction('chats', 'readonly').objectStore('chats').openKeyCursor();
+    request.onsuccess = () => resolve(request.result !== null);
+    request.onerror = () => reject(request.error);
+  });
+}
+
 export async function getAllChatRecords(db: IDBDatabase): Promise<ChatHistoryItem[]> {
   await ensureAuthSessionLoaded();
 
@@ -91,10 +99,36 @@ export async function getAllChatRecords(db: IDBDatabase): Promise<ChatHistoryIte
     const store = transaction.objectStore('chats');
     const request = store.getAll();
 
-    // The sidebar only needs metadata. The readers used to open chats still migrate their messages.
+    // Sidebar and backup callers need the stored records without read-time migration.
     request.onsuccess = () => resolve(request.result as ChatHistoryItem[]);
     request.onerror = () => reject(request.error);
   });
+}
+
+export async function getSelectedChatRecords(db: IDBDatabase, ids: string[]): Promise<ChatHistoryItem[]> {
+  await ensureAuthSessionLoaded();
+
+  if (isServerPersistenceActive()) {
+    const selected = new Set(ids);
+    const chats = await serverGetAllChats();
+
+    return chats.filter((chat) => selected.has(chat.id));
+  }
+
+  const store = db.transaction('chats', 'readonly').objectStore('chats');
+
+  const records = await Promise.all(
+    ids.map(
+      (id) =>
+        new Promise<ChatHistoryItem | undefined>((resolve, reject) => {
+          const request = store.get(id);
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        }),
+    ),
+  );
+
+  return records.filter((record): record is ChatHistoryItem => record !== undefined);
 }
 
 export async function getAll(db: IDBDatabase): Promise<ChatHistoryItem[]> {
@@ -170,7 +204,7 @@ export async function setMessages(
 }
 
 export async function getMessages(db: IDBDatabase, id: string): Promise<ChatHistoryItem> {
-  return (await getMessagesById(db, id)) || (await getMessagesByUrlId(db, id));
+  return (await getMessagesByUrlId(db, id)) || (await getMessagesById(db, id));
 }
 
 export async function getMessagesByUrlId(db: IDBDatabase, id: string): Promise<ChatHistoryItem> {
@@ -288,9 +322,9 @@ export async function createChatWithNextId(
       const id = String(candidate);
       const baseUrlId = urlId || id;
 
-      let finalUrlId = urlId;
+      let finalUrlId: string | undefined;
 
-      if (ensureUrlId) {
+      if (ensureUrlId || urlId) {
         finalUrlId = baseUrlId;
 
         let suffix = 2;

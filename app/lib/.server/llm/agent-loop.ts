@@ -27,10 +27,13 @@ export function createAgentLoopTools<TaskToolName extends string = never>(
 ) {
   let currentMessages = messages;
 
+  const inspectionTools =
+    taskToolNames?.filter((name) => name === 'project_list_paths' || name === 'project_read_file') ?? [];
+
   const tools = {
     agent_plan: tool({
       description:
-        'Record a concise task plan and observable completion criteria before editing. Use stable criterion IDs. Require a preview for a web app, and preserve the existing project on follow-up requests.',
+        'Record a concise task plan and observable completion criteria before editing. Each criterion has an id and a description. Use unique, stable IDs. Require a preview for a web app, and preserve the existing project on follow-up requests.',
       inputSchema: agentPlanSchema,
       execute: async (plan) => ({ plan: { ...plan, requiresPreview: requiresPreview || plan.requiresPreview } }),
     }),
@@ -171,12 +174,15 @@ export function createAgentLoopTools<TaskToolName extends string = never>(
       if (!progress.plan) {
         return {
           ...instructions,
-          toolChoice: { type: 'tool' as const, toolName: 'agent_plan' as const },
-          activeTools: ['agent_plan' as const],
+          toolChoice:
+            inspectionTools.length > 0
+              ? ('required' as const)
+              : { type: 'tool' as const, toolName: 'agent_plan' as const },
+          activeTools: [...inspectionTools, 'agent_plan' as const],
         };
       }
 
-      const editingTools = new Set([
+      const toolsBeforeFirstEdit = new Set([
         'project_read_file',
         'project_write_file',
         'project_replace_lines',
@@ -185,6 +191,7 @@ export function createAgentLoopTools<TaskToolName extends string = never>(
         'project_list_paths',
         'project_search_content',
         'project_find_related_files',
+        'project_run_command',
         'project_get_process_output',
         'project_stop_process',
         'project_db_tables',
@@ -194,7 +201,7 @@ export function createAgentLoopTools<TaskToolName extends string = never>(
       ]);
 
       const activeProjectTools = taskToolNames?.filter((toolName) => {
-        return progress.edited || progress.needsCommandRepair || editingTools.has(toolName);
+        return progress.edited || progress.needsCommandRepair || toolsBeforeFirstEdit.has(toolName);
       });
 
       return {

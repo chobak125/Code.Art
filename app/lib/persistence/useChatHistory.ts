@@ -413,15 +413,8 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
               );
 
               if (!hasSetupActions) {
-                const files = Object.entries(validSnapshot.files).flatMap(([filePath, file]) => {
-                  const relativePath = filePath.startsWith(`${WORK_DIR}/`)
-                    ? filePath.slice(WORK_DIR.length + 1)
-                    : filePath;
-
-                  return file?.type === 'file' && !relativePath.split('/').includes('node_modules')
-                    ? [{ path: relativePath, content: file.content }]
-                    : [];
-                });
+                const { collectRelativeProjectFiles } = await import('~/utils/projectCommands');
+                const files = collectRelativeProjectFiles(validSnapshot.files, WORK_DIR);
 
                 const commands = await detectProjectCommands(files);
 

@@ -172,6 +172,33 @@ function getStreamErrorType(error: unknown, fallback: string) {
 
 /** Converts a streaming provider error to a client-safe hint without forwarding diagnostics. */
 export function toSafeStreamErrorMessage(error: unknown): string {
+  if (InvalidToolInputError.isInstance(error) && error.toolName === 'agent_plan') {
+    logger.warn('Invalid build plan arguments');
+
+    return 'Invalid build plan arguments. Include a goal, steps, requiresPreview, and criteria with a unique id and a description for each criterion.';
+  }
+
+  if (InvalidToolInputError.isInstance(error) && error.toolName === 'project_write_file') {
+    const hint = getProjectWriteInputHint(error.toolInput);
+    logger.warn(`Invalid project file write arguments. ${hint}`);
+
+    return `Invalid file write arguments. ${hint}`;
+  }
+
+  if (InvalidToolInputError.isInstance(error) && error.toolName === 'project_patch_file') {
+    const hint = getProjectPatchInputHint(error.toolInput);
+    logger.warn(`Invalid project patch arguments. ${hint}`);
+
+    return `Invalid patch arguments. ${hint}`;
+  }
+
+  if (InvalidToolInputError.isInstance(error) && error.toolName === 'project_replace_lines') {
+    const hint = getProjectReplaceLinesInputHint(error.toolInput);
+    logger.warn(`Invalid numbered edit arguments. ${hint}`);
+
+    return `Invalid numbered edit arguments. ${hint}`;
+  }
+
   const providerMessage = error instanceof Error ? error.message : String(error);
   const normalizedMessage = providerMessage.toLowerCase();
   const statusCode = getStreamErrorStatus(error);
@@ -188,9 +215,9 @@ export function toSafeStreamErrorMessage(error: unknown): string {
     (cause instanceof Error ? getStreamErrorReason(cause.message.toLowerCase()) : undefined) ??
     'unclassified';
 
-  // Keep raw provider diagnostics out of logs in case a third-party SDK includes credentials or headers.
+  // Keep provider messages, tool arguments and request/response details out of logs.
   logger.error(
-    `Streaming provider error (${getStreamErrorType(error, 'UnknownError')}; reason=${reason}; status=${statusCode ?? 'none'}; retryable=${retryable})`,
+    `Streaming provider error (type=${getStreamErrorType(error, 'UnknownError')}, status=${statusCode ?? 'unknown'}, retryable=${retryable}, reason=${reason}, causeType=${getStreamErrorType(cause, 'none')}, causeStatus=${getStreamErrorStatus(cause) ?? 'unknown'})`,
   );
 
   if ((error instanceof Error && error.name === 'TimeoutError') || /timeout|timed\s*out/.test(normalizedMessage)) {
@@ -198,34 +225,11 @@ export function toSafeStreamErrorMessage(error: unknown): string {
   }
 
   if (ToolChoiceViolationError.isInstance(error)) {
+    if (error.finishReason === 'length') {
+      return 'Custom error: The model reached its output limit before completing a required tool call. Retry with a smaller edit or select a model with a larger output budget.';
+    }
+
     return 'Custom error: The selected model returned text instead of the required tool call, so the build could not continue. Retry or select a model that reliably supports tool calling.';
-  }
-
-  if (InvalidToolInputError.isInstance(error) && error.toolName === 'agent_plan') {
-    logger.warn('Invalid build plan arguments');
-
-    return 'Custom error: Invalid build plan arguments. Include a goal, steps, requiresPreview, and criteria with a unique id and a description for each criterion.';
-  }
-
-  if (InvalidToolInputError.isInstance(error) && error.toolName === 'project_write_file') {
-    const hint = getProjectWriteInputHint(error.toolInput);
-    logger.warn(`Invalid project file write arguments. ${hint}`);
-
-    return `Custom error: Invalid project file write arguments. ${hint}`;
-  }
-
-  if (InvalidToolInputError.isInstance(error) && error.toolName === 'project_replace_lines') {
-    const hint = getProjectReplaceLinesInputHint(error.toolInput);
-    logger.warn(`Invalid numbered edit arguments. ${hint}`);
-
-    return `Custom error: Invalid numbered edit arguments. ${hint}`;
-  }
-
-  if (InvalidToolInputError.isInstance(error) && error.toolName === 'project_patch_file') {
-    const hint = getProjectPatchInputHint(error.toolInput);
-    logger.warn(`Invalid project patch arguments. ${hint}`);
-
-    return `Custom error: Invalid project patch arguments. ${hint}`;
   }
 
   if (InvalidToolInputError.isInstance(error) || normalizedMessage.startsWith('invalid input for tool ')) {

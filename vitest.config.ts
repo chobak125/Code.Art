@@ -23,8 +23,8 @@
  * into DOM_TESTS rather than to widen the node setup.
  */
 
-import { defineConfig } from 'vitest/config';
 import { fileURLToPath } from 'node:url';
+import { defineConfig } from 'vitest/config';
 
 /**
  * Tests that need a DOM.
@@ -36,17 +36,36 @@ import { fileURLToPath } from 'node:url';
 const DOM_TESTS = [
   // React rendering
   'app/routes.spec.tsx',
+  'app/components/@settings/tabs/profile/ProfileTab.spec.tsx',
   'app/components/chat/Artifact.spec.tsx',
+  'app/components/chat/ChatBox.spec.tsx',
+  'app/components/chat/ImportFolderButton.spec.tsx',
   'app/components/chat/ImportZipButton.spec.tsx',
+  'app/components/chat/UserMessage.spec.tsx',
+  'app/components/chat/useSelectorMenu.spec.tsx',
+  'app/components/deploy/shared/useDeployment.spec.ts',
+  'app/components/workbench/FileTree.spec.tsx',
+  'app/components/workbench/preview-resize.spec.tsx',
+  'app/components/workbench/Search.spec.tsx',
+  'app/components/workbench/usePreviewInspector.spec.ts',
   'app/components/workbench/WorkbenchReopenButton.spec.tsx',
+  'app/lib/hooks/useConnectionTest.spec.ts',
   'app/lib/hooks/useMessageParser.spec.ts',
+  'app/lib/hooks/usePromptEnhancer.spec.ts',
+  'app/lib/hooks/useSettings.spec.ts',
+  'app/lib/hooks/useShortcuts.spec.ts',
+  'app/lib/hooks/useStickToBottom.spec.tsx',
+  'app/lib/hooks/useGit.spec.ts',
   'app/lib/persistence/useChatHistory.spec.tsx',
+  'app/utils/folderImport.spec.ts',
+  'app/utils/debug-environment.spec.ts',
+  'app/utils/debugLogger.spec.ts',
 
   // Browser storage / globals
   'app/lib/api/cookies.spec.ts',
   'app/lib/persistence/chatCache.spec.ts',
   'app/lib/services/importExportService.spec.ts',
-  'app/lib/stores/workbench.spec.ts',
+  'app/lib/security/sanitize.spec.ts',
 
   /*
    * tests/ — every suite here is UI-facing.
@@ -71,14 +90,7 @@ const DOM_TESTS = [
   'tests/unit/syntax-highlighter-client.test.ts',
 ];
 
-/**
- * Shared excludes.
- *
- * `Markdown.spec.ts` and `workbench.spec.ts` pull in `import.meta.hot`, which
- * only the app config defines (`import.meta.hot: 'undefined'`). They are listed
- * in DOM_TESTS-adjacent positions but excluded here for both projects, matching
- * the previous behaviour exactly.
- */
+/** Shared excludes for build output and suites owned by other runners. */
 const EXCLUDE = [
   '**/node_modules/**',
   '**/dist/**',
@@ -87,8 +99,6 @@ const EXCLUDE = [
   '**/{karma,rollup,webpack,vite,vitest,jest,ava,babel,nyc,cypress,tsup,build}.config.*',
   '**/tests/preview/**', // Exclude preview tests that require Playwright
   '**/tests/e2e/**', // Exclude e2e tests that require Playwright
-  'app/components/chat/Markdown.spec.ts', // Exclude - imports cause issues with import.meta.hot
-  'app/lib/stores/workbench.spec.ts', // Exclude - imports cause issues with import.meta.hot
 ];
 
 const SHARED = {
@@ -112,6 +122,7 @@ export const NODE_PROJECT = {
     '**/tests/integration/**/*.{test,spec}.{ts,tsx,js,jsx}',
     '**/tests/performance/**/*.perf.test.{ts,tsx,js,jsx}',
   ],
+
   /*
    * Invert the DOM list. Vitest's `exclude` wins over `include`, so subtracting
    * here is what keeps `DOM_TESTS` out of this project.
@@ -148,14 +159,7 @@ export default defineConfig({
     coverage: {
       provider: 'v8',
       reporter: ['text', 'json', 'html'],
-      exclude: [
-        'node_modules/',
-        'tests/',
-        '**/*.test.{ts,tsx}',
-        '**/*.spec.{ts,tsx}',
-        '**/types.ts',
-        '**/*.d.ts',
-      ],
+      exclude: ['node_modules/', 'tests/', '**/*.test.{ts,tsx}', '**/*.spec.{ts,tsx}', '**/types.ts', '**/*.d.ts'],
     },
   },
 });

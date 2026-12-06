@@ -73,11 +73,19 @@ export default function ChatAlert({ alert, clearAlert, postMessage }: Props) {
             >
               <div className={classNames(' flex gap-2')}>
                 <button
-                  onClick={() =>
+                  type="button"
+                  onClick={() => {
+                    const errorDetails = [
+                      description ? `Error: ${description}` : '',
+                      content && content !== description ? content : '',
+                    ]
+                      .filter(Boolean)
+                      .join('\n\n');
+
                     postMessage(
-                      `*Fix this ${isPreview ? 'preview' : 'terminal'} error* \n\`\`\`${isPreview ? 'js' : 'sh'}\n${content}\n\`\`\`\n`,
-                    )
-                  }
+                      `*Fix this ${isPreview ? 'preview' : 'terminal'} error* \n\`\`\`${isPreview ? 'js' : 'sh'}\n${errorDetails}\n\`\`\`\n`,
+                    );
+                  }}
                   className={classNames(
                     `px-2 py-1.5 rounded-md text-sm font-medium`,
                     'bg-bolt-elements-button-primary-background',
@@ -91,6 +99,7 @@ export default function ChatAlert({ alert, clearAlert, postMessage }: Props) {
                   رفع خطا با CodeArt
                 </button>
                 <button
+                  type="button"
                   onClick={clearAlert}
                   className={classNames(
                     `px-2 py-1.5 rounded-md text-sm font-medium`,

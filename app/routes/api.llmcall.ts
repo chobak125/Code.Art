@@ -19,7 +19,6 @@ import type { ModelInfo } from '~/lib/modules/llm/types';
 import { createMessage } from '~/lib/persistence/messageMigration';
 import { withSecurity } from '~/lib/security';
 import type { IProviderSetting } from '~/types/model';
-import { PROVIDER_LIST } from '~/utils/constants';
 import { createScopedLogger } from '~/utils/logger';
 
 export const action = withSecurity(llmCallAction, {
@@ -189,7 +188,7 @@ async function llmCallAction({ context, request }: ActionFunctionArgs) {
         });
       }
 
-      const providerInfo = PROVIDER_LIST.find((p) => p.name === provider.name);
+      const providerInfo = LLMManager.getInstance().getProvider(provider.name);
 
       if (!providerInfo) {
         throw new ApiError(`Provider "${provider.name}" is not a supported provider.`, {

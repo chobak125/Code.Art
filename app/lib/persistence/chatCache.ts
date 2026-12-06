@@ -4,28 +4,32 @@ import { isServerPersistenceActive } from '~/lib/stores/auth';
 
 type ChatHistoryItem = Awaited<ReturnType<typeof getMessages>>;
 
-const messageCache = new Map<string, Promise<ChatHistoryItem>>();
-const snapshotCache = new Map<string, Promise<Snapshot | undefined>>();
+const SERVER_CACHE_KEY = {};
+const messageCache = new Map<string, WeakMap<object, Promise<ChatHistoryItem>>>();
+const snapshotCache = new Map<string, WeakMap<object, Promise<Snapshot | undefined>>>();
 
 /**
- * Prefetch chat messages and snapshot from IndexedDB on hover.
+ * Prefetch chat messages and snapshot from IndexedDB (or active server persistence) on hover.
  * This primes the in-memory cache before the user clicks to switch chats.
  */
-export function prefetchChat(database: IDBDatabase | undefined, id: string, snapshotId?: string) {
+export function prefetchChat(database: IDBDatabase | undefined, id: string, recordId?: string) {
   if ((!database && !isServerPersistenceActive()) || !id) {
     return;
   }
 
-  const messages = messageCache.get(id) ?? getMessages(database as IDBDatabase, id);
-  messageCache.set(id, messages);
+  const dbKey = (database ?? SERVER_CACHE_KEY) as IDBDatabase;
+  const messages = getCachedMessages(dbKey, id);
+
+  if (recordId) {
+    void getCachedSnapshot(dbKey, recordId).catch(() => undefined);
+    void messages.catch(() => undefined);
+
+    return;
+  }
 
   void messages
     .then((chat) => {
-      const targetSnapshotId = snapshotId || chat?.id;
-
-      if (targetSnapshotId && !snapshotCache.has(targetSnapshotId)) {
-        snapshotCache.set(targetSnapshotId, getSnapshot(database as IDBDatabase, targetSnapshotId));
-      }
+      return chat && getCachedSnapshot(dbKey, chat.id);
     })
     .catch(() => undefined);
 }
@@ -34,30 +38,41 @@ export function prefetchChat(database: IDBDatabase | undefined, id: string, snap
  * Get messages, using the cached promise if available from prefetch.
  */
 export async function getCachedMessages(database: IDBDatabase, id: string): Promise<ChatHistoryItem> {
-  const cached = messageCache.get(id);
-
-  if (cached) {
-    return cached;
-  }
-
-  const promise = getMessages(database, id);
-  messageCache.set(id, promise);
-
-  return promise;
+  return readCached(messageCache, database ?? (SERVER_CACHE_KEY as unknown as IDBDatabase), id, getMessages);
 }
 
 /**
  * Get snapshot, using the cached promise if available from prefetch.
  */
 export async function getCachedSnapshot(database: IDBDatabase, id: string): Promise<Snapshot | undefined> {
-  const cached = snapshotCache.get(id);
+  return readCached(snapshotCache, database ?? (SERVER_CACHE_KEY as unknown as IDBDatabase), id, getSnapshot);
+}
+
+function readCached<T>(
+  cache: Map<string, WeakMap<object, Promise<T>>>,
+  database: IDBDatabase,
+  id: string,
+  read: (database: IDBDatabase, id: string) => Promise<T>,
+): Promise<T> {
+  const scopeKey = (database ?? SERVER_CACHE_KEY) as unknown as object;
+
+  let byDatabase = cache.get(id);
+
+  if (!byDatabase) {
+    byDatabase = new WeakMap();
+    cache.set(id, byDatabase);
+  }
+
+  const cached = byDatabase.get(scopeKey);
 
   if (cached) {
     return cached;
   }
 
-  const promise = getSnapshot(database, id);
-  snapshotCache.set(id, promise);
+  const promise = read(database, id);
+  const entries = byDatabase;
+  entries.set(scopeKey, promise);
+  void promise.catch(() => entries.delete(scopeKey));
 
   return promise;
 }

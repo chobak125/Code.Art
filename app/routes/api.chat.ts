@@ -116,8 +116,6 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
     totalTokens: 0,
   };
 
-  let progressCounter: number = 1;
-
   try {
     const mcpService = MCPService.getInstance();
     const totalMessageContent = messages.reduce((acc, message) => acc + getMessageText(message), '');
@@ -155,6 +153,23 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
 
     const uiStream = createChatUIMessageStream(messages, {
       async execute({ writer }) {
+        let progressCounter = 1;
+
+        const writeProgress = (
+          label: ProgressAnnotation['label'],
+          status: ProgressAnnotation['status'],
+          message: string,
+        ) => {
+          writer.write({
+            type: 'data-progress',
+            data: { type: 'progress', label, status, order: progressCounter++, message } satisfies ProgressAnnotation,
+          });
+        };
+
+        const disabledTools = Object.entries(body.toolEnabled ?? {})
+          .filter(([, enabled]) => !enabled)
+          .map(([toolName]) => toolName);
+
         const filePaths = getFilePaths(files || {});
 
         let filteredFiles: FileMap | undefined = undefined;
@@ -170,9 +185,7 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
           chatMode === 'build'
             ? await mcpService.processToolInvocations(messages, writer, {
                 browserUseCloudEnabled: connectorEnabled?.browserUseCloud === true,
-                disabledTools: Object.entries(body.toolEnabled ?? {})
-                  .filter(([, enabled]) => !enabled)
-                  .map(([toolName]) => toolName),
+                disabledTools,
               })
             : messages;
 
@@ -187,16 +200,7 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
           })
         ) {
           logger.debug('Generating Chat Summary');
-          writer.write({
-            type: 'data-progress',
-            data: {
-              type: 'progress',
-              label: 'summary',
-              status: 'in-progress',
-              order: progressCounter++,
-              message: 'Analysing Request',
-            } satisfies ProgressAnnotation,
-          });
+          writeProgress('summary', 'in-progress', 'Analysing Request');
 
           // Create a summary of the chat
           console.log(`Messages count: ${processedMessages.length}`);
@@ -217,16 +221,7 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
               }
             },
           });
-          writer.write({
-            type: 'data-progress',
-            data: {
-              type: 'progress',
-              label: 'summary',
-              status: 'complete',
-              order: progressCounter++,
-              message: 'Analysis Complete',
-            } satisfies ProgressAnnotation,
-          });
+          writeProgress('summary', 'complete', 'Analysis Complete');
 
           writer.write({
             type: 'data-chatSummary',
@@ -235,16 +230,7 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
 
           // Update context buffer
           logger.debug('Updating Context Buffer');
-          writer.write({
-            type: 'data-progress',
-            data: {
-              type: 'progress',
-              label: 'context',
-              status: 'in-progress',
-              order: progressCounter++,
-              message: 'Determining Files to Read',
-            } satisfies ProgressAnnotation,
-          });
+          writeProgress('context', 'in-progress', 'Determining Files to Read');
 
           // Select context files
           console.log(`Messages count: ${processedMessages.length}`);
@@ -286,16 +272,7 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
             } as ContextAnnotation,
           });
 
-          writer.write({
-            type: 'data-progress',
-            data: {
-              type: 'progress',
-              label: 'context',
-              status: 'complete',
-              order: progressCounter++,
-              message: 'Code Files Selected',
-            } satisfies ProgressAnnotation,
-          });
+          writeProgress('context', 'complete', 'Code Files Selected');
 
           // logger.debug('Code Files Selected');
         }
@@ -304,20 +281,13 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
           chatMode === 'build'
             ? mcpService.getToolsWithoutExecute({
                 disabledServers: connectorEnabled?.browserUseCloud === true ? [] : ['browser-use-cloud'],
-                disabledTools: Object.entries(body.toolEnabled ?? {})
-                  .filter(([, enabled]) => !enabled)
-                  .map(([toolName]) => toolName),
+                disabledTools,
               })
             : {};
 
         const enabledPlugins = chatMode === 'build' ? (body.plugins ?? []) : [];
 
-        const pluginTools = getPluginTools(
-          enabledPlugins,
-          Object.entries(body.toolEnabled ?? {})
-            .filter(([, enabled]) => !enabled)
-            .map(([toolName]) => toolName),
-        );
+        const pluginTools = getPluginTools(enabledPlugins, disabledTools);
 
         const browserUseToolNames = Object.keys(mcpTools).filter(
           (toolName) => mcpService.getToolServerName(toolName) === 'browser-use-cloud',
@@ -359,19 +329,13 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
         const recoveringAgent = agentProgress.status === 'pending';
 
         const notifyRetry = (reason: 'tool-call' | 'provider') => {
-          writer.write({
-            type: 'data-progress',
-            data: {
-              type: 'progress',
-              label: 'response',
-              status: 'in-progress',
-              order: progressCounter++,
-              message:
-                reason === 'tool-call'
-                  ? 'The model missed a required tool call. Retrying the current step; completed work is preserved.'
-                  : 'Provider response stalled. Retrying the current step; completed work is preserved.',
-            } satisfies ProgressAnnotation,
-          });
+          writeProgress(
+            'response',
+            'in-progress',
+            reason === 'tool-call'
+              ? 'The model missed a required tool call. Retrying the current step; completed work is preserved.'
+              : 'Provider response stalled. Retrying the current step; completed work is preserved.',
+          );
         };
 
         const recovery = createAgentStreamRecovery(notifyRetry);
@@ -511,16 +475,7 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
                   ...(estimatedCostUsd !== null ? { estimatedCostUsd } : {}),
                 },
               });
-              writer.write({
-                type: 'data-progress',
-                data: {
-                  type: 'progress',
-                  label: 'response',
-                  status: 'complete',
-                  order: progressCounter++,
-                  message: 'Response Generated',
-                } satisfies ProgressAnnotation,
-              });
+              writeProgress('response', 'complete', 'Response Generated');
               await new Promise((resolve) => setTimeout(resolve, 0));
 
               return;
@@ -590,16 +545,7 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
           },
         };
 
-        writer.write({
-          type: 'data-progress',
-          data: {
-            type: 'progress',
-            label: 'response',
-            status: 'in-progress',
-            order: progressCounter++,
-            message: 'Generating Response',
-          } satisfies ProgressAnnotation,
-        });
+        writeProgress('response', 'in-progress', 'Generating Response');
 
         const result = await streamText({
           messages: [...processedMessages],

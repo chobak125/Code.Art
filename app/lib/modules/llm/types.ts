@@ -20,9 +20,16 @@ export interface ModelInfo {
   };
 }
 
-export interface ProviderInfo {
+export interface ProviderMetadata {
   name: string;
   staticModels: ModelInfo[];
+  config: ProviderConfig;
+  getApiKeyLink?: string;
+  labelForGetApiKey?: string;
+  icon?: string;
+}
+
+export interface ProviderInfo extends ProviderMetadata {
   getDynamicModels?: (
     apiKeys?: Record<string, string>,
     settings?: IProviderSetting,
@@ -34,9 +41,6 @@ export interface ProviderInfo {
     apiKeys?: Record<string, string>;
     providerSettings?: Record<string, IProviderSetting>;
   }) => LanguageModel;
-  getApiKeyLink?: string;
-  labelForGetApiKey?: string;
-  icon?: string;
 }
 export interface ProviderConfig {
   baseUrlKey?: string;

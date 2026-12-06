@@ -8,11 +8,12 @@ import { useSearchParams } from 'react-router';
 import { toast } from 'react-toastify';
 import { BaseChat } from './BaseChat';
 import { loadTranscript } from './load-transcript';
+import { createMessageParts, filesToFileParts } from './message-attachments';
 import { shouldContinueAfterToolResults } from './toolActivity';
+import { isProjectTool, useChatToolOutput } from './useChatToolOutput';
 import type { ElementInfo } from '~/components/workbench/Inspector';
 import { API_KEYS_UPDATED_EVENT, type ApiKeysUpdatedDetail } from '~/lib/api/apiKeys';
 import { removeSecureCookie, setSecureCookie } from '~/lib/api/secure-cookies';
-import { isServerAgentTool } from '~/lib/common/agentLoop';
 import { getChatRequestFiles } from '~/lib/common/chatRequestFiles';
 import { STARTER_BUILD_FLAG } from '~/lib/common/starterBuild';
 import {
@@ -29,23 +30,10 @@ import { useMessageParser, usePromptEnhancer, useShortcuts } from '~/lib/hooks';
 import { useSettings } from '~/lib/hooks/useSettings';
 import { journeys } from '~/lib/performance/metrics';
 import { description, useChatHistory } from '~/lib/persistence';
-import {
-  createMessage,
-  getMessageParts,
-  getMessageText,
-  getToolCallId,
-  getToolInput,
-  getToolName,
-  isToolCallPart,
-  type AnyPart,
-} from '~/lib/persistence/messageMigration';
+import { createMessage, getMessageParts, getMessageText, getToolName } from '~/lib/persistence/messageMigration';
 import { chatId } from '~/lib/persistence/useChatHistory';
-import { executeTextUtility, getPluginToolName, isSupportedAdapter } from '~/lib/plugins/adapters';
-import { pluginDatabase } from '~/lib/plugins/database';
 import type { PluginManifest } from '~/lib/plugins/schema';
-import { pluginManifestSchema } from '~/lib/plugins/schema';
 import { compileRulesAndSkillsPrompt } from '~/lib/rules-skills/types';
-import { PROJECT_TOOL_NAMES } from '~/lib/runtime/projectMcp.tools';
 import { authStore, getApiBaseUrl, getClientHeaders, refreshAuthSession } from '~/lib/stores/auth';
 import { chatStore } from '~/lib/stores/chat';
 import { logStore } from '~/lib/stores/logs';
@@ -61,19 +49,17 @@ import type { ProgressAnnotation } from '~/types/context';
 import { defaultDesignScheme, type DesignScheme } from '~/types/design-scheme';
 import type { ProviderInfo } from '~/types/model';
 import { shouldPreserveChatMessagesOnRefresh } from '~/utils/chatHistoryRefresh';
-import {
-  DEFAULT_MODEL,
-  DEFAULT_PROVIDER,
-  PROMPT_COOKIE_KEY,
-  PROVIDER_LIST,
-  TOOL_EXECUTION_APPROVAL,
-} from '~/utils/constants';
+import { DEFAULT_MODEL, DEFAULT_PROVIDER, PROMPT_COOKIE_KEY, PROVIDER_LIST } from '~/utils/constants';
 import { debounce } from '~/utils/debounce';
 import { cubicEasingFn } from '~/utils/easings';
 import { filesToArtifacts } from '~/utils/fileUtils';
 import { createScopedLogger, renderLogger } from '~/utils/logger';
-import { resolveProjectCallContext } from '~/utils/projectCallContext';
-import { createCommandsMessage, detectProjectCommands, type ProjectCommands } from '~/utils/projectCommands';
+import {
+  collectRelativeProjectFiles,
+  createCommandsMessage,
+  detectProjectCommands,
+  type ProjectCommands,
+} from '~/utils/projectCommands';
 import { createSampler } from '~/utils/sampler';
 import { getTemplates, selectStarterTemplate } from '~/utils/selectStarterTemplate';
 
@@ -394,7 +380,7 @@ export const ChatImpl = memo(
         const hasNativeProjectTools = [...messagesRef.current, message].some((candidate) =>
           (getMessageParts(candidate) ?? []).some((part) => {
             const name = getToolName(part);
-            return name !== undefined && PROJECT_TOOL_NAMES.includes(name as (typeof PROJECT_TOOL_NAMES)[number]);
+            return name !== undefined && isProjectTool(name);
           }),
         );
 
@@ -411,9 +397,7 @@ export const ChatImpl = memo(
             pendingTemplateParserRef.current(completedMessages, false);
             await workbenchStore.waitForExecutionQueue();
 
-            const projectFiles = Object.entries(workbenchStore.files.get()).flatMap(([path, file]) =>
-              file?.type === 'file' ? [{ path, content: file.content }] : [],
-            );
+            const projectFiles = collectRelativeProjectFiles(workbenchStore.files.get());
 
             // A research-only conversation has no project to install or start.
             if (projectFiles.length === 0) {
@@ -453,231 +437,7 @@ export const ChatImpl = memo(
     const messagesRef = useRef(messages);
     messagesRef.current = messages;
 
-    const executingProjectCallsRef = useRef(new Set<string>());
-    const projectToolControllersRef = useRef(new Map<string, AbortController>());
-    const projectCallGenerationsRef = useRef(new Map<string, { generation: number; chatId?: string }>());
-    const currentProjectGeneration = workbenchStore.projectGeneration.get();
-
-    useEffect(() => {
-      const unsubscribe = workbenchStore.projectGeneration.listen(() => {
-        for (const controller of projectToolControllersRef.current.values()) {
-          controller.abort();
-        }
-        projectToolControllersRef.current.clear();
-      });
-
-      return () => {
-        unsubscribe();
-
-        for (const controller of projectToolControllersRef.current.values()) {
-          controller.abort();
-        }
-        projectToolControllersRef.current.clear();
-      };
-    }, []);
-
-    for (const message of messages) {
-      for (const part of getMessageParts(message) ?? []) {
-        const callId = getToolCallId(part);
-        const name = getToolName(part);
-
-        if (
-          callId &&
-          name &&
-          PROJECT_TOOL_NAMES.includes(name as (typeof PROJECT_TOOL_NAMES)[number]) &&
-          !projectCallGenerationsRef.current.has(callId)
-        ) {
-          projectCallGenerationsRef.current.set(callId, { generation: currentProjectGeneration, chatId: chatId.get() });
-        }
-      }
-    }
-
-    const handleToolOutput = useCallback(
-      (options: { tool: string; toolCallId: string; output: unknown }) => {
-        const { tool, toolCallId, output } = options;
-
-        // Await the server's result; a local approval would overwrite it and prematurely continue the chat.
-        if (isServerAgentTool(tool)) {
-          return;
-        }
-
-        if (tool.startsWith('plugin_')) {
-          if (output !== TOOL_EXECUTION_APPROVAL.APPROVE) {
-            addToolOutput({
-              ...options,
-              output: { isError: true, denied: true, error: 'Plugin tool execution was rejected.' },
-            });
-            return;
-          }
-
-          const call = messagesRef.current
-            .flatMap((message) => getMessageParts(message) ?? [])
-            .find((part) => isToolCallPart(part) && getToolCallId(part) === toolCallId);
-
-          const input = call ? getToolInput(call) : undefined;
-
-          void pluginDatabase
-            .getAll()
-            .then((installedPlugins) => {
-              for (const installed of installedPlugins) {
-                if (!installed.enabled) {
-                  continue;
-                }
-
-                const parsed = pluginManifestSchema.safeParse(installed.manifest);
-
-                if (!parsed.success || !isSupportedAdapter(parsed.data)) {
-                  continue;
-                }
-
-                const manifest = parsed.data;
-                const toolId = manifest.tools.find((candidate) => getPluginToolName(manifest.id, candidate) === tool);
-
-                if (!toolId || installed.configuration[`toolDisabled:${toolId}`] === true) {
-                  continue;
-                }
-
-                const result = executeTextUtility(toolId, input);
-                addToolOutput({ tool, toolCallId, output: result });
-
-                return;
-              }
-
-              addToolOutput({
-                tool,
-                toolCallId,
-                output: { isError: true, error: 'This plugin tool is no longer installed, enabled, or permitted.' },
-              });
-            })
-            .catch((error) => {
-              addToolOutput({
-                tool,
-                toolCallId,
-                output: { isError: true, error: error instanceof Error ? error.message : 'Plugin tool failed.' },
-              });
-            });
-
-          return;
-        }
-
-        if (
-          PROJECT_TOOL_NAMES.includes(tool as (typeof PROJECT_TOOL_NAMES)[number]) &&
-          output === TOOL_EXECUTION_APPROVAL.REJECT &&
-          executingProjectCallsRef.current.has(toolCallId)
-        ) {
-          return;
-        }
-
-        if (
-          !PROJECT_TOOL_NAMES.includes(tool as (typeof PROJECT_TOOL_NAMES)[number]) ||
-          output !== TOOL_EXECUTION_APPROVAL.APPROVE
-        ) {
-          addToolOutput(
-            PROJECT_TOOL_NAMES.includes(tool as (typeof PROJECT_TOOL_NAMES)[number]) &&
-              output === TOOL_EXECUTION_APPROVAL.REJECT
-              ? { ...options, output: { isError: true, denied: true, error: 'Tool execution was rejected.' } }
-              : options,
-          );
-          return;
-        }
-
-        if (executingProjectCallsRef.current.has(toolCallId)) {
-          return;
-        }
-
-        let input: unknown;
-
-        for (const message of messagesRef.current) {
-          const parts = getMessageParts(message) ?? [];
-          const call = parts.find((part) => isToolCallPart(part) && getToolCallId(part) === toolCallId);
-
-          if (call) {
-            input = getToolInput(call);
-            break;
-          }
-        }
-
-        if (!input || typeof input !== 'object' || Array.isArray(input)) {
-          addToolOutput({
-            tool,
-            toolCallId,
-            output: { isError: true, error: 'Approved tool input was not available.' },
-          });
-          return;
-        }
-
-        const origin = projectCallGenerationsRef.current.get(toolCallId);
-
-        const executionContext = resolveProjectCallContext(
-          origin,
-          { generation: workbenchStore.projectGeneration.get(), chatId: chatId.get() },
-          chatChanged,
-        );
-
-        if (origin && !executionContext) {
-          addToolOutput({
-            tool,
-            toolCallId,
-            output: { isError: true, error: 'The active project changed before this approval.' },
-          });
-          return;
-        }
-
-        executingProjectCallsRef.current.add(toolCallId);
-
-        const abortController = new AbortController();
-        projectToolControllersRef.current.set(toolCallId, abortController);
-        void import('~/lib/runtime/projectMcp')
-          .then(({ callProjectMcpTool }) => {
-            abortController.signal.throwIfAborted();
-
-            return callProjectMcpTool(tool, input as Record<string, unknown>, {
-              signal: abortController.signal,
-              generation: executionContext?.generation,
-              chatId: executionContext?.chatId,
-            });
-          })
-          .then((result) => {
-            if (abortController.signal.aborted) {
-              return;
-            }
-
-            const mcpResult = result as unknown as {
-              content?: Array<{ type: string; text?: string }>;
-              structuredContent?: Record<string, unknown>;
-              isError?: boolean;
-            };
-            const resultText = (mcpResult.content ?? [])
-              .filter((block) => block.type === 'text')
-              .map((block) => block.text)
-              .join('\n');
-            const toolOutput = mcpResult.isError
-              ? {
-                  ...mcpResult.structuredContent,
-                  isError: true,
-                  error: mcpResult.structuredContent?.error ?? (resultText || 'Project MCP tool failed.'),
-                }
-              : (mcpResult.structuredContent ?? { content: mcpResult.content ?? [] });
-            addToolOutput({ tool, toolCallId, output: toolOutput });
-          })
-          .catch((error) => {
-            if (abortController.signal.aborted) {
-              return;
-            }
-
-            addToolOutput({
-              tool,
-              toolCallId,
-              output: { isError: true, error: error instanceof Error ? error.message : String(error) },
-            });
-          })
-          .finally(() => {
-            executingProjectCallsRef.current.delete(toolCallId);
-            projectToolControllersRef.current.delete(toolCallId);
-          });
-      },
-      [addToolOutput, chatChanged],
-    );
+    const handleToolOutput = useChatToolOutput(messages, messagesRef, addToolOutput, chatChanged);
 
     useEffect(() => {
       const pendingMessage = pendingTemplateContinuationRef.current;
@@ -1015,64 +775,6 @@ export const ChatImpl = memo(
       setChatStarted(true);
     };
 
-    // Helper function to create message parts array from text and images
-    const createMessageParts = (text: string, images: string[] = []): AnyPart[] => {
-      const parts: AnyPart[] = [
-        {
-          type: 'text',
-          text,
-        },
-      ];
-
-      // Add image parts if any
-      images.forEach((imageData) => {
-        // Extract correct MIME type from the data URL
-        const mediaType = imageData.split(';')[0].split(':')[1] || 'image/jpeg';
-
-        /*
-         * v5 shape: mediaType plus a complete data URL. v4 stored bare base64
-         * in `data`, which v5 cannot parse because it calls new URL(part.url).
-         */
-        parts.push({
-          type: 'file',
-          mediaType,
-          url: imageData,
-        });
-      });
-
-      return parts;
-    };
-
-    /*
-     * v5 removed the Attachment type and the experimental_attachments option.
-     * Uploaded files now travel as `file` parts on the message itself, with a
-     * complete data URL in `url` because the server calls new URL() on it.
-     */
-    const filesToFileParts = async (files: File[]): Promise<AnyPart[]> => {
-      if (files.length === 0) {
-        return [];
-      }
-
-      return Promise.all(
-        files.map(
-          (file) =>
-            new Promise<AnyPart>((resolve) => {
-              const reader = new FileReader();
-
-              reader.onloadend = () => {
-                resolve({
-                  type: 'file',
-                  mediaType: file.type,
-                  filename: file.name,
-                  url: reader.result as string,
-                });
-              };
-              reader.readAsDataURL(file);
-            }),
-        ),
-      );
-    };
-
     const sendMessage = async (_event: React.UIEvent, messageInput?: string) => {
       if (enhancingPrompt) {
         return;
@@ -1102,10 +804,16 @@ export const ChatImpl = memo(
           : '';
 
       const enrichedMessageContent = `${messageContent}${terminalContextBlock}`;
+      const isFixErrorPrompt = /^\*Fix this (?:preview|terminal) error\*/i.test(messageContent.trim());
 
       if (isLoading || codexAbortRef.current) {
         abort();
-        return;
+
+        if (!messageInput) {
+          return;
+        }
+
+        await new Promise((resolve) => setTimeout(resolve, 50));
       }
 
       if (provider.name === 'CodexCLI') {
@@ -1245,11 +953,12 @@ export const ChatImpl = memo(
 
             setMessages(completedMessages);
 
-            if (chatMode === 'build' && (result.syncedCount ?? 0) > 0 && workbenchStore.previews.get().length === 0) {
-              const projectFiles = Object.entries(workbenchStore.files.get()).flatMap(([filePath, file]) =>
-                file?.type === 'file' ? [{ path: filePath, content: file.content }] : [],
-              );
-
+            if (
+              chatMode === 'build' &&
+              workbenchStore.previews.get().length === 0 &&
+              ((result.syncedCount ?? 0) > 0 || isFixErrorPrompt)
+            ) {
+              const projectFiles = collectRelativeProjectFiles(workbenchStore.files.get());
               const commands = await detectProjectCommands(projectFiles);
               const setupMessage = createCommandsMessage(commands);
 
@@ -1384,6 +1093,20 @@ export const ChatImpl = memo(
               : m,
           );
           setMessages(finalMessages);
+
+          if (
+            chatMode === 'build' &&
+            workbenchStore.previews.get().length === 0 &&
+            (Object.keys(workbenchStore.files.get()).length > 0 || isFixErrorPrompt)
+          ) {
+            const projectFiles = collectRelativeProjectFiles(workbenchStore.files.get());
+            const commands = await detectProjectCommands(projectFiles);
+            const setupMessage = createCommandsMessage(commands);
+
+            if (setupMessage) {
+              setMessages([...finalMessages, setupMessage]);
+            }
+          }
         } catch (err) {
           const errText = err instanceof Error ? err.message : 'اجرای Codex CLI با خطا مواجه شد.';
           toast.error(errText);

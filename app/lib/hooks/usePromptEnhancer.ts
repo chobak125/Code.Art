@@ -10,16 +10,22 @@ const RATE_LIMIT_STREAM_MARKER = '\u0000bolt-prompt-enhancer-rate-limited\u0000'
 export function usePromptEnhancer() {
   const [enhancingPrompt, setEnhancingPrompt] = useState(false);
   const [promptEnhanced, setPromptEnhanced] = useState(false);
-  const activeRequest = useRef<AbortController | null>(null);
+  const activeRequest = useRef<AbortController | undefined>(undefined);
 
   const resetEnhancer = useCallback(() => {
     activeRequest.current?.abort();
-    activeRequest.current = null;
+    activeRequest.current = undefined;
     setEnhancingPrompt(false);
     setPromptEnhanced(false);
   }, []);
 
-  useEffect(() => resetEnhancer, [resetEnhancer]);
+  useEffect(
+    () => () => {
+      activeRequest.current?.abort();
+      activeRequest.current = undefined;
+    },
+    [],
+  );
 
   const enhancePrompt = async (
     input: string,
@@ -35,23 +41,15 @@ export function usePromptEnhancer() {
     setEnhancingPrompt(true);
     setPromptEnhanced(false);
 
-    const requestBody: any = {
-      message: input,
-      model,
-      provider,
-    };
+    const abortOnIdle = () => request.abort(new DOMException('Prompt enhancement timed out', 'TimeoutError'));
 
-    if (apiKeys) {
-      requestBody.apiKeys = apiKeys;
-    }
-
-    let idleTimer: ReturnType<typeof setTimeout> | undefined;
+    let idleTimer = setTimeout(abortOnIdle, RESPONSE_IDLE_TIMEOUT_MS);
 
     try {
       const response = await fetch('/api/enhancer', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(requestBody),
+        body: JSON.stringify({ message: input, model, provider, apiKeys }),
         signal: request.signal,
       });
 
@@ -80,63 +78,51 @@ export function usePromptEnhancer() {
         throw error;
       }
 
-      const decoder = new TextDecoder('utf-8', { fatal: false, ignoreBOM: true });
+      const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
       const reader = response.body.getReader();
 
       let enhancedInput = '';
       let hasContent = false;
 
-      const refreshTimeout = () => {
+      try {
         clearTimeout(idleTimer);
-        idleTimer = setTimeout(() => {
-          request.abort();
-        }, RESPONSE_IDLE_TIMEOUT_MS);
-      };
+        idleTimer = setTimeout(abortOnIdle, RESPONSE_IDLE_TIMEOUT_MS);
 
-      refreshTimeout();
+        for (let next = await reader.read(); !next.done; next = await reader.read()) {
+          request.signal.throwIfAborted();
+          clearTimeout(idleTimer);
+          idleTimer = setTimeout(abortOnIdle, RESPONSE_IDLE_TIMEOUT_MS);
 
-      while (true) {
-        const next = await reader.read();
+          const text = decoder.decode(next.value, { stream: true });
+          enhancedInput += text;
 
-        if (next.done) {
-          break;
+          if (enhancedInput.includes(RATE_LIMIT_STREAM_MARKER)) {
+            const error = new Error(
+              'درخواست بهبود پرامپت به محدودیت نرخ برخورد کرد. کمی بعد دوباره تلاش کنید.',
+            ) as Error & {
+              statusCode?: number;
+            };
+            error.statusCode = 429;
+            throw error;
+          }
+
+          hasContent ||= text.trim().length > 0;
+
+          if (text && hasContent) {
+            setInput(enhancedInput);
+          }
         }
 
-        refreshTimeout();
         request.signal.throwIfAborted();
-
-        const text = decoder.decode(next.value, { stream: true });
-        enhancedInput += text;
-
-        if (enhancedInput.includes(RATE_LIMIT_STREAM_MARKER)) {
-          const error = new Error(
-            'درخواست بهبود پرامپت به محدودیت نرخ برخورد کرد. کمی بعد دوباره تلاش کنید.',
-          ) as Error & {
-            statusCode?: number;
-          };
-          error.statusCode = 429;
-          throw error;
-        }
-
-        hasContent ||= text.trim().length > 0;
-
-        if (text && hasContent) {
-          setInput(enhancedInput);
-        }
+      } finally {
+        reader.releaseLock();
       }
 
-      const trailing = decoder.decode();
-
-      if (trailing) {
-        enhancedInput += trailing;
-        hasContent ||= trailing.trim().length > 0;
-      }
+      // Flush the decoder so an incomplete final UTF-8 sequence fails the request.
+      decoder.decode();
 
       if (hasContent) {
-        setInput(enhancedInput);
         setPromptEnhanced(true);
-      } else {
-        setInput(input);
       }
     } catch (error) {
       if (activeRequest.current === request) {
@@ -160,7 +146,7 @@ export function usePromptEnhancer() {
       clearTimeout(idleTimer);
 
       if (activeRequest.current === request) {
-        activeRequest.current = null;
+        activeRequest.current = undefined;
         setEnhancingPrompt(false);
       }
     }

@@ -26,9 +26,55 @@ export default defineConfig((config) => {
       watch: {
         ignored: ['**/data/**', '**/build/**', '**/.git/**'],
       },
+      // Warm up frequently used dependencies
+      warmup: {
+        clientFiles: [
+          './app/root.tsx',
+          './app/routes/_index.tsx',
+          './app/components/chat/Chat.client.tsx',
+          './app/components/chat/BaseChat.tsx',
+        ],
+      },
+      hmr: {
+        overlay: true,
+      },
     },
     build: {
       target: 'esnext',
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            // Inspect the package path, excluding pnpm's peer dependency suffixes.
+            const dependency = id.split('/node_modules/').at(-1);
+
+            if (dependency && dependency !== id) {
+              if (/^(react|react-dom|react-router)\//.test(dependency)) {
+                return 'react-vendor';
+              }
+
+              if (/^(?:@ai-sdk\/|ai\/)/.test(dependency)) {
+                return 'ai-vendor';
+              }
+
+              if (dependency.startsWith('@radix-ui/') || dependency.startsWith('framer-motion/')) {
+                return 'ui-vendor';
+              }
+
+              if (dependency.startsWith('@codemirror/')) {
+                return 'editor';
+              }
+
+              if (dependency.startsWith('@xterm/')) {
+                return 'terminal';
+              }
+            }
+
+            return undefined;
+          },
+        },
+      },
+      chunkSizeWarningLimit: 1000,
+      cssCodeSplit: true,
     },
     ssr: {
       external: ['pg', 'pg-native', 'ws', 'node:path', 'path'],
@@ -82,6 +128,7 @@ export default defineConfig((config) => {
         'remark-gfm',
         'rehype-raw',
         'rehype-sanitize',
+        'dompurify',
         'unist-util-visit',
         'shiki',
         '@codemirror/autocomplete',

@@ -153,4 +153,27 @@ describe('BoltShell command handoff', () => {
     await server;
     expect(input).not.toHaveBeenCalledWith('npm install\n');
   });
+
+  it('ignores stale boot PS1 prompt markers so Ctrl-C PS1 exit does not prematurely resolve npm install', async () => {
+    const { shell, output } = await initializedShell((data, controller) => {
+      if (data === '\x03') {
+        setTimeout(() => {
+          controller.enqueue('^C\n\x1b]654;exit=0:130\x07\x1b]654;prompt\x07/home/project $ ');
+        }, 10);
+      } else if (data === 'npm install\n') {
+        setTimeout(() => {
+          controller.enqueue('added 120 packages\n\x1b]654;exit=0:0\x07\x1b]654;prompt\x07/home/project $ ');
+        }, 20);
+      }
+    });
+
+    // Simulate boot PS1 markers left sitting in the reader stream before the first command.
+    output.enqueue('\x1b]654;exit=0:0\x07\x1b]654;prompt\x07/home/project $ ');
+    await Promise.resolve();
+
+    await expect(shell.executeCommand('install', 'npm install')).resolves.toEqual({
+      output: expect.stringContaining('added 120 packages'),
+      exitCode: 0,
+    });
+  });
 });

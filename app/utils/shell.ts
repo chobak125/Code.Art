@@ -147,10 +147,55 @@ export class BoltShell {
   executionState = atom<
     { sessionId: string; active: boolean; executionPrms?: Promise<any>; abort?: () => void } | undefined
   >();
-  #outputStream: ReadableStreamDefaultReader<string> | undefined;
   #outputBuffer = '';
+  #outputStreamClosed = false;
+  #outputWaiter: (() => void) | undefined;
   #commandPreparationQueue: Promise<void> = Promise.resolve();
   #shellInputStream: WritableStreamDefaultWriter<string> | undefined;
+
+  #notifyOutputWaiter() {
+    const waiter = this.#outputWaiter;
+
+    if (waiter) {
+      this.#outputWaiter = undefined;
+      waiter();
+    }
+  }
+
+  #startOutputPump(reader: ReadableStreamDefaultReader<string>) {
+    this.#outputStreamClosed = false;
+
+    void (async () => {
+      try {
+        while (true) {
+          const { value, done } = await reader.read();
+
+          if (done) {
+            this.#outputStreamClosed = true;
+            this.#notifyOutputWaiter();
+            break;
+          }
+
+          if (value) {
+            this.#outputBuffer += value;
+
+            if (!this.#outputWaiter && this.#outputBuffer.length > 65_536) {
+              this.#outputBuffer = this.#outputBuffer.slice(-16_384);
+            }
+
+            this.#notifyOutputWaiter();
+          }
+        }
+      } catch {
+        this.#outputStreamClosed = true;
+        this.#notifyOutputWaiter();
+      }
+    })();
+  }
+
+  #clearStaleOscMarkers() {
+    this.#outputBuffer = this.#outputBuffer.replace(/\x1b\]654;[^\x07]*\x07/g, '');
+  }
 
   constructor() {
     this.#readyPromise = new Promise((resolve) => {
@@ -169,7 +214,7 @@ export class BoltShell {
     // Use all three streams from tee: one for terminal, one for command execution, one for Expo URL detection
     const { process, commandStream, expoUrlStream } = await this.newBoltShellProcess(webcontainer, terminal);
     this.#process = process;
-    this.#outputStream = commandStream.getReader();
+    this.#startOutputPump(commandStream.getReader());
 
     // Start background Expo URL watcher immediately
     this._watchExpoUrlInBackground(expoUrlStream);
@@ -310,6 +355,14 @@ export class BoltShell {
          */
         await this.stop(state.sessionId);
       } else {
+        /*
+         * Let the continuous stream pump flush any already-queued idle/boot
+         * chunks into #outputBuffer, then drop stale OSC markers before sending
+         * Ctrl-C so waitTillOscCode('prompt') waits strictly for Ctrl-C's prompt.
+         */
+        await Promise.resolve();
+        await Promise.resolve();
+        this.#clearStaleOscMarkers();
         this.terminal!.input('\x03');
       }
 
@@ -372,12 +425,6 @@ export class BoltShell {
     let fullOutput = '';
     let exitCode: number = 0;
 
-    if (!this.#outputStream) {
-      return { output: fullOutput, exitCode };
-    }
-
-    const tappedStream = this.#outputStream;
-
     while (true) {
       const oscPattern = /\x1b\]654;([^\x07=]+)=?((-?\d+):(\d+))?\x07/g;
 
@@ -397,15 +444,15 @@ export class BoltShell {
         }
       }
 
-      const { value, done } = await tappedStream.read();
-
-      if (done) {
+      if (this.#outputStreamClosed) {
         fullOutput += this.#outputBuffer;
         this.#outputBuffer = '';
         break;
       }
 
-      this.#outputBuffer += value || '';
+      await new Promise<void>((resolve) => {
+        this.#outputWaiter = resolve;
+      });
     }
 
     return { output: fullOutput, exitCode };

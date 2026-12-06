@@ -1,11 +1,13 @@
-import { generateId } from 'ai';
 import { useState, useCallback } from 'react';
 import { toast } from 'react-toastify';
 import { useIndexedDB } from '~/lib/hooks/useIndexedDB';
-import { getChatById, saveChat } from '~/lib/persistence/chats';
-import { createChatWithNextId } from '~/lib/persistence/db';
+import { clearLegacyChatHistory, readChatBackup, writeChatBackup } from '~/lib/persistence/chat-backup';
+import { invalidateChatCache } from '~/lib/persistence/chatCache';
+import { saveChat } from '~/lib/persistence/chats';
+import { createChatWithNextId, getSelectedChatRecords } from '~/lib/persistence/db';
 import { ImportExportService } from '~/lib/services/importExportService';
 import { ensureAuthSessionLoaded, isServerPersistenceActive } from '~/lib/stores/auth';
+import { downloadBlob } from '~/utils/downloadBlob';
 
 interface UseDataOperationsProps {
   /**
@@ -105,14 +107,7 @@ export function useDataOperations({
       // Step 3: Download file
       showProgress('در حال دانلود فایل', 75);
 
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = 'bolt-settings.json';
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
+      downloadBlob(blob, 'bolt-settings.json');
 
       // Step 4: Complete
       showProgress('در حال تکمیل خروجی', 100);
@@ -305,14 +300,7 @@ export function useDataOperations({
       // Step 3: Download file
       showProgress('در حال دانلود فایل', 75);
 
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = 'bolt-chats.json';
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
+      downloadBlob(blob, 'bolt-chats.json');
 
       // Step 4: Complete
       showProgress('در حال تکمیل خروجی', 100);
@@ -384,8 +372,7 @@ export function useDataOperations({
         // Step 1: Get chats from database
         showProgress('در حال دریافت گفتگوها از پایگاه داده', 25);
 
-        const chats = await Promise.all(chatIds.map((id) => getChatById(db as IDBDatabase, id)));
-        const filteredChats = chats.filter(Boolean); // Remove any null/undefined results
+        const filteredChats = await getSelectedChatRecords(db as IDBDatabase, chatIds);
 
         console.log(`Retrieved ${filteredChats.length} chats for export`);
 
@@ -405,14 +392,7 @@ export function useDataOperations({
         // Step 3: Download file
         showProgress('در حال دانلود فایل', 75);
 
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = 'bolt-selected-chats.json';
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(url);
+        downloadBlob(blob, 'bolt-selected-chats.json');
 
         // Step 4: Complete
         showProgress('در حال تکمیل خروجی', 100);
@@ -568,47 +548,7 @@ export function useDataOperations({
         // Step 3: Validate each chat object
         showProgress('در حال اعتبارسنجی گفتگوها', 60);
 
-        const validatedChats = importedData.chats.map((chat: any) => {
-          if (!chat.id || !Array.isArray(chat.messages)) {
-            throw new Error('فرمت گفتگو نامعتبر است: فیلدهای الزامی موجود نیستند');
-          }
-
-          // Ensure each message has required fields
-          const validatedMessages = chat.messages.map((msg: any) => {
-            if (!msg || typeof msg !== 'object' || !msg.role) {
-              throw new Error('فرمت پیام نامعتبر است: فیلدهای الزامی موجود نیستند');
-            }
-
-            /*
-             * v4 messages carry `content`; v5+ carry `parts`. Accept either so
-             * imports survive the AI SDK migration.
-             */
-            const hasPayload = Boolean(msg.content) || (Array.isArray(msg.parts) && msg.parts.length > 0);
-
-            if (!hasPayload) {
-              throw new Error('فرمت پیام نامعتبر است: فیلدهای الزامی موجود نیستند');
-            }
-
-            /*
-             * Copy every field through rather than a fixed key list, so parts,
-             * annotations and attachments survive the round trip.
-             */
-            return {
-              ...msg,
-              id: msg.id || generateId(),
-              timestamp: msg.timestamp || Date.now(),
-            };
-          });
-
-          return {
-            id: chat.id,
-            description: chat.description || '',
-            messages: validatedMessages,
-            timestamp: chat.timestamp || new Date().toISOString(),
-            urlId: chat.urlId || null,
-            metadata: chat.metadata || null,
-          };
-        });
+        const validatedChats = readChatBackup(importedData);
 
         // Step 4: Save current chats for potential undo
         showProgress('در حال آماده‌سازی تراکنش پایگاه داده', 70);
@@ -625,10 +565,10 @@ export function useDataOperations({
           for (const chat of validatedChats) {
             await createChatWithNextId(
               db as IDBDatabase,
-              chat.messages,
-              chat.urlId || undefined,
-              chat.description || undefined,
-              chat.metadata || undefined,
+              chat.messages as any,
+              (chat.urlId as string | undefined) || undefined,
+              (chat.description as string | undefined) || undefined,
+              (chat.metadata as any) || undefined,
               true,
             );
             processed++;
@@ -641,17 +581,17 @@ export function useDataOperations({
             }
           }
         } else {
-          for (const chat of validatedChats) {
-            await saveChat(db as IDBDatabase, chat);
-            processed++;
-
-            if (processed % 5 === 0 || processed === validatedChats.length) {
-              showProgress(
-                `وارد شده: ${processed} از ${validatedChats.length} گفتگو`,
-                80 + (processed / validatedChats.length) * 20,
-              );
-            }
-          }
+          await writeChatBackup(db as IDBDatabase, validatedChats, {
+            onProgress: (count) => {
+              if (count % 5 === 0 || count === validatedChats.length) {
+                showProgress(
+                  `وارد شده: ${count} از ${validatedChats.length} گفتگو`,
+                  80 + (count / validatedChats.length) * 20,
+                );
+              }
+            },
+          });
+          invalidateChatCache();
         }
 
         // Step 6: Complete
@@ -876,6 +816,8 @@ export function useDataOperations({
       // Step 2: Delete chats
       showProgress('در حال حذف گفتگوها از پایگاه داده', 50);
       await ImportExportService.deleteAllChats(db as IDBDatabase);
+      clearLegacyChatHistory();
+      invalidateChatCache();
 
       // Step 3: Complete
       showProgress('در حال تکمیل حذف', 100);
@@ -937,14 +879,7 @@ export function useDataOperations({
         type: 'application/json',
       });
 
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = 'bolt-api-keys-template.json';
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
+      downloadBlob(blob, 'bolt-api-keys-template.json');
 
       // Step 3: Complete
       showProgress('در حال تکمیل دانلود', 100);
@@ -1012,14 +947,7 @@ export function useDataOperations({
       // Step 3: Download file
       showProgress('در حال دانلود فایل', 75);
 
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = 'bolt-api-keys.json';
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
+      downloadBlob(blob, 'bolt-api-keys.json');
 
       // Step 4: Complete
       showProgress('در حال تکمیل خروجی', 100);

@@ -14,19 +14,23 @@ const WIN_CD_PREFIX_RE =
   /^\s*(?:cd(?:\s+\/d)?|Set-Location)\s+(?:"[A-Za-z]:[^"]*"|'[A-Za-z]:[^']*'|[A-Za-z]:[^\s;&]+)\s*(?:&&|;)\s*/i;
 const WIN_CD_ONLY_RE =
   /^\s*(?:cd(?:\s+\/d)?|Set-Location)\s+(?:"[A-Za-z]:[^"]*"|'[A-Za-z]:[^']*'|[A-Za-z]:[^\s;&]+)\s*$/i;
+const CONTAINER_WORK_DIR_CD_PREFIX_RE =
+  /^\s*cd\s+(?:"\/home\/project\/?"|'\/home\/project\/?'|\/home\/project\/?|\.)\s*(?:&&|;)\s*/;
+const CONTAINER_WORK_DIR_CD_ONLY_RE =
+  /^\s*cd\s+(?:"\/home\/project\/?"|'\/home\/project\/?'|\/home\/project\/?|\.)\s*$/;
 
 /**
- * Removes accidental Windows host `cd "D:\..." &&` prefixes before executing
- * container commands inside Linux `/home/project`.
+ * Removes accidental Windows host `cd "D:\..." &&` and redundant `/home/project`
+ * `cd` prefixes before executing commands inside Linux `/home/project`.
  */
 export function sanitizeContainerShellCommand(command: string): string {
   let normalized = command.trim();
 
-  while (WIN_CD_PREFIX_RE.test(normalized)) {
-    normalized = normalized.replace(WIN_CD_PREFIX_RE, '').trim();
+  while (WIN_CD_PREFIX_RE.test(normalized) || CONTAINER_WORK_DIR_CD_PREFIX_RE.test(normalized)) {
+    normalized = normalized.replace(WIN_CD_PREFIX_RE, '').replace(CONTAINER_WORK_DIR_CD_PREFIX_RE, '').trim();
   }
 
-  if (WIN_CD_ONLY_RE.test(normalized)) {
+  if (WIN_CD_ONLY_RE.test(normalized) || CONTAINER_WORK_DIR_CD_ONLY_RE.test(normalized)) {
     return 'pwd';
   }
 
@@ -347,6 +351,12 @@ export class ActionRunner {
     const shell = this.#shellTerminal();
     await shell.ready();
 
+    const validationResult = await this.#validateShellCommand(action.content);
+
+    if (validationResult.shouldModify && validationResult.modifiedCommand) {
+      action.content = validationResult.modifiedCommand;
+    }
+
     if (action.abortSignal.aborted) {
       return undefined;
     }
@@ -366,37 +376,12 @@ export class ActionRunner {
     );
     logger.debug(`${action.type} Shell Response: [exit code:${resp?.exitCode}]`);
 
-    if (
-      resp?.exitCode != 0 &&
-      !action.abortSignal.aborted &&
-      /Cannot find native binding|binding-win32|@rolldown\/binding-linux|esbuild.*win32/i.test(resp?.output || '')
-    ) {
-      logger.warn('Detected cross-OS native binding mismatch in container; reinstalling Linux dependencies cleanly');
-
-      const healResp = await shell.executeCommand(
-        this.runnerId.get(),
-        'rm -rf node_modules package-lock.json && npm install --no-audit --no-fund',
-        () => {
-          action.abort();
-        },
-        action.abortSignal,
-      );
-
-      if (healResp?.exitCode === 0 && !action.abortSignal.aborted) {
-        resp = await shell.executeCommand(
-          this.runnerId.get(),
-          action.content,
-          () => {
-            logger.debug(`[${action.type}]:Aborting Action\n\n`, action);
-            action.abort();
-          },
-          action.abortSignal,
-        );
-      }
-    }
+    resp = await this.#autoHealStartOrDependencyFailure(action, resp, shell);
 
     if (resp?.exitCode != 0) {
-      throw new ActionCommandError('Failed To Start Application', resp?.output || 'No Output Available');
+      const output = resp?.output?.trim();
+      const details = output ? `$ ${action.content}\n${output}` : `Command failed: $ ${action.content}`;
+      throw new ActionCommandError('Failed To Start Application', details);
     }
 
     return resp;
@@ -693,21 +678,85 @@ export class ActionRunner {
     });
   }
 
+  async #autoHealStartOrDependencyFailure(
+    action: ActionState,
+    resp: { output: string; exitCode: number } | undefined,
+    shell: BoltShell,
+  ) {
+    if (!resp || resp.exitCode === 0 || action.abortSignal.aborted) {
+      return resp;
+    }
+
+    const output = resp.output || '';
+
+    const isCrossOsNativeMismatch =
+      /Cannot find native binding|binding-win32|@rolldown\/binding-linux|esbuild.*win32/i.test(output);
+    const isMissingDeps =
+      /(?:sh|bash):\s+[\w.-]+:\s+not found|Cannot find (?:package|module)\s+['"]?[^'"\s]+|ERR_MODULE_NOT_FOUND/i.test(
+        output,
+      );
+
+    if (!isCrossOsNativeMismatch && !isMissingDeps) {
+      return resp;
+    }
+
+    let healCommand: string | null = null;
+
+    if (isCrossOsNativeMismatch) {
+      logger.warn('Detected cross-OS native binding mismatch in container; reinstalling Linux dependencies cleanly');
+      healCommand = 'rm -rf node_modules package-lock.json && npm install --no-audit --no-fund';
+    } else {
+      try {
+        const webcontainer = await this.#webcontainer;
+        await webcontainer.fs.readFile('package.json', 'utf-8');
+
+        const rootEntries = await webcontainer.fs.readdir('.');
+        healCommand = rootEntries.includes('pnpm-lock.yaml')
+          ? 'pnpm install --no-frozen-lockfile'
+          : rootEntries.includes('yarn.lock')
+            ? 'yarn install --non-interactive'
+            : 'npm install --no-audit --no-fund';
+        logger.warn('Detected missing container dependencies; installing before retrying start command');
+      } catch {
+        // No package.json in root; keep original failure.
+      }
+    }
+
+    if (!healCommand) {
+      return resp;
+    }
+
+    const healResp = await shell.executeCommand(
+      this.runnerId.get(),
+      healCommand,
+      () => {
+        action.abort();
+      },
+      action.abortSignal,
+    );
+
+    if (healResp?.exitCode === 0 && !action.abortSignal.aborted) {
+      return await shell.executeCommand(
+        this.runnerId.get(),
+        action.content,
+        () => {
+          logger.debug(`[${action.type}]:Aborting Action\n\n`, action);
+          action.abort();
+        },
+        action.abortSignal,
+      );
+    }
+
+    return healResp && healResp.exitCode !== 0 ? healResp : resp;
+  }
+
   async #validateShellCommand(command: string): Promise<{
     shouldModify: boolean;
     modifiedCommand?: string;
     warning?: string;
   }> {
     const sanitized = sanitizeContainerShellCommand(command);
-
-    if (sanitized !== command.trim()) {
-      return {
-        shouldModify: true,
-        modifiedCommand: sanitized,
-        warning: 'Stripped Windows host directory prefix for container execution',
-      };
-    }
-
+    const strippedHostPrefix = sanitized !== command.trim();
     const trimmedCommand = sanitized;
 
     // Handle rm commands that might fail due to missing files
@@ -756,24 +805,38 @@ export class ActionRunner {
       }
     }
 
-    // Handle cd commands to non-existent directories
-    if (trimmedCommand.startsWith('cd ')) {
-      const cdMatch = trimmedCommand.match(/^cd\s+(.+)$/);
+    // Handle cd commands to non-existent directories without capturing trailing `&& ...` chains
+    if (/^cd(?:\s|$)/.test(trimmedCommand)) {
+      const cdMatch = trimmedCommand.match(/^cd\s+(?:"([^"]+)"|'([^']+)'|([^\s;&|]+))(?:\s*(?:&&|;)\s*([\s\S]+))?$/);
 
       if (cdMatch) {
-        const targetDir = cdMatch[1].trim();
+        const targetDir = (cdMatch[1] ?? cdMatch[2] ?? cdMatch[3] ?? '').trim();
+        const trailingCommand = cdMatch[4]?.trim();
 
-        try {
-          const webcontainer = await this.#webcontainer;
-          await webcontainer.fs.readdir(targetDir);
-        } catch {
-          return {
-            shouldModify: true,
-            modifiedCommand: `mkdir -p ${targetDir} && cd ${targetDir}`,
-            warning: 'Directory does not exist, created it first',
-          };
+        if (targetDir && targetDir !== '.' && targetDir !== '/home/project' && targetDir !== '~') {
+          try {
+            const webcontainer = await this.#webcontainer;
+            await webcontainer.fs.readdir(targetDir);
+          } catch {
+            const quotedTarget = /[\s"'\\]/.test(targetDir) ? `"${targetDir}"` : targetDir;
+            return {
+              shouldModify: true,
+              modifiedCommand: trailingCommand
+                ? `mkdir -p ${quotedTarget} && cd ${quotedTarget} && ${trailingCommand}`
+                : `mkdir -p ${quotedTarget} && cd ${quotedTarget}`,
+              warning: 'Directory does not exist, created it first',
+            };
+          }
         }
       }
+    }
+
+    if (strippedHostPrefix) {
+      return {
+        shouldModify: true,
+        modifiedCommand: sanitized,
+        warning: 'Stripped redundant host or root directory prefix for container execution',
+      };
     }
 
     // Handle cp/mv commands with missing source files
