@@ -13,6 +13,7 @@ import { PendingDiscoveryHost } from './DiscoveryCard';
 import GitCloneButton from './GitCloneButton';
 import LlmErrorAlert from './LLMApiAlert';
 import type { DisplayMessage } from './Messages.client';
+import { ActivePlanHost } from './PlanArtifactCard';
 import ProgressCompilation from './ProgressCompilation';
 import StarterTemplates from './StarterTemplates';
 import { SuggestionChips } from './SuggestionChips';
@@ -92,8 +93,8 @@ interface BaseChatProps {
   llmErrorAlert?: LlmErrorAlertType;
   clearLlmErrorAlert?: () => void;
   progressAnnotations?: ProgressAnnotation[];
-  chatMode?: 'discuss' | 'build';
-  setChatMode?: (mode: 'discuss' | 'build') => void;
+  chatMode?: 'discuss' | 'plan' | 'build';
+  setChatMode?: (mode: 'discuss' | 'plan' | 'build') => void;
   agentMode?: boolean;
   setAgentMode?: (enabled: boolean) => void;
   append?: (message: UIMessage) => void;
@@ -477,7 +478,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                     archivedMessages={archivedMessages}
                     isStreaming={isStreaming}
                     append={append}
-                    chatMode={chatMode}
+                    chatMode={chatMode === 'build' ? 'build' : 'discuss'}
                     setChatMode={setChatMode}
                     provider={provider}
                     model={model}
@@ -533,6 +534,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                 </div>
                 <ToolApprovalTray messages={messages} addToolOutput={addToolOutput} />
                 <PendingDiscoveryHost />
+                <ActivePlanHost />
                 <BuildStageIndicator />
                 {chatStarted && !isStreaming && (
                   <SuggestionChips

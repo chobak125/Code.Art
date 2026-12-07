@@ -81,8 +81,8 @@ interface ChatBoxProps {
   handleStop?: (() => void) | undefined;
   enhancingPrompt?: boolean | undefined;
   enhancePrompt?: (() => void) | undefined;
-  chatMode?: 'discuss' | 'build';
-  setChatMode?: (mode: 'discuss' | 'build') => void;
+  chatMode?: 'discuss' | 'plan' | 'build';
+  setChatMode?: (mode: 'discuss' | 'plan' | 'build') => void;
   agentMode?: boolean;
   setAgentMode?: (enabled: boolean) => void;
   designScheme?: DesignScheme;
@@ -366,7 +366,9 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
           placeholder={
             props.chatMode === 'build'
               ? 'چه چیزی بسازیم؟ برای فایل‌ها @ و برای مهارت‌ها / بزنید...'
-              : 'درباره چه موضوعی مشورت یا گفتگو کنیم؟'
+              : props.chatMode === 'plan'
+                ? 'ایده یا قابلیت جدید را بنویسید تا باهم پلن دقیق و قابل‌ویرایش بسازیم...'
+                : 'درباره چه موضوعی مشورت یا گفتگو کنیم؟'
           }
           translate="no"
         />
@@ -443,20 +445,33 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
               <DropdownMenu.Trigger asChild>
                 <button
                   type="button"
-                  title={props.chatMode === 'discuss' ? 'حالت گفتگو (مشورت بدون تغییر کد)' : 'حالت عامل هوشمند (Agent)'}
+                  title={
+                    props.chatMode === 'discuss'
+                      ? 'حالت گفتگو (مشورت بدون تغییر کد)'
+                      : props.chatMode === 'plan'
+                        ? 'حالت برنامه‌ریزی (پرسش مرحله‌به‌مرحله و پلن قابل‌ویرایش)'
+                        : 'حالت عامل هوشمند (Agent)'
+                  }
                   className={classNames(
                     'transition-all inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-lg px-2 text-xs',
-                    props.chatMode === 'discuss'
-                      ? 'bg-bolt-elements-item-backgroundAccent text-bolt-elements-item-contentAccent'
-                      : props.agentMode
+                    props.chatMode === 'plan'
+                      ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
+                      : props.chatMode === 'discuss'
                         ? 'bg-bolt-elements-item-backgroundAccent text-bolt-elements-item-contentAccent'
-                        : 'bg-bolt-elements-item-backgroundDefault text-bolt-elements-item-contentDefault hover:bg-bolt-elements-item-backgroundActive',
+                        : props.agentMode
+                          ? 'bg-bolt-elements-item-backgroundAccent text-bolt-elements-item-contentAccent'
+                          : 'bg-bolt-elements-item-backgroundDefault text-bolt-elements-item-contentDefault hover:bg-bolt-elements-item-backgroundActive',
                   )}
                 >
                   {props.chatMode === 'discuss' ? (
                     <>
                       <div className="i-ph:chats text-sm" />
                       {!props.chatStarted && <span>گفتگو</span>}
+                    </>
+                  ) : props.chatMode === 'plan' ? (
+                    <>
+                      <div className="i-ph:clipboard-text-duotone text-sm" />
+                      {!props.chatStarted && <span>برنامه‌ریزی</span>}
                     </>
                   ) : (
                     <>
@@ -496,6 +511,27 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
                     <div className="flex flex-col">
                       <span>عامل هوشمند (Agent)</span>
                       <span className="text-xs text-bolt-elements-textSecondary">برنامه‌ریزی و ساخت با ابزارها</span>
+                    </div>
+                  </DropdownMenu.Item>
+                  <DropdownMenu.Item
+                    className={classNames(
+                      'flex items-center gap-2 px-3 py-2 rounded-md text-sm cursor-pointer',
+                      'text-bolt-elements-textPrimary',
+                      'hover:bg-bolt-elements-item-backgroundActive',
+                      'focus:outline-none',
+                      props.chatMode === 'plan' && 'bg-emerald-500/15 text-emerald-300',
+                    )}
+                    onSelect={() => {
+                      props.setChatMode?.('plan');
+                      props.setAgentMode?.(false);
+                    }}
+                  >
+                    <div className="i-ph:clipboard-text-duotone text-lg text-emerald-400" />
+                    <div className="flex flex-col">
+                      <span>برنامه‌ریزی (Plan Mode)</span>
+                      <span className="text-xs text-bolt-elements-textSecondary">
+                        پرسش مرحله‌به‌مرحله و پلن قابل‌ویرایش پیش از ساخت
+                      </span>
                     </div>
                   </DropdownMenu.Item>
                   <DropdownMenu.Item

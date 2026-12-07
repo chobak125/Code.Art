@@ -8,6 +8,7 @@ import { useSearchParams } from 'react-router';
 import { toast } from 'react-toastify';
 import { BaseChat } from './BaseChat';
 import { pendingDiscoveryStore } from './DiscoveryCard';
+import { activePlanStore } from './PlanArtifactCard';
 import { loadTranscript } from './load-transcript';
 import { createMessageParts, filesToFileParts } from './message-attachments';
 import { shouldContinueAfterToolResults } from './toolActivity';
@@ -34,7 +35,12 @@ import {
   createAutoHealState,
   evaluateAutoHealAttempt,
 } from '~/lib/orchestrator/auto-heal-controller';
-import { buildSmartDiscoveryPlan } from '~/lib/orchestrator/smart-discovery';
+import {
+  buildFallbackStructuredPlan,
+  serializeApprovedPlanToBuildPrompt,
+  type StructuredPlan,
+} from '~/lib/orchestrator/plan-protocol';
+import { buildSmartDiscoveryPlan, shouldAskDiscoveryQuestions } from '~/lib/orchestrator/smart-discovery';
 import {
   clearBuildStage,
   resolveUnifiedStarterFiles,
@@ -249,7 +255,17 @@ export const ChatImpl = memo(
     const { showChat } = useStore(chatStore);
     const [animationScope, animate] = useAnimate();
     const [apiKeys, setApiKeys] = useState<Record<string, string>>({});
-    const [chatMode, setChatMode] = useState<'discuss' | 'build'>('build');
+    const [chatMode, setChatMode] = useState<'discuss' | 'plan' | 'build'>('build');
+
+    const ephemeralWorkspaceIdRef = useRef<string>(
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `ws-${Date.now()}`,
+    );
+    const getIsolatedWorkspaceId = useCallback(() => {
+      return chatId.get() || ephemeralWorkspaceIdRef.current;
+    }, []);
+
     const terminalContexts = useStore(terminalContextAttachments);
     const [agentMode, setAgentMode] = useState(() => Cookies.get('agentMode') !== 'false');
     const autoHealStateRef = useRef(createAutoHealState());
@@ -372,7 +388,7 @@ export const ChatImpl = memo(
       promptId,
       projectId: activeChatId || 'default',
       contextOptimization: contextOptimizationEnabled,
-      chatMode,
+      chatMode: chatMode === 'build' ? 'build' : 'discuss',
       agentMode,
       designScheme,
       supabase: {
@@ -867,33 +883,38 @@ export const ChatImpl = memo(
       setChatStarted(true);
     };
 
-    const sendMessage = async (_event: React.UIEvent, messageInput?: string, options?: { skipDiscovery?: boolean }) => {
+    const sendMessage = async (
+      _event: React.UIEvent,
+      messageInput?: string,
+      options?: { skipDiscovery?: boolean; forceMode?: 'build' | 'plan' | 'discuss' },
+    ) => {
       if (enhancingPrompt) {
         return;
       }
 
+      const effectiveMode = options?.forceMode ?? chatMode;
+      const effectiveWireMode: 'build' | 'discuss' = effectiveMode === 'build' ? 'build' : 'discuss';
       const messageContent = messageInput || input;
 
       if (!messageContent?.trim() && uploadedFiles.length === 0 && terminalContexts.length === 0) {
         return;
       }
 
-      // Lovable-style Dynamic Smart Discovery: analyzes ANY topic via Light LLM before building
+      // Lovable-style Dynamic Step-by-Step Smart Discovery (works identically across User API, Site Credits, and Codex CLI)
       if (
         !options?.skipDiscovery &&
-        messages.length === 0 &&
-        chatMode === 'build' &&
+        (effectiveMode === 'plan' || (effectiveMode === 'build' && messages.length === 0)) &&
         uploadedFiles.length === 0 &&
         terminalContexts.length === 0 &&
-        !messageContent.startsWith('[CODEART SILENT AUTO-HEAL') &&
-        isSmartDiscoverySkillEnabled(rulesSkillsStore.get().items)
+        shouldAskDiscoveryQuestions(messageContent, effectiveMode) &&
+        (effectiveMode === 'plan' || isSmartDiscoverySkillEnabled(rulesSkillsStore.get().items))
       ) {
         const localCheck = buildSmartDiscoveryPlan(messageContent);
 
         if (localCheck.needsClarification) {
           setBuildStage({
             phase: 'building',
-            labelFa: 'در حال تحلیل هوشمند درخواست و آماده‌سازی سؤالات شفاف‌سازی...',
+            labelFa: 'در حال تحلیل هوشمند درخواست و آماده‌سازی سؤالات مرحله‌به‌مرحله...',
           });
 
           let discoveryPlan = localCheck;
@@ -938,9 +959,10 @@ export const ChatImpl = memo(
 
           pendingDiscoveryStore.set({
             originalPrompt: messageContent,
+            targetMode: effectiveMode === 'plan' ? 'plan' : 'build',
             plan: discoveryPlan,
             onProceed: (finalPrompt) => {
-              void sendMessage(_event, finalPrompt, { skipDiscovery: true });
+              void sendMessage(_event, finalPrompt, { skipDiscovery: true, forceMode: effectiveMode });
             },
           });
 
@@ -949,6 +971,67 @@ export const ChatImpl = memo(
       }
 
       pendingDiscoveryStore.set(null);
+
+      // Lovable-style PLAN MODE: generates an Editable Structured Plan View without touching any code or opening Workbench
+      if (effectiveMode === 'plan') {
+        activePlanStore.set(null);
+        setInput('');
+        removeSecureCookie(PROMPT_COOKIE_KEY);
+        setFakeLoading(true);
+        setBuildStage({
+          phase: 'building',
+          labelFa: 'در حال تحقیق و تدوین پلن اجرایی ساختاریافته (قابل‌ویرایش)...',
+        });
+
+        const conversationSummary = messages
+          .filter((m) => m.role === 'user' || m.role === 'assistant')
+          .slice(-6)
+          .map((m) => `${m.role}: ${getMessageText(m).slice(0, 600)}`)
+          .join('\n');
+
+        let generatedPlan: StructuredPlan = buildFallbackStructuredPlan(messageContent);
+
+        try {
+          const resp = await fetch('/api/plan', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json', ...getClientHeaders() },
+            body: JSON.stringify({
+              prompt: messageContent,
+              provider: provider?.name,
+              model,
+              conversationSummary: conversationSummary || undefined,
+              webSearchEnabled: mcpSettings.webSearchEnabled,
+            }),
+          });
+
+          if (resp.ok) {
+            const data = (await resp.json()) as { plan?: StructuredPlan };
+
+            if (data.plan && Array.isArray(data.plan.sections) && data.plan.sections.length > 0) {
+              generatedPlan = data.plan;
+            }
+          }
+        } catch {
+          /* fallback structured plan already initialized */
+        } finally {
+          setFakeLoading(false);
+          clearBuildStage();
+        }
+
+        activePlanStore.set({
+          plan: generatedPlan,
+          onApproveAndBuild: (approvedPlan) => {
+            setChatMode('build');
+            setAgentMode(true);
+
+            const buildBrief = serializeApprovedPlanToBuildPrompt(approvedPlan);
+            void sendMessage(_event, buildBrief, { skipDiscovery: true, forceMode: 'build' });
+          },
+        });
+
+        return;
+      }
 
       const terminalContextBlock =
         terminalContexts.length > 0
@@ -1038,7 +1121,7 @@ export const ChatImpl = memo(
 
           runAnimation();
 
-          if (chatMode !== 'discuss') {
+          if (effectiveMode === 'build') {
             workbenchStore.showWorkbench.set(true);
           }
 
@@ -1098,9 +1181,9 @@ export const ChatImpl = memo(
             const result = await executeWebCodexPromptStreaming({
               prompt: enrichedMessageContent,
               model,
-              workspaceId: chatId.get() || 'default',
-              projectId: activeChatId || 'default',
-              chatMode,
+              workspaceId: getIsolatedWorkspaceId(),
+              projectId: activeChatId || getIsolatedWorkspaceId(),
+              chatMode: effectiveWireMode,
               conversationHistory,
               rulesSkills: rulesSkillsStore.get().items,
               signal: abortController.signal,
@@ -1234,7 +1317,7 @@ export const ChatImpl = memo(
 
         runAnimation();
 
-        if (chatMode !== 'discuss') {
+        if (effectiveMode === 'build') {
           workbenchStore.showWorkbench.set(true);
         }
 
@@ -1272,7 +1355,7 @@ export const ChatImpl = memo(
           const desktopStarterPlan = await resolveUnifiedStarterFiles({
             existingFilePaths: Object.keys(workbenchStore.files.get()),
             userPrompt: enrichedMessageContent,
-            chatMode,
+            chatMode: effectiveWireMode,
           });
 
           if (desktopStarterPlan.shouldSeed && desktopStarterPlan.files.length > 0) {
@@ -1308,7 +1391,7 @@ export const ChatImpl = memo(
               text: getMessageText(m),
             }));
           const desktopPrompt = buildCodexOrchestratedPrompt({
-            chatMode,
+            chatMode: effectiveWireMode,
             userPrompt: enrichedMessageContent,
             conversationTurns: desktopHistory,
             rulesAndSkillsPrompt: desktopRules,
@@ -1320,7 +1403,7 @@ export const ChatImpl = memo(
             prompt: desktopPrompt,
             model,
             workspaceDir: targetDir,
-            chatMode,
+            chatMode: effectiveWireMode,
             signal: abortController.signal,
             onProgress: pushCodexProgress,
             onChunk: (fullText) => {

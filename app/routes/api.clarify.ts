@@ -40,15 +40,23 @@ function parseDynamicDiscoveryJson(raw: string): DiscoveryPlan | null {
 
     const questions: DiscoveryQuestion[] = parsed.questions
       .filter((q) => q && typeof q.question === 'string' && Array.isArray(q.options) && q.options.length >= 2)
-      .slice(0, 3)
+      .slice(0, 4)
       .map((q, idx) => ({
         id: String(q.id || `q-${idx + 1}`),
-        question: q.question.trim().slice(0, 140),
+        category:
+          q.category === 'product' ||
+          q.category === 'audience' ||
+          q.category === 'design' ||
+          q.category === 'architecture'
+            ? q.category
+            : undefined,
+        question: q.question.trim().slice(0, 160),
         options: q.options
           .filter((o): o is string => typeof o === 'string' && o.trim().length > 0)
           .slice(0, 4)
-          .map((o) => o.trim().slice(0, 90)),
+          .map((o) => o.trim().slice(0, 95)),
         multiSelect: Boolean(q.multiSelect),
+        allowCustomText: true,
       }))
       .filter((q) => q.options.length >= 2);
 
@@ -68,11 +76,15 @@ function parseDynamicDiscoveryJson(raw: string): DiscoveryPlan | null {
 
 function buildClarifyLlmPrompt(userPrompt: string): string {
   return [
-    'You are CodeArt Product Analyst (Lovable-grade pre-build discovery).',
-    'Analyze the user prompt carefully and produce 2 to 3 laser-focused, domain-specific clarifying questions in natural Persian so the final app matches their exact vision.',
-    'Do NOT ask generic filler questions; tailor every question and option specifically to the exact domain, audience, workflow, data needs, and visual style of the user request.',
-    'Return ONLY valid JSON matching this exact schema:',
-    '{ "needsClarification": true, "understanding": "1-2 sentence Persian summary of what the user wants to build", "questions": [ { "id": "q1", "question": "short Persian question", "multiSelect": false, "options": ["option 1", "option 2", "option 3"] } ] }',
+    'You are CodeArt Senior Product Discovery Architect (Lovable-style interactive step-by-step discovery).',
+    'Analyze the user prompt deeply and generate 3 to 4 sharp, domain-specific clarifying questions in natural Persian covering:',
+    '1) Target audience / market / business rules',
+    '2) Core user flows & must-have MVP features (multiSelect: true)',
+    '3) Visual identity & UX style tailored to this exact domain',
+    '4) Data persistence / backend / integrations on CodeArt Cloud (PostgreSQL + Node.js/TypeScript)',
+    'NEVER ask generic filler questions. Tailor every single question and option specifically to the exact product the user described.',
+    'Return ONLY valid JSON matching this schema:',
+    '{ "needsClarification": true, "understanding": "1-2 sentence Persian summary of the user goal", "questions": [ { "id": "q1", "category": "audience" | "product" | "design" | "architecture", "question": "concise Persian question", "multiSelect": false, "options": ["option 1", "option 2", "option 3"] } ] }',
     '',
     `<user_request>\n${userPrompt.trim()}\n</user_request>`,
   ].join('\n');

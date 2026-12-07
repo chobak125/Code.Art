@@ -1,8 +1,10 @@
 export interface DiscoveryQuestion {
   id: string;
   question: string;
+  category?: 'product' | 'audience' | 'design' | 'architecture';
   options: string[];
   multiSelect?: boolean;
+  allowCustomText?: boolean;
 }
 
 export interface DiscoveryPlan {
@@ -11,11 +13,39 @@ export interface DiscoveryPlan {
   questions: DiscoveryQuestion[];
 }
 
+/**
+ * Pure isomorphic check & domain-agnostic fallback for Smart Discovery.
+ * No hardcoded assumptions about any specific industry — real domain questions
+ * are generated dynamically by the active AI engine in `/api/clarify`.
+ */
+export function shouldAskDiscoveryQuestions(prompt: string, mode: 'build' | 'plan' | 'discuss'): boolean {
+  if (mode === 'discuss') {
+    return false;
+  }
+
+  const clean = prompt.trim();
+
+  if (clean.length < 6) {
+    return false;
+  }
+
+  // Already an approved plan or silent auto-heal or detailed bullet spec
+  if (
+    clean.startsWith('[APPROVED IMPLEMENTATION PLAN') ||
+    clean.startsWith('[CODEART SILENT AUTO-HEAL') ||
+    clean.length > 420 ||
+    /\n\s*[-*1-9]/.test(clean)
+  ) {
+    return false;
+  }
+
+  return true;
+}
+
 export function buildSmartDiscoveryPlan(prompt: string): DiscoveryPlan {
   const clean = prompt.trim();
 
-  // If the user already wrote a detailed multi-line specification (> 280 chars or bullet list), build immediately
-  if (clean.length > 280 || /\n\s*[-*1-9]/.test(clean)) {
+  if (!shouldAskDiscoveryQuestions(clean, 'build')) {
     return {
       needsClarification: false,
       understanding: '',
@@ -23,120 +53,44 @@ export function buildSmartDiscoveryPlan(prompt: string): DiscoveryPlan {
     };
   }
 
-  const isCrypto = /(?:سیگنال|ترید|رمزارز|صرافی|فیوچرز|اسپات|ارز دیجیتال|crypto|trading|signal)/i.test(clean);
-  const isEcommerce = /(?:فروشگاه|سبد خرید|محصول|سفارش|shop|store|ecommerce)/i.test(clean);
-  const isDashboard = /(?:پنل|داشبورد|مدیریت|گزارش|crm|admin|dashboard)/i.test(clean);
-
-  if (isCrypto) {
-    return {
-      needsClarification: true,
-      understanding:
-        'می‌خواهید یک پنل حرفه‌ای سیگنال معاملاتی رمزارز (اسپات و فیوچرز) با تحلیل تکنیکال، نمودار و مدیریت موقعیت‌ها بسازیم.',
-      questions: [
-        {
-          id: 'visual-style',
-          question: 'سبک و حس بصری پنل چطور باشد؟',
-          options: [
-            'ترمینال حرفه‌ای تیره (مثل TradingView / Binance)',
-            'مدرن و زنده با افکت شیشه‌ای و انیمیشن نرم',
-            'مینیمال و تمیز (تم روشن و تیره همزمان)',
-          ],
-        },
-        {
-          id: 'data-source',
-          question: 'منبع قیمت و داده‌های بازار چطور باشد؟',
-          options: ['داده زنده از API عمومی صرافی‌ها (با Fallback امن)', 'داده شبیه‌سازی‌شده سریع برای تست استراتژی'],
-        },
-        {
-          id: 'key-features',
-          question: 'کدام قابلیت‌های تکمیلی را از همان ابتدا می‌خواهید؟',
-          multiSelect: true,
-          options: [
-            'ماشین‌حساب مدیریت ریسک و حجم پوزیشن',
-            'واچ‌لیست و هشدار قیمتی ماندگار',
-            'نمودار کندلی/خطی تعاملی با نقاط ورود و حد سود/ضرر',
-            'تفکیک اهرم و نرخ فاندینگ در فیوچرز',
-          ],
-        },
-      ],
-    };
-  }
-
-  if (isEcommerce) {
-    return {
-      needsClarification: true,
-      understanding: 'می‌خواهید یک فروشگاه اینترنتی کامل با تجربه خرید روان، فیلتر محصولات و سبد خرید بسازیم.',
-      questions: [
-        {
-          id: 'visual-style',
-          question: 'حال‌وهوای طراحی فروشگاه چطور باشد؟',
-          options: [
-            'لوکس و مدرن با تایپوگرافی شاخص',
-            'مینیمال و سریع با تمرکز روی تصاویر محصول',
-            'پرانرژی با کارت‌های Bento و انیمیشن‌های زنده',
-          ],
-        },
-        {
-          id: 'key-features',
-          question: 'کدام امکانات را در نسخه اول اضافه کنیم؟',
-          multiSelect: true,
-          options: [
-            'فیلتر پیشرفته دسته‌بندی، قیمت و جستجوی آنی',
-            'سبد خرید کشویی با کد تخفیف',
-            'صفحه جزئیات محصول با انتخاب رنگ/سایز',
-            'علاقه‌مندی‌ها و مقایسه محصولات',
-          ],
-        },
-      ],
-    };
-  }
-
-  if (isDashboard) {
-    return {
-      needsClarification: true,
-      understanding: 'می‌خواهید یک پنل مدیریتی و تحلیلی مدرن با نمودارها، جداول تعاملی و تجربه کاربری روان بسازیم.',
-      questions: [
-        {
-          id: 'visual-style',
-          question: 'سبک طراحی داشبورد کدام باشد؟',
-          options: [
-            'Bento Grid مدرن با انیمیشن‌های نرم',
-            'مینیمال حرفه‌ای (شبیه Linear / Stripe)',
-            'تیره تحلیلی با کنتراست بالا',
-          ],
-        },
-        {
-          id: 'key-features',
-          question: 'کدام بخش‌ها در داشبورد اولویت دارند؟',
-          multiSelect: true,
-          options: [
-            'کارت‌های KPI و نمودارهای تعاملی',
-            'جدول هوشمند با جستجو، فیلتر و خروجی CSV',
-            'دراور جزئیات و افزودن/ویرایش آیتم‌ها',
-            'اعلان‌ها و تنظیمات تم تاریک/روشن',
-          ],
-        },
-      ],
-    };
-  }
-
   return {
     needsClarification: true,
-    understanding: `قصد دارید روی ایده «${clean.slice(0, 80)}» یک وب‌اپلیکیشن کامل، زیبا و کاملاً تعاملی بسازید.`,
+    understanding: `برای اینکه دقیقاً مطابق نیاز شما طراحی و پیاده‌سازی شود، چند سؤال کوتاه درباره جزئیات «${clean.slice(0, 75)}${clean.length > 75 ? '...' : ''}» می‌پرسم.`,
     questions: [
       {
-        id: 'visual-style',
-        question: 'سبک بصری و حس کلی طراحی چطور باشد؟',
+        id: 'audience-market',
+        category: 'audience',
+        question: 'مخاطب اصلی و بازار هدف این محصول کدام است؟',
         options: [
-          'مدرن و زنده با انیمیشن‌های نرم و کارت‌های Bento',
-          'مینیمال و تمیز با تمرکز روی خوانایی',
-          'تیره و حرفه‌ای با کنتراست بالا',
+          'بازار ایران (فارسی، تقویم شمسی، تومان)',
+          'بازار بین‌المللی (انگلیسی، تقویم میلادی، دلار)',
+          'دوزبانه (فارسی و انگلیسی)',
         ],
+        allowCustomText: true,
       },
       {
-        id: 'scope',
-        question: 'سطح امکانات نسخه اول چطور باشد؟',
-        options: ['محصول کامل با چند بخش، جستجو، فیلتر و ذخیره تنظیمات', 'نسخه سریع و متمرکز (MVP) برای تست ایده'],
+        id: 'design-vibe',
+        category: 'design',
+        question: 'چه هویت بصری و حس طراحی را ترجیح می‌دهید؟',
+        options: [
+          'مدرن، روشن و مینیمال با فضای تنفس بالا',
+          'حرفه‌ای و تیره با کنتراست بالا و حس ابزار تخصصی',
+          'زنده و پویا با کارت‌های Bento و انیمیشن‌های نرم',
+        ],
+        allowCustomText: true,
+      },
+      {
+        id: 'architecture-scope',
+        category: 'architecture',
+        question: 'ساختار فنی و سطح امکانات نسخه اول چطور باشد؟',
+        multiSelect: true,
+        options: [
+          'ذخیره‌سازی دائمی روی سرور ابری CodeArt (PostgreSQL)',
+          'ورود کاربران و سطوح دسترسی مجزا',
+          'پنل مدیریت با گزارش‌ها و نمودار تعاملی',
+          'نسخه سریع و متمرکز (MVP) برای تست اولیه',
+        ],
+        allowCustomText: true,
       },
     ],
   };
