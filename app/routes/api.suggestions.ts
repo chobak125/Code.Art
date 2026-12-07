@@ -135,6 +135,7 @@ function parseJsonSuggestions(raw: string): NextStepSuggestion[] {
 
 export const action = withSecurity(suggestionsAction, {
   allowedMethods: ['POST'],
+  rateLimit: false,
 });
 
 async function suggestionsAction({ request, context }: ActionFunctionArgs) {

@@ -101,6 +101,7 @@ function buildClarifyLlmPrompt(userPrompt: string): string {
 
 export const action = withSecurity(clarifyAction, {
   allowedMethods: ['POST'],
+  rateLimit: false,
 });
 
 async function clarifyAction({ request, context }: ActionFunctionArgs) {

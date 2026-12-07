@@ -58,6 +58,7 @@ function parseOrPreserveAiPlan(rawText: string, originalPrompt: string): Structu
 
 export const action = withSecurity(planAction, {
   allowedMethods: ['POST'],
+  rateLimit: false,
 });
 
 async function planAction({ request, context }: ActionFunctionArgs) {
