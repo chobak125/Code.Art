@@ -878,7 +878,7 @@ export const ChatImpl = memo(
         return;
       }
 
-      // Lovable-style Smart Discovery: for concise first build prompts, show 2-3 clickable clarifying questions
+      // Lovable-style Dynamic Smart Discovery: analyzes ANY topic via Light LLM before building
       if (
         !options?.skipDiscovery &&
         messages.length === 0 &&
@@ -888,9 +888,54 @@ export const ChatImpl = memo(
         !messageContent.startsWith('[CODEART SILENT AUTO-HEAL') &&
         isSmartDiscoverySkillEnabled(rulesSkillsStore.get().items)
       ) {
-        const discoveryPlan = buildSmartDiscoveryPlan(messageContent);
+        const localCheck = buildSmartDiscoveryPlan(messageContent);
 
-        if (discoveryPlan.needsClarification) {
+        if (localCheck.needsClarification) {
+          setBuildStage({
+            phase: 'building',
+            labelFa: 'در حال تحلیل هوشمند درخواست و آماده‌سازی سؤالات شفاف‌سازی...',
+          });
+
+          let discoveryPlan = localCheck;
+
+          try {
+            const resp = await fetch('/api/clarify', {
+              method: 'POST',
+              credentials: 'same-origin',
+              headers: { 'Content-Type': 'application/json', ...getClientHeaders() },
+              body: JSON.stringify({
+                prompt: messageContent,
+                provider: provider?.name,
+                model,
+              }),
+            });
+
+            if (resp.ok) {
+              const dynamicData = (await resp.json()) as {
+                needsClarification?: boolean;
+                understanding?: string;
+                questions?: typeof localCheck.questions;
+              };
+
+              if (
+                dynamicData?.needsClarification &&
+                typeof dynamicData.understanding === 'string' &&
+                Array.isArray(dynamicData.questions) &&
+                dynamicData.questions.length > 0
+              ) {
+                discoveryPlan = {
+                  needsClarification: true,
+                  understanding: dynamicData.understanding,
+                  questions: dynamicData.questions,
+                };
+              }
+            }
+          } catch {
+            /* use instant local fallback */
+          } finally {
+            clearBuildStage();
+          }
+
           pendingDiscoveryStore.set({
             originalPrompt: messageContent,
             plan: discoveryPlan,

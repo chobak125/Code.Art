@@ -6,6 +6,7 @@ import { APIKeyManager } from './APIKeyManager';
 import { AttachmentMenu } from './AttachmentMenu';
 import styles from './BaseChat.module.scss';
 import FilePreview from './FilePreview';
+import { PromptMentionPopover } from './PromptMentionPopover';
 import { ScreenshotStateManager } from './ScreenshotStateManager';
 import { SendButton } from './SendButton.client';
 import { SupabaseConnection } from './SupabaseConnection';
@@ -16,6 +17,8 @@ import { SpeechRecognitionButton } from '~/components/chat/SpeechRecognition';
 import { IconButton } from '~/components/ui/IconButton';
 import type { ElementInfo } from '~/components/workbench/Inspector';
 import { isConnectorEnabledInPlatform, PLATFORM_CONFIG } from '~/config/platform';
+import { desktopStore, webCodexStore } from '~/lib/desktop/codex-client';
+import { AUTO_MODEL_ID } from '~/lib/modules/llm/model-router';
 import { isGitHubConnected } from '~/lib/stores/githubConnection';
 import { isGitLabConnected } from '~/lib/stores/gitlabConnection';
 import { useMCPStore, type ConnectorId } from '~/lib/stores/mcp';
@@ -99,11 +102,9 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
   const rulesSkillsState = useStore(rulesSkillsStore);
   const [isRulesModalOpen, setIsRulesModalOpen] = React.useState<boolean>();
   const attachedTerminalContexts = useStore(terminalContextAttachments);
-
-  const activeRulesCount = rulesSkillsState.items.filter(
-    (item) =>
-      item.enabled && (item.scope === 'account' || (item.projectId || 'default') === rulesSkillsState.activeProjectId),
-  ).length;
+  const webCodex = useStore(webCodexStore);
+  const desktop = useStore(desktopStore);
+  const codexQuota = desktop.isDesktop ? desktop.codexStatus?.quota : webCodex.quota;
 
   const supabaseConnectionState = useStore(supabaseConnection);
   const supabaseConnected = !!supabaseConnectionState.isConnected;
@@ -287,6 +288,20 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
       <div
         className={classNames('relative shadow-xs border border-bolt-elements-borderColor backdrop-blur rounded-lg')}
       >
+        <ClientOnly>
+          {() => (
+            <PromptMentionPopover
+              input={props.input}
+              onSelect={(nextVal) => {
+                props.handleInputChange?.({
+                  target: { value: nextVal },
+                } as React.ChangeEvent<HTMLTextAreaElement>);
+                props.textareaRef?.current?.focus();
+              }}
+              onOpenRulesModal={() => setIsRulesModalOpen(true)}
+            />
+          )}
+        </ClientOnly>
         <textarea
           ref={props.textareaRef}
           disabled={!props.handleInputChange}
@@ -350,7 +365,7 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
           }}
           placeholder={
             props.chatMode === 'build'
-              ? 'چه چیزی بسازیم؟ ایده یا تغییر مورد نظرتان را بنویسید...'
+              ? 'چه چیزی بسازیم؟ برای فایل‌ها @ و برای مهارت‌ها / بزنید...'
               : 'درباره چه موضوعی مشورت یا گفتگو کنیم؟'
           }
           translate="no"
@@ -511,20 +526,6 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
               onStop={props.stopListening}
               disabled={props.isStreaming}
             />
-            <IconButton
-              title="قوانین (Rules) و مهارت‌ها (Skills)"
-              className={classNames('transition-all flex items-center gap-1', {
-                'bg-purple-500/15 text-purple-400 border border-purple-500/30': activeRulesCount > 0,
-                'bg-bolt-elements-item-backgroundDefault text-bolt-elements-item-contentDefault hover:text-purple-400':
-                  activeRulesCount === 0,
-              })}
-              onClick={() => setIsRulesModalOpen(true)}
-            >
-              <div className="i-ph:book-bookmark text-lg" />
-              <span className="text-xs">
-                قوانین و مهارت‌ها{activeRulesCount > 0 ? ` (${activeRulesCount.toLocaleString('fa-IR')})` : ''}
-              </span>
-            </IconButton>
             {isRulesModalOpen !== undefined && (
               <React.Suspense fallback={null}>
                 <RulesSkillsModal
@@ -549,26 +550,47 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
             >
               <div className="i-ph:database text-lg" />
             </IconButton>
-            <IconButton
-              title="تنظیمات مدل"
-              className={classNames('transition-all flex items-center gap-1', {
-                'bg-bolt-elements-item-backgroundAccent text-bolt-elements-item-contentAccent':
-                  props.isModelSettingsCollapsed,
-                'bg-bolt-elements-item-backgroundDefault text-bolt-elements-item-contentDefault':
-                  !props.isModelSettingsCollapsed,
-              })}
+          </div>
+          <div className="flex items-center gap-1.5">
+            {props.provider?.name === 'CodexCLI' && codexQuota && (
+              <button
+                type="button"
+                onClick={() => props.setIsModelSettingsCollapsed(!props.isModelSettingsCollapsed)}
+                title="وضعیت سهمیه اکانت ChatGPT (Codex CLI) — برای مدیریت کلیک کنید"
+                className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] text-emerald-400 hover:bg-emerald-500/15 transition-colors"
+              >
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                {codexQuota.primaryWindow && (
+                  <span>۵س: {Math.round(codexQuota.primaryWindow.remainingPercent).toLocaleString('fa-IR')}٪</span>
+                )}
+                {codexQuota.secondaryWindow && <span className="text-bolt-elements-textTertiary">•</span>}
+                {codexQuota.secondaryWindow && (
+                  <span>هفتگی: {Math.round(codexQuota.secondaryWindow.remainingPercent).toLocaleString('fa-IR')}٪</span>
+                )}
+              </button>
+            )}
+            <button
+              type="button"
+              title="تنظیمات مدل و ارائه‌دهنده"
               onClick={() => props.setIsModelSettingsCollapsed(!props.isModelSettingsCollapsed)}
               disabled={!props.providerList || props.providerList.length === 0}
-            >
-              <div className={`i-ph:caret-${props.isModelSettingsCollapsed ? 'right' : 'down'} text-lg`} />
-              {props.isModelSettingsCollapsed ? (
-                <span className="text-xs" title={props.model}>
-                  {props.model && props.model.length > 25 ? `${props.model.slice(0, 22)}...` : props.model}
-                </span>
-              ) : (
-                <span />
+              className={classNames(
+                'inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors',
+                !props.isModelSettingsCollapsed
+                  ? 'border-bolt-elements-item-contentAccent bg-bolt-elements-item-backgroundAccent text-bolt-elements-item-contentAccent'
+                  : 'border-bolt-elements-borderColor bg-bolt-elements-background-depth-2/70 text-bolt-elements-textSecondary hover:text-bolt-elements-textPrimary',
               )}
-            </IconButton>
+            >
+              <span className="i-ph:sliders-horizontal text-xs" />
+              <span>
+                {props.model === AUTO_MODEL_ID
+                  ? 'خودکار'
+                  : props.model && props.model.length > 20
+                    ? `${props.model.slice(0, 18)}...`
+                    : props.model || 'انتخاب مدل'}
+              </span>
+              <span className={`i-ph:caret-${props.isModelSettingsCollapsed ? 'down' : 'up'} text-[10px]`} />
+            </button>
           </div>
           {props.qrModalOpen && (
             <React.Suspense fallback={null}>
