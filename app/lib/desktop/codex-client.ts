@@ -61,6 +61,12 @@ export interface CodexProgressInfo {
   label: string;
   status: 'in-progress' | 'complete';
   message: string;
+  kind?: 'thinking' | 'read' | 'edit' | 'command' | 'audit' | 'info';
+  filePath?: string;
+  addedLines?: number;
+  removedLines?: number;
+  diffPreview?: string;
+  detail?: string;
 }
 
 export interface CodexEvent {

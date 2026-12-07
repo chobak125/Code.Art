@@ -34,6 +34,7 @@ export function getCodeArtShadcnStarterFiles(options?: { rtl?: boolean; title?: 
           },
           dependencies: {
             clsx: '^2.1.1',
+            'framer-motion': '^11.15.0',
             'lucide-react': '^0.468.0',
             react: '^18.3.1',
             'react-dom': '^18.3.1',

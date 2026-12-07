@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { getMessageText } from '~/lib/persistence/messageMigration';
+import { getClientHeaders } from '~/lib/stores/auth';
 import { projectDbStore } from '~/lib/stores/projectDb';
 import { workbenchStore } from '~/lib/stores/workbench';
 import type { NextStepSuggestion } from '~/routes/api.suggestions';
@@ -13,12 +14,18 @@ export function useNextStepSuggestions(input: {
 }) {
   const [suggestions, setSuggestions] = useState<NextStepSuggestion[]>([]);
   const [loading, setLoading] = useState(false);
-  const lastGeneratedForIdRef = useRef<string | null>(null);
+  const activeKeyRef = useRef<string | null>(null);
+  const completedKeyRef = useRef<string | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     if (!input.chatStarted || input.isStreaming || input.messages.length < 2) {
       if (input.isStreaming) {
+        abortRef.current?.abort();
+        abortRef.current = null;
+        activeKeyRef.current = null;
         setSuggestions([]);
+        setLoading(false);
       }
 
       return undefined;
@@ -30,21 +37,24 @@ export function useNextStepSuggestions(input: {
       return undefined;
     }
 
-    const msgKey = `${lastMessage.id || input.messages.length}:${getMessageText(lastMessage as any).length}`;
-
-    if (lastGeneratedForIdRef.current === msgKey) {
-      return undefined;
-    }
-
     const lastText = getMessageText(lastMessage as any).trim();
 
     if (lastText.length < 20) {
       return undefined;
     }
 
-    lastGeneratedForIdRef.current = msgKey;
+    const msgKey = `${lastMessage.id || input.messages.length}:${lastText.slice(0, 80)}`;
+
+    // Already completed or already fetching for this exact assistant message — do NOT abort!
+    if (completedKeyRef.current === msgKey || activeKeyRef.current === msgKey) {
+      return undefined;
+    }
+
+    abortRef.current?.abort();
 
     const controller = new AbortController();
+    abortRef.current = controller;
+    activeKeyRef.current = msgKey;
     setLoading(true);
 
     const recentMessages = input.messages
@@ -64,7 +74,8 @@ export function useNextStepSuggestions(input: {
 
     void fetch('/api/suggestions', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', ...getClientHeaders() },
       signal: controller.signal,
       body: JSON.stringify({
         recentMessages,
@@ -81,7 +92,8 @@ export function useNextStepSuggestions(input: {
 
         const data = (await resp.json()) as { suggestions?: NextStepSuggestion[] };
 
-        if (Array.isArray(data.suggestions)) {
+        if (!controller.signal.aborted && Array.isArray(data.suggestions) && data.suggestions.length > 0) {
+          completedKeyRef.current = msgKey;
           setSuggestions(data.suggestions);
         }
       })
@@ -89,13 +101,20 @@ export function useNextStepSuggestions(input: {
         /* ignore aborted or network errors */
       })
       .finally(() => {
-        if (!controller.signal.aborted) {
+        if (activeKeyRef.current === msgKey) {
+          activeKeyRef.current = null;
           setLoading(false);
         }
       });
 
-    return () => controller.abort();
+    return undefined;
   }, [input.chatStarted, input.isStreaming, input.messages, input.model, input.providerName]);
+
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, []);
 
   return {
     suggestions,

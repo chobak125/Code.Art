@@ -535,6 +535,74 @@ export async function createWebCodexStream(input: {
     bypassSandbox,
   });
 
+  const baselineContents = new Map<string, string>();
+
+  if (input.chatMode !== 'discuss') {
+    const initialSnap = await readWorkspaceFilesSnapshot(workspaceDir).catch(() => []);
+
+    for (const f of initialSnap) {
+      if (!f.isBinary) {
+        baselineContents.set(f.relativePath, f.content);
+      }
+    }
+  }
+
+  const computeCompactFileDiff = (beforeText: string, afterText: string) => {
+    const beforeLines = beforeText ? beforeText.split(/\r?\n/) : [];
+    const afterLines = afterText ? afterText.split(/\r?\n/) : [];
+    const beforeSet = new Map<string, number>();
+
+    for (const l of beforeLines) {
+      beforeSet.set(l, (beforeSet.get(l) ?? 0) + 1);
+    }
+
+    const afterSet = new Map<string, number>();
+
+    for (const l of afterLines) {
+      afterSet.set(l, (afterSet.get(l) ?? 0) + 1);
+    }
+
+    const removedPreview: string[] = [];
+    const addedPreview: string[] = [];
+
+    let removed = 0;
+    let added = 0;
+
+    for (const l of beforeLines) {
+      const remaining = afterSet.get(l) ?? 0;
+
+      if (remaining > 0) {
+        afterSet.set(l, remaining - 1);
+      } else {
+        removed++;
+
+        if (removedPreview.length < 18) {
+          removedPreview.push(`- ${l}`);
+        }
+      }
+    }
+
+    for (const l of afterLines) {
+      const remaining = beforeSet.get(l) ?? 0;
+
+      if (remaining > 0) {
+        beforeSet.set(l, remaining - 1);
+      } else {
+        added++;
+
+        if (addedPreview.length < 24) {
+          addedPreview.push(`+ ${l}`);
+        }
+      }
+    }
+
+    return {
+      added,
+      removed,
+      preview: [...removedPreview, ...addedPreview].join('\n'),
+    };
+  };
+
   const encoder = new TextEncoder();
 
   let stopHeartbeat: (() => void) | null = null;
@@ -613,6 +681,35 @@ export async function createWebCodexStream(input: {
         void readWorkspaceFilesSnapshot(workspaceDir)
           .then((files) => {
             if (files.length > 0 && !closed) {
+              for (const f of files) {
+                if (f.isBinary) {
+                  continue;
+                }
+
+                const prev = baselineContents.get(f.relativePath);
+
+                if (prev !== f.content) {
+                  const diff = computeCompactFileDiff(prev ?? '', f.content);
+                  baselineContents.set(f.relativePath, f.content);
+
+                  if (diff.added > 0 || diff.removed > 0) {
+                    emit({
+                      type: 'progress',
+                      progress: {
+                        label: `file-diff-${f.relativePath}`,
+                        status: 'complete',
+                        kind: 'edit',
+                        filePath: f.relativePath,
+                        addedLines: diff.added,
+                        removedLines: diff.removed,
+                        diffPreview: diff.preview,
+                        message: prev === undefined ? `ساخت فایل ${f.relativePath}` : `ویرایش فایل ${f.relativePath}`,
+                      },
+                    });
+                  }
+                }
+              }
+
               emit({ type: 'files', files });
             }
           })
@@ -637,6 +734,12 @@ export async function createWebCodexStream(input: {
                 label: progress.label,
                 status: progress.status,
                 message: progress.message,
+                kind: progress.kind,
+                filePath: progress.filePath,
+                addedLines: progress.addedLines,
+                removedLines: progress.removedLines,
+                diffPreview: progress.diffPreview,
+                detail: progress.detail,
               },
             });
 

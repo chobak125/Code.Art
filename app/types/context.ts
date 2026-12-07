@@ -15,6 +15,12 @@ export type ProgressAnnotation = {
   status: 'in-progress' | 'complete';
   order: number;
   message: string;
+  kind?: 'thinking' | 'read' | 'edit' | 'command' | 'audit' | 'info';
+  filePath?: string;
+  addedLines?: number;
+  removedLines?: number;
+  diffPreview?: string;
+  detail?: string;
 };
 
 export type ToolCallAnnotation = {

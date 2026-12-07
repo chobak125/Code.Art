@@ -7,6 +7,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { toast } from 'react-toastify';
 import { BaseChat } from './BaseChat';
+import { pendingDiscoveryStore } from './DiscoveryCard';
 import { loadTranscript } from './load-transcript';
 import { createMessageParts, filesToFileParts } from './message-attachments';
 import { shouldContinueAfterToolResults } from './toolActivity';
@@ -52,10 +53,16 @@ import { logStore } from '~/lib/stores/logs';
 import { useMCPStore } from '~/lib/stores/mcp';
 import { usePluginStore } from '~/lib/stores/plugins';
 import { projectDbStore, refreshProjectDbStatus } from '~/lib/stores/projectDb';
-import { fetchRulesAndSkills, rulesSkillsStore, setRulesActiveProjectId } from '~/lib/stores/rulesSkills';
+import {
+  fetchRulesAndSkills,
+  isSmartDiscoverySkillEnabled,
+  rulesSkillsStore,
+  setRulesActiveProjectId,
+} from '~/lib/stores/rulesSkills';
 import { streamingState } from '~/lib/stores/streaming';
 import { clearTerminalContext, terminalContextAttachments } from '~/lib/stores/terminalContext';
 import { workbenchStore } from '~/lib/stores/workbench';
+import { buildSmartDiscoveryPlan } from '~/routes/api.clarify';
 import type { LlmErrorAlertType } from '~/types/actions';
 import type { ProgressAnnotation } from '~/types/context';
 import { defaultDesignScheme, type DesignScheme } from '~/types/design-scheme';
@@ -860,7 +867,7 @@ export const ChatImpl = memo(
       setChatStarted(true);
     };
 
-    const sendMessage = async (_event: React.UIEvent, messageInput?: string) => {
+    const sendMessage = async (_event: React.UIEvent, messageInput?: string, options?: { skipDiscovery?: boolean }) => {
       if (enhancingPrompt) {
         return;
       }
@@ -870,6 +877,33 @@ export const ChatImpl = memo(
       if (!messageContent?.trim() && uploadedFiles.length === 0 && terminalContexts.length === 0) {
         return;
       }
+
+      // Lovable-style Smart Discovery: for concise first build prompts, show 2-3 clickable clarifying questions
+      if (
+        !options?.skipDiscovery &&
+        messages.length === 0 &&
+        chatMode === 'build' &&
+        uploadedFiles.length === 0 &&
+        terminalContexts.length === 0 &&
+        !messageContent.startsWith('[CODEART SILENT AUTO-HEAL') &&
+        isSmartDiscoverySkillEnabled(rulesSkillsStore.get().items)
+      ) {
+        const discoveryPlan = buildSmartDiscoveryPlan(messageContent);
+
+        if (discoveryPlan.needsClarification) {
+          pendingDiscoveryStore.set({
+            originalPrompt: messageContent,
+            plan: discoveryPlan,
+            onProceed: (finalPrompt) => {
+              void sendMessage(_event, finalPrompt, { skipDiscovery: true });
+            },
+          });
+
+          return;
+        }
+      }
+
+      pendingDiscoveryStore.set(null);
 
       const terminalContextBlock =
         terminalContexts.length > 0
@@ -906,17 +940,30 @@ export const ChatImpl = memo(
           label: string;
           status: 'in-progress' | 'complete';
           message: string;
+          kind?: ProgressAnnotation['kind'];
+          filePath?: string;
+          addedLines?: number;
+          removedLines?: number;
+          diffPreview?: string;
+          detail?: string;
         }) => {
           setProgressAnnotations((previous) => {
             const existingIdx = previous.findIndex((a) => a.label === progress.label);
             const nextOrder = existingIdx >= 0 ? previous[existingIdx].order : previous.length + 1;
 
             const entry: ProgressAnnotation = {
+              ...(existingIdx >= 0 ? previous[existingIdx] : {}),
               type: 'progress',
               label: progress.label,
               status: progress.status,
               order: nextOrder,
               message: progress.message,
+              kind: progress.kind ?? previous[existingIdx]?.kind,
+              filePath: progress.filePath ?? previous[existingIdx]?.filePath,
+              addedLines: progress.addedLines ?? previous[existingIdx]?.addedLines,
+              removedLines: progress.removedLines ?? previous[existingIdx]?.removedLines,
+              diffPreview: progress.diffPreview ?? previous[existingIdx]?.diffPreview,
+              detail: progress.detail ?? previous[existingIdx]?.detail,
             };
 
             if (existingIdx >= 0) {
@@ -956,6 +1003,7 @@ export const ChatImpl = memo(
 
           const abortController = new AbortController();
           codexAbortRef.current = abortController;
+          setProgressAnnotations([]);
           setFakeLoading(true);
           setInput('');
           removeSecureCookie(PROMPT_COOKIE_KEY);
@@ -1103,7 +1151,6 @@ export const ChatImpl = memo(
           } finally {
             codexAbortRef.current = null;
             setFakeLoading(false);
-            setProgressAnnotations([]);
           }
 
           return;

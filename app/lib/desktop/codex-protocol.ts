@@ -94,6 +94,114 @@ export interface CodexProgressEvent {
   status: 'in-progress' | 'complete';
   message: string;
   fileChanged?: boolean;
+  kind?: 'thinking' | 'read' | 'edit' | 'command' | 'audit' | 'info';
+  filePath?: string;
+  addedLines?: number;
+  removedLines?: number;
+  diffPreview?: string;
+  detail?: string;
+}
+
+function summarizeShellCommandHuman(rawCmd: string): {
+  kind: 'read' | 'edit' | 'audit' | 'info' | 'command';
+  inProgress: string;
+  complete: string;
+  filePath?: string;
+} {
+  // Strip outer PowerShell / bash / cmd wrappers so users never see ugly pwsh.exe paths
+  const inner = rawCmd
+    .replace(/^["']?(?:[A-Za-z]:\\[^"']*\\)?(?:pwsh|powershell)(?:\.exe)?["']?\s+(?:-[A-Za-z]+\s+)*/i, '')
+    .replace(/^["']?(?:\/bin\/)?(?:ba|z)?sh["']?\s+-[a-z]+\s+/i, '')
+    .replace(/^['"]|['"]$/g, '')
+    .trim();
+
+  const fileMatch = inner.match(/([A-Za-z0-9_./\\-]+\.(?:tsx?|jsx?|css|scss|html|json|md))\b/);
+  const shortFile = fileMatch ? fileMatch[1].replace(/\\/g, '/').split('/').slice(-2).join('/') : undefined;
+
+  if (/\b(?:tsc|typecheck)\b/i.test(inner)) {
+    return { kind: 'audit', inProgress: 'در حال بررسی خطاهای TypeScript...', complete: 'بررسی TypeScript انجام شد' };
+  }
+
+  if (/\b(?:vite\s+build|npm\s+run\s+build)\b/i.test(inner)) {
+    return { kind: 'audit', inProgress: 'در حال تست بیلد پروژه...', complete: 'بیلد پروژه با موفقیت بررسی شد' };
+  }
+
+  if (/\bcodeart-web\b/i.test(inner)) {
+    return { kind: 'info', inProgress: 'در حال جستجو در وب و مستندات زنده...', complete: 'اطلاعات وب دریافت شد' };
+  }
+
+  if (/\b(?:Get-Content|cat|head|tail|sed\s+-n|type)\b/i.test(inner) && shortFile) {
+    return {
+      kind: 'read',
+      filePath: shortFile,
+      inProgress: `در حال خواندن فایل ${shortFile}`,
+      complete: `خواندن فایل ${shortFile}`,
+    };
+  }
+
+  if (/\b(?:Get-ChildItem|ls|dir|find|rg\s+--files|tree)\b/i.test(inner)) {
+    return {
+      kind: 'read',
+      inProgress: 'در حال بررسی ساختار فایل‌های پروژه...',
+      complete: 'ساختار فایل‌های پروژه بررسی شد',
+    };
+  }
+
+  if (/\b(?:rg|grep|Select-String)\b/i.test(inner)) {
+    return {
+      kind: 'read',
+      inProgress: 'در حال جستجو در کدهای پروژه...',
+      complete: 'جستجو در کدهای پروژه انجام شد',
+    };
+  }
+
+  if (/\b(?:Set-Content|Out-File|New-Item|mkdir|Remove-Item)\b/i.test(inner) && shortFile) {
+    return {
+      kind: 'edit',
+      filePath: shortFile,
+      inProgress: `در حال ویرایش ${shortFile}`,
+      complete: `ویرایش فایل ${shortFile}`,
+    };
+  }
+
+  const cleanShort = inner.length > 44 ? `${inner.slice(0, 41)}...` : inner;
+
+  return {
+    kind: 'command',
+    inProgress: `در حال بررسی پروژه (${cleanShort})`,
+    complete: `مرحله بررسی انجام شد (${cleanShort})`,
+  };
+}
+
+function countDiffLines(diffText: string): { added: number; removed: number; preview: string } {
+  const lines = diffText.split(/\r?\n/);
+
+  let added = 0;
+  let removed = 0;
+
+  const previewLines: string[] = [];
+
+  for (const line of lines) {
+    if (line.startsWith('+++') || line.startsWith('---')) {
+      continue;
+    }
+
+    if (line.startsWith('+')) {
+      added++;
+      previewLines.push(line);
+    } else if (line.startsWith('-')) {
+      removed++;
+      previewLines.push(line);
+    } else if (line.startsWith('@@') || previewLines.length > 0) {
+      previewLines.push(line);
+    }
+  }
+
+  return {
+    added,
+    removed,
+    preview: previewLines.slice(0, 48).join('\n'),
+  };
 }
 
 export function extractCodexProgressFromJsonLine(line: string): CodexProgressEvent | null {
@@ -111,7 +219,8 @@ export function extractCodexProgressFromJsonLine(line: string): CodexProgressEve
       return {
         label: 'codex-turn',
         status: 'in-progress',
-        message: 'در حال تحلیل و برنامه‌ریزی پروژه با Codex...',
+        kind: 'thinking',
+        message: 'در حال تحلیل درخواست و طراحی معماری...',
       };
     }
 
@@ -119,7 +228,8 @@ export function extractCodexProgressFromJsonLine(line: string): CodexProgressEve
       return {
         label: 'codex-turn',
         status: 'complete',
-        message: 'پردازش و ساخت پروژه کامل شد',
+        kind: 'thinking',
+        message: 'تحلیل و پیاده‌سازی پروژه کامل شد',
       };
     }
 
@@ -130,19 +240,27 @@ export function extractCodexProgressFromJsonLine(line: string): CodexProgressEve
       const isDone = evtType === 'item.completed';
 
       if (itemType === 'reasoning') {
+        const rawText = String(item.text || item.summary || '')
+          .replace(/\s+/g, ' ')
+          .trim();
+
+        const snippet = rawText.length > 140 ? `${rawText.slice(0, 137)}...` : rawText;
+
         return {
-          label: 'codex-reason',
+          label: `codex-reason-${itemId}`,
           status: isDone ? 'complete' : 'in-progress',
-          message: isDone ? 'تحلیل معماری و ساختار انجام شد' : 'در حال تفکر و بررسی ساختار کد...',
+          kind: 'thinking',
+          message: snippet || (isDone ? 'تحلیل معماری و ساختار انجام شد' : 'در حال تفکر و بررسی ساختار کد...'),
+          detail: rawText || undefined,
         };
       }
 
       if (itemType === 'file_change') {
-        const changes = Array.isArray(item.changes) ? item.changes : [];
+        const changes = Array.isArray(item.changes) ? (item.changes as Array<Record<string, unknown>>) : [];
 
         const names = changes
           .map((c) => {
-            const raw = String((c as Record<string, unknown>)?.path || '');
+            const raw = String(c?.path || '');
             const parts = raw.replace(/\\/g, '/').split('/');
 
             return parts.slice(-2).join('/') || raw;
@@ -150,12 +268,24 @@ export function extractCodexProgressFromJsonLine(line: string): CodexProgressEve
           .filter(Boolean)
           .slice(0, 3);
 
+        const rawDiff = changes
+          .map((c) => String(c?.diff || c?.patch || ''))
+          .filter(Boolean)
+          .join('\n');
+
+        const diffStats = rawDiff ? countDiffLines(rawDiff) : undefined;
+        const primaryFile = names[0];
         const summary = names.length > 0 ? names.join('، ') : 'فایل‌های پروژه';
 
         return {
           label: `codex-file-${itemId}`,
           status: isDone ? 'complete' : 'in-progress',
-          message: isDone ? `فایل آماده شد: ${summary}` : `در حال نوشتن فایل: ${summary}`,
+          kind: 'edit',
+          filePath: primaryFile,
+          addedLines: diffStats?.added,
+          removedLines: diffStats?.removed,
+          diffPreview: diffStats?.preview || undefined,
+          message: isDone ? `ویرایش فایل ${summary}` : `در حال نوشتن ${summary}`,
           fileChanged: isDone,
         };
       }
@@ -165,12 +295,14 @@ export function extractCodexProgressFromJsonLine(line: string): CodexProgressEve
           .replace(/\s+/g, ' ')
           .trim();
 
-        const shortCmd = rawCmd.length > 48 ? `${rawCmd.slice(0, 45)}...` : rawCmd;
+        const human = summarizeShellCommandHuman(rawCmd);
 
         return {
           label: `codex-cmd-${itemId}`,
           status: isDone ? 'complete' : 'in-progress',
-          message: isDone ? `اجرای دستور تکمیل شد: ${shortCmd}` : `در حال اجرای دستور: ${shortCmd}`,
+          kind: human.kind,
+          filePath: human.filePath,
+          message: isDone ? human.complete : human.inProgress,
         };
       }
     }

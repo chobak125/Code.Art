@@ -18,18 +18,52 @@ export interface RulesSkillsState {
 
 const LOCAL_STORAGE_KEY = 'codeart_rules_skills_v1';
 
+const DEFAULT_SEED_KEYS = ['adaptive-visual-identity-skill', 'living-motion-ui-skill', 'smart-discovery-clarify-skill'];
+
+export function buildDefaultEditableSkills(): RuleSkillItem[] {
+  const now = new Date().toISOString();
+
+  return BUILTIN_RULE_SKILL_TEMPLATES.filter((t) => DEFAULT_SEED_KEYS.includes(t.key)).map((t) => ({
+    id: `builtin-${t.key}`,
+    kind: t.kind,
+    scope: 'account',
+    projectId: null,
+    name: t.name,
+    slug: toRuleSkillSlug(t.name),
+    description: t.description,
+    content: t.content,
+    enabled: true,
+    alwaysApply: t.alwaysApply,
+    createdAt: now,
+    updatedAt: now,
+  }));
+}
+
+export function isSmartDiscoverySkillEnabled(items: RuleSkillItem[]): boolean {
+  const match = items.find(
+    (item) => item.id === 'builtin-smart-discovery-clarify-skill' || item.name.includes('شفاف‌سازی هوشمند'),
+  );
+
+  return match ? match.enabled : true;
+}
+
 function readLocalCache(): RuleSkillItem[] {
   if (typeof window === 'undefined') {
-    return [];
+    return buildDefaultEditableSkills();
   }
 
   try {
     const raw = window.localStorage.getItem(LOCAL_STORAGE_KEY);
-    const parsed = raw ? JSON.parse(raw) : [];
 
-    return Array.isArray(parsed) ? (parsed as RuleSkillItem[]) : [];
+    if (!raw) {
+      return buildDefaultEditableSkills();
+    }
+
+    const parsed = JSON.parse(raw);
+
+    return Array.isArray(parsed) && parsed.length > 0 ? (parsed as RuleSkillItem[]) : buildDefaultEditableSkills();
   } catch {
-    return [];
+    return buildDefaultEditableSkills();
   }
 }
 
@@ -78,7 +112,8 @@ export async function fetchRulesAndSkills(projectId?: string): Promise<RuleSkill
     }
 
     const data = (await res.json()) as { items?: RuleSkillItem[] };
-    const serverItems = Array.isArray(data.items) ? data.items : [];
+    const rawServerItems = Array.isArray(data.items) ? data.items : [];
+    const serverItems = rawServerItems.length > 0 ? rawServerItems : readLocalCache();
     writeLocalCache(serverItems);
     rulesSkillsStore.set({
       ...rulesSkillsStore.get(),

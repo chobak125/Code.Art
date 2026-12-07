@@ -9,6 +9,7 @@ import styles from './BaseChat.module.scss';
 import { BuildStageIndicator } from './BuildStageIndicator';
 import ChatAlert from './ChatAlert';
 import { ChatBox } from './ChatBox';
+import { PendingDiscoveryHost } from './DiscoveryCard';
 import GitCloneButton from './GitCloneButton';
 import LlmErrorAlert from './LLMApiAlert';
 import type { DisplayMessage } from './Messages.client';
@@ -531,6 +532,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                   {llmErrorAlert && <LlmErrorAlert alert={llmErrorAlert} clearAlert={() => clearLlmErrorAlert?.()} />}
                 </div>
                 <ToolApprovalTray messages={messages} addToolOutput={addToolOutput} />
+                <PendingDiscoveryHost />
                 <BuildStageIndicator />
                 {chatStarted && !isStreaming && (
                   <SuggestionChips

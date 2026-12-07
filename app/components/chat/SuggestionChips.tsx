@@ -19,17 +19,13 @@ export function SuggestionChips({ suggestions, loading, onSelectPrompt }: Sugges
   }
 
   return (
-    <div dir="rtl" className="mx-auto mb-2.5 w-full max-w-chat px-1">
-      <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-medium text-bolt-elements-textSecondary">
-        <span className="i-ph:magic-wand-duotone text-sm text-bolt-elements-item-contentAccent" />
-        <span>پیشنهادهای هوشمند قدم بعدی (با کلیک وارد کادر چت می‌شود):</span>
-      </div>
+    <div dir="rtl" className="mx-auto mb-2 w-full max-w-chat px-1">
       <div className="flex flex-wrap gap-1.5">
         {loading && suggestions.length === 0
           ? [1, 2, 3].map((i) => (
               <div
                 key={i}
-                className="h-7 w-40 animate-pulse rounded-full border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2"
+                className="h-7 w-36 animate-pulse rounded-full border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2/70"
               />
             ))
           : suggestions.map((item) => (
