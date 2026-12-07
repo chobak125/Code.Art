@@ -2,7 +2,7 @@ import { useStore } from '@nanostores/react';
 import { motion } from 'framer-motion';
 import { atom } from 'nanostores';
 import { useState } from 'react';
-import type { DiscoveryPlan } from '~/routes/api.clarify';
+import type { DiscoveryPlan } from '~/lib/orchestrator/smart-discovery';
 
 export interface PendingDiscoveryState {
   originalPrompt: string;

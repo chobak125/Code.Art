@@ -34,6 +34,7 @@ import {
   createAutoHealState,
   evaluateAutoHealAttempt,
 } from '~/lib/orchestrator/auto-heal-controller';
+import { buildSmartDiscoveryPlan } from '~/lib/orchestrator/smart-discovery';
 import {
   clearBuildStage,
   resolveUnifiedStarterFiles,
@@ -62,7 +63,6 @@ import {
 import { streamingState } from '~/lib/stores/streaming';
 import { clearTerminalContext, terminalContextAttachments } from '~/lib/stores/terminalContext';
 import { workbenchStore } from '~/lib/stores/workbench';
-import { buildSmartDiscoveryPlan } from '~/routes/api.clarify';
 import type { LlmErrorAlertType } from '~/types/actions';
 import type { ProgressAnnotation } from '~/types/context';
 import { defaultDesignScheme, type DesignScheme } from '~/types/design-scheme';
