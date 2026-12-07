@@ -890,6 +890,31 @@ export async function runServerCodexQuickCompletion(input: {
   model?: string;
   env?: RuntimeEnv;
   timeoutMs?: number;
+  retries?: number;
+}): Promise<string | null> {
+  const maxRetries = Math.max(0, input.retries ?? 1);
+
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    const attemptResult = await runServerCodexQuickCompletionOnce(input);
+
+    if (attemptResult) {
+      return attemptResult;
+    }
+
+    if (attempt < maxRetries) {
+      await new Promise((resolve) => setTimeout(resolve, 650 * (attempt + 1)));
+    }
+  }
+
+  return null;
+}
+
+async function runServerCodexQuickCompletionOnce(input: {
+  ownerKey: string;
+  prompt: string;
+  model?: string;
+  env?: RuntimeEnv;
+  timeoutMs?: number;
 }): Promise<string | null> {
   const codexHome = getUserCodexHomeDir(input.ownerKey, input.env);
   const timeoutMs = input.timeoutMs ?? 12_000;

@@ -369,6 +369,7 @@ export async function streamText(props: {
 
   const streamParams = {
     model: onToolCallRetry ? withAgentToolCallRecovery(boundedModel, onToolCallRetry) : boundedModel,
+    maxRetries: 3,
     system: [chatMode === 'build' ? systemPrompt : discussPrompt(), additionalSystemInstructions]
       .filter((instruction): instruction is string => typeof instruction === 'string' && instruction.length > 0)
       .join('\n\n'),

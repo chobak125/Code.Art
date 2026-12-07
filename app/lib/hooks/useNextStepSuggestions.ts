@@ -4,6 +4,7 @@ import { getClientHeaders } from '~/lib/stores/auth';
 import { projectDbStore } from '~/lib/stores/projectDb';
 import { workbenchStore } from '~/lib/stores/workbench';
 import type { NextStepSuggestion } from '~/routes/api.suggestions';
+import { fetchWithRetry } from '~/utils/retry';
 
 export function useNextStepSuggestions(input: {
   messages: Array<{ id?: string; role: string; [key: string]: unknown }>;
@@ -72,19 +73,23 @@ export function useNextStepSuggestions(input: {
     const dbState = projectDbStore.get();
     const internalDbActive = Boolean(dbState?.database?.status === 'active');
 
-    void fetch('/api/suggestions', {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json', ...getClientHeaders() },
-      signal: controller.signal,
-      body: JSON.stringify({
-        recentMessages,
-        filePaths,
-        internalDbActive,
-        model: input.model,
-        provider: input.providerName,
-      }),
-    })
+    void fetchWithRetry(
+      '/api/suggestions',
+      {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', ...getClientHeaders() },
+        signal: controller.signal,
+        body: JSON.stringify({
+          recentMessages,
+          filePaths,
+          internalDbActive,
+          model: input.model,
+          provider: input.providerName,
+        }),
+      },
+      { retries: 2 },
+    )
       .then(async (resp) => {
         if (!resp.ok) {
           return;

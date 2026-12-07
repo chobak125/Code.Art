@@ -6,6 +6,7 @@ import {
   getCodeArtShadcnStarterFiles,
   type StarterTemplateFile,
 } from '~/lib/templates/codeart-shadcn-starter';
+import { fetchWithRetry } from '~/utils/retry';
 import { selectStarterTemplate } from '~/utils/selectStarterTemplate';
 
 export type BuildPipelinePhase =
@@ -136,15 +137,19 @@ export async function runUnifiedPostBuildAudit(input: {
 
   if (input.workspaceId && input.previewPort) {
     try {
-      const resp = await fetch('/api/runtime/audit', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          workspaceId: input.workspaceId,
-          port: input.previewPort,
-          path: '/',
-        }),
-      });
+      const resp = await fetchWithRetry(
+        '/api/runtime/audit',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            workspaceId: input.workspaceId,
+            port: input.previewPort,
+            path: '/',
+          }),
+        },
+        { retries: 2 },
+      );
 
       if (resp.ok) {
         const data = (await resp.json()) as {

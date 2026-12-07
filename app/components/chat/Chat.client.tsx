@@ -85,6 +85,7 @@ import {
   detectProjectCommands,
   type ProjectCommands,
 } from '~/utils/projectCommands';
+import { fetchWithRetry } from '~/utils/retry';
 import { createSampler } from '~/utils/sampler';
 import { getTemplates, selectStarterTemplate } from '~/utils/selectStarterTemplate';
 
@@ -917,17 +918,21 @@ export const ChatImpl = memo(
         let discoveryPlan: DiscoveryPlan | null = null;
 
         try {
-          const resp = await fetch('/api/clarify', {
-            method: 'POST',
-            credentials: 'same-origin',
-            headers: { 'Content-Type': 'application/json', ...getClientHeaders() },
-            body: JSON.stringify({
-              prompt: messageContent,
-              provider: provider?.name,
-              model,
-              mode: effectiveMode,
-            }),
-          });
+          const resp = await fetchWithRetry(
+            '/api/clarify',
+            {
+              method: 'POST',
+              credentials: 'same-origin',
+              headers: { 'Content-Type': 'application/json', ...getClientHeaders() },
+              body: JSON.stringify({
+                prompt: messageContent,
+                provider: provider?.name,
+                model,
+                mode: effectiveMode,
+              }),
+            },
+            { retries: 2 },
+          );
 
           if (resp.ok) {
             const dynamicData = (await resp.json()) as Partial<DiscoveryPlan>;
@@ -987,18 +992,22 @@ export const ChatImpl = memo(
         let generatedPlan: StructuredPlan = buildFallbackStructuredPlan(messageContent);
 
         try {
-          const resp = await fetch('/api/plan', {
-            method: 'POST',
-            credentials: 'same-origin',
-            headers: { 'Content-Type': 'application/json', ...getClientHeaders() },
-            body: JSON.stringify({
-              prompt: messageContent,
-              provider: provider?.name,
-              model,
-              conversationSummary: conversationSummary || undefined,
-              webSearchEnabled: mcpSettings.webSearchEnabled,
-            }),
-          });
+          const resp = await fetchWithRetry(
+            '/api/plan',
+            {
+              method: 'POST',
+              credentials: 'same-origin',
+              headers: { 'Content-Type': 'application/json', ...getClientHeaders() },
+              body: JSON.stringify({
+                prompt: messageContent,
+                provider: provider?.name,
+                model,
+                conversationSummary: conversationSummary || undefined,
+                webSearchEnabled: mcpSettings.webSearchEnabled,
+              }),
+            },
+            { retries: 2 },
+          );
 
           if (resp.ok) {
             const data = (await resp.json()) as { plan?: StructuredPlan };
