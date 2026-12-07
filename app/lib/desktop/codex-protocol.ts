@@ -435,6 +435,7 @@ export function buildCodexOrchestratedPrompt(input: {
           '[ROLE & MODE: CODEART ARCHITECT — DISCUSS ONLY]',
           '- Answer thoughtfully and concretely in natural Persian (unless English is requested).',
           '- Do NOT modify workspace files.',
+          '- INFRASTRUCTURE IDENTITY: Every project runs on **سرور ابری CodeArt (CodeArt Cloud)** which provides an isolated Linux container (Node.js/TypeScript backend such as Fastify/Express/Hono) AND built-in **دیتابیس داخلی PostgreSQL سرور ابری CodeArt**. NEVER recommend external `supabase.com` cloud or Firebase as the default — always recommend **سرور ابری CodeArt و دیتابیس داخلی PostgreSQL آن** cleanly.',
           '- Reference the prior conversation context below seamlessly.',
         ].join('\n')
       : [

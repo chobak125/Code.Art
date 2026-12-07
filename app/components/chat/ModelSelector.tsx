@@ -306,11 +306,11 @@ export const ModelSelector = ({
   }
 
   return (
-    <div className="flex flex-col gap-2 w-full">
-      <div className="flex gap-2 flex-col sm:flex-row w-full">
+    <div className="flex flex-col gap-2 w-full max-w-full overflow-visible">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 w-full">
         {/* Provider Combobox */}
         <div
-          className="relative flex w-full"
+          className="relative flex w-full min-w-0"
           onKeyDown={(e) => providerMenu.handleKeyDown(e, filteredProviders, selectProvider)}
           ref={providerMenu.menuRef}
         >
@@ -495,7 +495,7 @@ export const ModelSelector = ({
 
         {/* Model Combobox */}
         <div
-          className="relative flex w-full min-w-[70%]"
+          className="relative flex w-full min-w-0"
           onKeyDown={(e) => modelMenu.handleKeyDown(e, filteredModels, (m) => setModel?.(m.name))}
           ref={modelMenu.menuRef}
         >
@@ -520,8 +520,12 @@ export const ModelSelector = ({
             aria-haspopup="listbox"
             tabIndex={0}
           >
-            <div className="flex items-center justify-between">
-              <div className="truncate">{modelList.find((m) => m.name === model)?.label || 'انتخاب مدل'}</div>
+            <div className="flex items-center justify-between gap-2 min-w-0">
+              <div className="truncate text-sm">
+                {model === AUTO_MODEL_ID
+                  ? `خودکار (${activeRouterPair.light ?? 'سبک'} / ${activeRouterPair.strong ?? 'قوی'})`
+                  : modelList.find((m) => m.name === model)?.label || 'انتخاب مدل'}
+              </div>
               <div
                 className={classNames(
                   'i-ph:caret-down w-4 h-4 text-bolt-elements-textSecondary opacity-75',

@@ -7,7 +7,7 @@ const MODES: Array<{ id: ToolAccessMode; label: string; description: string }> =
   { id: 'full-access', label: 'دسترسی کامل', description: 'اجرای خودکار ابزارها بدون پرسش مجدد' },
 ];
 
-export function ToolAccessMenu() {
+export function ToolAccessMenu({ compact = false }: { compact?: boolean }) {
   const mode = useToolAccessStore((state) => state.mode);
   const setMode = useToolAccessStore((state) => state.setMode);
   const selectedMode = MODES.find((item) => item.id === mode) ?? MODES[0];
@@ -17,19 +17,20 @@ export function ToolAccessMenu() {
       <DropdownMenu.Trigger asChild>
         <button
           type="button"
-          title="تنظیم سطح دسترسی ابزارها"
+          title={`سطح دسترسی ابزارها: ${selectedMode.label}`}
           aria-label={`دسترسی ابزارها: ${selectedMode.label}`}
           className={classNames(
-            'inline-flex items-center gap-1 rounded-md border border-bolt-elements-borderColor bg-bolt-elements-background-depth-3 px-2 py-1 text-xs transition-colors',
+            'inline-flex h-7 items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-bolt-elements-borderColor bg-bolt-elements-background-depth-3 text-xs transition-colors',
+            compact ? 'w-7 px-0' : 'px-2',
             'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bolt-elements-focus',
             mode === 'full-access'
               ? 'text-accent-500 hover:text-accent-500'
               : 'text-bolt-elements-textPrimary hover:text-bolt-elements-textPrimary',
           )}
         >
-          <div className={mode === 'full-access' ? 'i-ph:shield-warning' : 'i-ph:hand'} />
-          <span>{selectedMode.label}</span>
-          <div className="i-ph:caret-down" />
+          <div className={mode === 'full-access' ? 'i-ph:shield-warning text-sm' : 'i-ph:hand text-sm'} />
+          {!compact && <span>{selectedMode.label}</span>}
+          {!compact && <div className="i-ph:caret-down text-xs" />}
         </button>
       </DropdownMenu.Trigger>
 

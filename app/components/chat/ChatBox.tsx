@@ -397,8 +397,8 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
             />
           )}
         </ClientOnly>
-        <div className="flex justify-between items-center text-sm p-4 pt-2">
-          <div className="flex gap-1 items-center">
+        <div className="flex justify-between items-center gap-1.5 text-xs px-3 py-2.5">
+          <div className="flex gap-1 items-center min-w-0">
             <ClientOnly>
               {() => (
                 <AttachmentMenu
@@ -418,7 +418,7 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
                 />
               )}
             </ClientOnly>
-            <ClientOnly>{() => <ToolAccessMenu />}</ClientOnly>
+            <ClientOnly>{() => <ToolAccessMenu compact={props.chatStarted} />}</ClientOnly>
             {PLATFORM_CONFIG.features.externalCloudConnectors.supabase && (
               <div className="hidden">
                 <SupabaseConnection />
@@ -443,9 +443,9 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
               <DropdownMenu.Trigger asChild>
                 <button
                   type="button"
-                  title={props.chatMode === 'discuss' ? 'حالت گفتگو' : 'حالت عامل هوشمند (Agent)'}
+                  title={props.chatMode === 'discuss' ? 'حالت گفتگو (مشورت بدون تغییر کد)' : 'حالت عامل هوشمند (Agent)'}
                   className={classNames(
-                    'transition-all flex items-center gap-1 rounded-md px-1.5 py-1 text-xs',
+                    'transition-all inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-lg px-2 text-xs',
                     props.chatMode === 'discuss'
                       ? 'bg-bolt-elements-item-backgroundAccent text-bolt-elements-item-contentAccent'
                       : props.agentMode
@@ -455,16 +455,16 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
                 >
                   {props.chatMode === 'discuss' ? (
                     <>
-                      <div className="i-ph:chats text-lg" />
-                      <span>گفتگو</span>
+                      <div className="i-ph:chats text-sm" />
+                      {!props.chatStarted && <span>گفتگو</span>}
                     </>
                   ) : (
                     <>
-                      <div className="i-ph:robot text-lg" />
-                      <span>عامل هوشمند</span>
+                      <div className="i-ph:robot text-sm" />
+                      {!props.chatStarted && <span>عامل</span>}
                     </>
                   )}
-                  <div className="i-ph:caret-down text-sm" />
+                  <div className="i-ph:caret-down text-[11px]" />
                 </button>
               </DropdownMenu.Trigger>
               <DropdownMenu.Portal>
@@ -544,28 +544,28 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
               </React.Suspense>
             )}
             <IconButton
-              title="دیتابیس داخلی پروژه (PostgreSQL)"
-              className="transition-all flex items-center gap-1 bg-bolt-elements-item-backgroundDefault text-bolt-elements-item-contentDefault hover:text-emerald-500"
+              title="سرور ابری و دیتابیس داخلی CodeArt (PostgreSQL)"
+              className="transition-all inline-flex h-7 w-7 items-center justify-center rounded-lg bg-bolt-elements-item-backgroundDefault text-bolt-elements-item-contentDefault hover:text-emerald-500"
               onClick={() => document.dispatchEvent(new CustomEvent('open-project-db-modal'))}
             >
-              <div className="i-ph:database text-lg" />
+              <div className="i-ph:database text-base" />
             </IconButton>
           </div>
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 shrink-0">
             {props.provider?.name === 'CodexCLI' && codexQuota && (
               <button
                 type="button"
                 onClick={() => props.setIsModelSettingsCollapsed(!props.isModelSettingsCollapsed)}
-                title="وضعیت سهمیه اکانت ChatGPT (Codex CLI) — برای مدیریت کلیک کنید"
-                className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] text-emerald-400 hover:bg-emerald-500/15 transition-colors"
+                title={`سهمیه اکانت ChatGPT — ۵ ساعته: ${Math.round(codexQuota.primaryWindow?.remainingPercent ?? 0)}٪ | هفتگی: ${Math.round(codexQuota.secondaryWindow?.remainingPercent ?? 0)}٪`}
+                className="inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-2 text-[11px] font-medium text-emerald-400 hover:bg-emerald-500/15 transition-colors"
               >
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shrink-0" />
                 {codexQuota.primaryWindow && (
-                  <span>۵س: {Math.round(codexQuota.primaryWindow.remainingPercent).toLocaleString('fa-IR')}٪</span>
+                  <span>{Math.round(codexQuota.primaryWindow.remainingPercent).toLocaleString('fa-IR')}٪</span>
                 )}
-                {codexQuota.secondaryWindow && <span className="text-bolt-elements-textTertiary">•</span>}
+                {codexQuota.secondaryWindow && <span className="opacity-50">/</span>}
                 {codexQuota.secondaryWindow && (
-                  <span>هفتگی: {Math.round(codexQuota.secondaryWindow.remainingPercent).toLocaleString('fa-IR')}٪</span>
+                  <span>{Math.round(codexQuota.secondaryWindow.remainingPercent).toLocaleString('fa-IR')}٪</span>
                 )}
               </button>
             )}
@@ -575,21 +575,17 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
               onClick={() => props.setIsModelSettingsCollapsed(!props.isModelSettingsCollapsed)}
               disabled={!props.providerList || props.providerList.length === 0}
               className={classNames(
-                'inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors',
+                'inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-lg border px-2 text-[11px] font-medium transition-colors',
                 !props.isModelSettingsCollapsed
                   ? 'border-bolt-elements-item-contentAccent bg-bolt-elements-item-backgroundAccent text-bolt-elements-item-contentAccent'
                   : 'border-bolt-elements-borderColor bg-bolt-elements-background-depth-2/70 text-bolt-elements-textSecondary hover:text-bolt-elements-textPrimary',
               )}
             >
-              <span className="i-ph:sliders-horizontal text-xs" />
-              <span>
-                {props.model === AUTO_MODEL_ID
-                  ? 'خودکار'
-                  : props.model && props.model.length > 20
-                    ? `${props.model.slice(0, 18)}...`
-                    : props.model || 'انتخاب مدل'}
+              <span className="i-ph:sliders-horizontal text-xs shrink-0" />
+              <span className="max-w-[96px] truncate">
+                {props.model === AUTO_MODEL_ID ? 'خودکار' : props.model || 'مدل'}
               </span>
-              <span className={`i-ph:caret-${props.isModelSettingsCollapsed ? 'down' : 'up'} text-[10px]`} />
+              <span className={`i-ph:caret-${props.isModelSettingsCollapsed ? 'down' : 'up'} text-[10px] shrink-0`} />
             </button>
           </div>
           {props.qrModalOpen && (

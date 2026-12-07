@@ -64,8 +64,9 @@ export function getProductArchitectMandate(options: ProductArchitectOptions = {}
   if (dockerRuntime) {
     lines.push(
       '',
-      '6. LINUX DOCKER RUNTIME:',
-      '   - Projects execute inside an isolated Linux Docker container (`node:22-alpine`) with full Node.js, Vite, git, and `0.0.0.0` preview port binding.',
+      '6. CODEART CLOUD & INTERNAL BACKEND INFRASTRUCTURE (CRITICAL IDENTITY RULE):',
+      '   - Projects run on **CodeArt Cloud** (isolated Linux Docker container with Node.js 22, Vite, full npm packages, and built-in **CodeArt Cloud Internal PostgreSQL**).',
+      '   - NEVER recommend external third-party cloud BaaS like `supabase.com` or Firebase to the user! Always recommend and build on **سرور ابری CodeArt (دیتابیس داخلی PostgreSQL + بک‌اند Node.js/TypeScript روی سرور CodeArt)** as the native, integrated default.',
       '   - Ensure `vite.config.ts` binds `host: "0.0.0.0"` and `package.json` includes working `dev` and `build` scripts.',
     );
   }
