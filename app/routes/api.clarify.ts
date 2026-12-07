@@ -9,20 +9,26 @@ import { resolveWorkspaceOwner } from '~/lib/.server/runtime/workspace-auth';
 import { LLMManager } from '~/lib/modules/llm/manager';
 import { AUTO_MODEL_ID, routeTaskToModel } from '~/lib/modules/llm/model-router';
 import {
-  buildSmartDiscoveryPlan,
+  shouldAskDiscoveryQuestions,
   type DiscoveryPlan,
   type DiscoveryQuestion,
 } from '~/lib/orchestrator/smart-discovery';
 import { withSecurity } from '~/lib/security';
 
 export type { DiscoveryPlan, DiscoveryQuestion };
-export { buildSmartDiscoveryPlan };
 
 const clarifySchema = z.object({
   prompt: z.string().trim().min(1).max(20_000),
   provider: z.string().max(120).optional(),
   model: z.string().max(120).optional(),
+  mode: z.enum(['build', 'plan', 'discuss']).optional().default('plan'),
 });
+
+const NO_CLARIFICATION: DiscoveryPlan = {
+  needsClarification: false,
+  understanding: '',
+  questions: [],
+};
 
 function parseDynamicDiscoveryJson(raw: string): DiscoveryPlan | null {
   const match = raw.match(/\{[\s\S]*\}/);
@@ -33,6 +39,10 @@ function parseDynamicDiscoveryJson(raw: string): DiscoveryPlan | null {
 
   try {
     const parsed = JSON.parse(match[0]) as Partial<DiscoveryPlan>;
+
+    if (parsed.needsClarification === false) {
+      return NO_CLARIFICATION;
+    }
 
     if (typeof parsed.understanding !== 'string' || !Array.isArray(parsed.questions) || parsed.questions.length === 0) {
       return null;
@@ -50,23 +60,23 @@ function parseDynamicDiscoveryJson(raw: string): DiscoveryPlan | null {
           q.category === 'architecture'
             ? q.category
             : undefined,
-        question: q.question.trim().slice(0, 160),
+        question: q.question.trim().slice(0, 180),
         options: q.options
           .filter((o): o is string => typeof o === 'string' && o.trim().length > 0)
           .slice(0, 4)
-          .map((o) => o.trim().slice(0, 95)),
+          .map((o) => o.trim().slice(0, 100)),
         multiSelect: Boolean(q.multiSelect),
         allowCustomText: true,
       }))
       .filter((q) => q.options.length >= 2);
 
     if (questions.length === 0) {
-      return null;
+      return NO_CLARIFICATION;
     }
 
     return {
       needsClarification: true,
-      understanding: parsed.understanding.trim().slice(0, 260),
+      understanding: parsed.understanding.trim().slice(0, 300),
       questions,
     };
   } catch {
@@ -76,15 +86,14 @@ function parseDynamicDiscoveryJson(raw: string): DiscoveryPlan | null {
 
 function buildClarifyLlmPrompt(userPrompt: string): string {
   return [
-    'You are CodeArt Senior Product Discovery Architect (Lovable-style interactive step-by-step discovery).',
-    'Analyze the user prompt deeply and generate 3 to 4 sharp, domain-specific clarifying questions in natural Persian covering:',
-    '1) Target audience / market / business rules',
-    '2) Core user flows & must-have MVP features (multiSelect: true)',
-    '3) Visual identity & UX style tailored to this exact domain',
-    '4) Data persistence / backend / integrations on CodeArt Cloud (PostgreSQL + Node.js/TypeScript)',
-    'NEVER ask generic filler questions. Tailor every single question and option specifically to the exact product the user described.',
-    'Return ONLY valid JSON matching this schema:',
-    '{ "needsClarification": true, "understanding": "1-2 sentence Persian summary of the user goal", "questions": [ { "id": "q1", "category": "audience" | "product" | "design" | "architecture", "question": "concise Persian question", "multiSelect": false, "options": ["option 1", "option 2", "option 3"] } ] }',
+    'You are a senior product & software architect (operating like Lovable Plan Mode).',
+    'Carefully analyze the user request below and decide whether there are genuine ambiguities or high-impact product/design/architecture decisions that MUST be clarified before designing or building.',
+    '- If the prompt is already crystal clear and specific, return `{ "needsClarification": false, "understanding": "", "questions": [] }`.',
+    '- If there ARE genuine ambiguities, generate ONLY the 1 to 4 highest-impact questions tailored 100% specifically to THIS exact request (never generic template questions!).',
+    '- Tailor each question and its clickable options directly to the domain, workflows, edge cases, design direction, or technical tradeoffs of this exact request. Use `multiSelect: true` when multiple choices make sense.',
+    '- Write all text in natural Persian (unless the user wrote in English).',
+    '- Return ONLY valid JSON matching:',
+    '{ "needsClarification": true | false, "understanding": "1-2 sentence summary of the user goal", "questions": [ { "id": "q1", "category": "product" | "audience" | "design" | "architecture", "question": "sharp domain-specific question", "multiSelect": false, "options": ["tailored option 1", "tailored option 2", "tailored option 3"] } ] }',
     '',
     `<user_request>\n${userPrompt.trim()}\n</user_request>`,
   ].join('\n');
@@ -102,23 +111,21 @@ async function clarifyAction({ request, context }: ActionFunctionArgs) {
     const parsed = clarifySchema.safeParse(raw);
 
     if (!parsed.success) {
-      return Response.json({ needsClarification: false, understanding: '', questions: [] }, { status: 400 });
+      return Response.json(NO_CLARIFICATION, { status: 400 });
     }
 
     body = parsed.data;
   } catch {
-    return Response.json({ needsClarification: false, understanding: '', questions: [] }, { status: 200 });
+    return Response.json(NO_CLARIFICATION, { status: 200 });
   }
 
-  const fallback = buildSmartDiscoveryPlan(body.prompt);
-
-  if (!fallback.needsClarification) {
-    return Response.json(fallback);
+  if (!shouldAskDiscoveryQuestions(body.prompt, body.mode)) {
+    return Response.json(NO_CLARIFICATION);
   }
 
   const env = context.cloudflare?.env as RuntimeEnv | undefined;
 
-  // 1. Dynamic LLM discovery for Codex CLI (using Light Codex model)
+  // 1. Dynamic AI analysis for Codex CLI (with generous 25s timeout so it never falls back prematurely)
   if (body.provider === 'CodexCLI') {
     try {
       const owner = await resolveWorkspaceOwner(request, env);
@@ -137,24 +144,24 @@ async function clarifyAction({ request, context }: ActionFunctionArgs) {
             prompt: buildClarifyLlmPrompt(body.prompt),
             model: routed.model,
             env,
-            timeoutMs: 8_500,
+            timeoutMs: 25_000,
           });
 
           const dynamicPlan = rawText ? parseDynamicDiscoveryJson(rawText) : null;
 
           if (dynamicPlan) {
-            return Response.json({ ...dynamicPlan, source: 'codex-light' });
+            return Response.json({ ...dynamicPlan, source: 'codex-ai' });
           }
         }
       }
     } catch {
-      /* fallback cleanly */
+      /* never show static canned questions on error — proceed directly */
     }
 
-    return Response.json({ ...fallback, source: 'fallback' });
+    return Response.json(NO_CLARIFICATION);
   }
 
-  // 2. Dynamic LLM discovery for any API provider (using Light API model)
+  // 2. Dynamic AI analysis for User API Keys & Admin Site Credit Models
   if (body.provider) {
     try {
       const manager = LLMManager.getInstance(env as any);
@@ -170,7 +177,7 @@ async function clarifyAction({ request, context }: ActionFunctionArgs) {
         env: env as any,
         provider: body.provider,
         model: routed.model,
-        estimatedPromptChars: body.prompt.length + 600,
+        estimatedPromptChars: body.prompt.length + 700,
         maxSteps: 1,
       });
 
@@ -190,20 +197,20 @@ async function clarifyAction({ request, context }: ActionFunctionArgs) {
           env: guard.serverEnv as any,
           apiKeys: guard.apiKeys,
           providerSettings: guard.providerSettings,
-          options: { maxOutputTokens: 700 },
+          options: { maxOutputTokens: 900 },
         });
 
         const text = await result.text;
         const dynamicPlan = parseDynamicDiscoveryJson(text);
 
         if (dynamicPlan) {
-          return Response.json({ ...dynamicPlan, source: 'llm-light' });
+          return Response.json({ ...dynamicPlan, source: 'llm-ai' });
         }
       }
     } catch {
-      /* fallback cleanly */
+      /* never show static canned questions on error — proceed directly */
     }
   }
 
-  return Response.json({ ...fallback, source: 'fallback' });
+  return Response.json(NO_CLARIFICATION);
 }

@@ -40,7 +40,7 @@ import {
   serializeApprovedPlanToBuildPrompt,
   type StructuredPlan,
 } from '~/lib/orchestrator/plan-protocol';
-import { buildSmartDiscoveryPlan, shouldAskDiscoveryQuestions } from '~/lib/orchestrator/smart-discovery';
+import { shouldAskDiscoveryQuestions, type DiscoveryPlan } from '~/lib/orchestrator/smart-discovery';
 import {
   clearBuildStage,
   resolveUnifiedStarterFiles,
@@ -900,7 +900,7 @@ export const ChatImpl = memo(
         return;
       }
 
-      // Lovable-style Dynamic Step-by-Step Smart Discovery (works identically across User API, Site Credits, and Codex CLI)
+      // Lovable-style 100% AI-driven Step-by-Step Discovery (ZERO static/canned fallback questions)
       if (
         !options?.skipDiscovery &&
         (effectiveMode === 'plan' || (effectiveMode === 'build' && messages.length === 0)) &&
@@ -909,54 +909,49 @@ export const ChatImpl = memo(
         shouldAskDiscoveryQuestions(messageContent, effectiveMode) &&
         (effectiveMode === 'plan' || isSmartDiscoverySkillEnabled(rulesSkillsStore.get().items))
       ) {
-        const localCheck = buildSmartDiscoveryPlan(messageContent);
+        setBuildStage({
+          phase: 'building',
+          labelFa: 'در حال تحلیل هوشمند درخواست شما...',
+        });
 
-        if (localCheck.needsClarification) {
-          setBuildStage({
-            phase: 'building',
-            labelFa: 'در حال تحلیل هوشمند درخواست و آماده‌سازی سؤالات مرحله‌به‌مرحله...',
+        let discoveryPlan: DiscoveryPlan | null = null;
+
+        try {
+          const resp = await fetch('/api/clarify', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json', ...getClientHeaders() },
+            body: JSON.stringify({
+              prompt: messageContent,
+              provider: provider?.name,
+              model,
+              mode: effectiveMode,
+            }),
           });
 
-          let discoveryPlan = localCheck;
+          if (resp.ok) {
+            const dynamicData = (await resp.json()) as Partial<DiscoveryPlan>;
 
-          try {
-            const resp = await fetch('/api/clarify', {
-              method: 'POST',
-              credentials: 'same-origin',
-              headers: { 'Content-Type': 'application/json', ...getClientHeaders() },
-              body: JSON.stringify({
-                prompt: messageContent,
-                provider: provider?.name,
-                model,
-              }),
-            });
-
-            if (resp.ok) {
-              const dynamicData = (await resp.json()) as {
-                needsClarification?: boolean;
-                understanding?: string;
-                questions?: typeof localCheck.questions;
+            if (
+              dynamicData?.needsClarification &&
+              typeof dynamicData.understanding === 'string' &&
+              Array.isArray(dynamicData.questions) &&
+              dynamicData.questions.length > 0
+            ) {
+              discoveryPlan = {
+                needsClarification: true,
+                understanding: dynamicData.understanding,
+                questions: dynamicData.questions,
               };
-
-              if (
-                dynamicData?.needsClarification &&
-                typeof dynamicData.understanding === 'string' &&
-                Array.isArray(dynamicData.questions) &&
-                dynamicData.questions.length > 0
-              ) {
-                discoveryPlan = {
-                  needsClarification: true,
-                  understanding: dynamicData.understanding,
-                  questions: dynamicData.questions,
-                };
-              }
             }
-          } catch {
-            /* use instant local fallback */
-          } finally {
-            clearBuildStage();
           }
+        } catch {
+          discoveryPlan = null;
+        } finally {
+          clearBuildStage();
+        }
 
+        if (discoveryPlan) {
           pendingDiscoveryStore.set({
             originalPrompt: messageContent,
             targetMode: effectiveMode === 'plan' ? 'plan' : 'build',
