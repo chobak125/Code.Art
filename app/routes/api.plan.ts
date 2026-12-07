@@ -11,7 +11,8 @@ import { LLMManager } from '~/lib/modules/llm/manager';
 import { AUTO_MODEL_ID, routeTaskToModel } from '~/lib/modules/llm/model-router';
 import {
   buildPlanGenerationPrompt,
-  parseStructuredPlanJson,
+  buildPlanRevisionPrompt,
+  parseMarkdownPlanResponse,
   type StructuredPlan,
 } from '~/lib/orchestrator/plan-protocol';
 import { withSecurity } from '~/lib/security';
@@ -22,39 +23,16 @@ const planRequestSchema = z.object({
   model: z.string().max(120).optional(),
   conversationSummary: z.string().max(12_000).optional(),
   webSearchEnabled: z.boolean().optional().default(true),
+  currentPlan: z
+    .object({
+      id: z.string().max(120),
+      title: z.string().max(200),
+      markdown: z.string().max(40_000),
+      originalPrompt: z.string().max(40_000),
+      version: z.number().int().min(1).max(100),
+    })
+    .optional(),
 });
-
-/**
- * If the AI returned a real, rich plan in Markdown/prose instead of strict JSON,
- * preserve the AI's actual words verbatim inside an editable Plan View — NEVER replace with static boilerplate!
- */
-function parseOrPreserveAiPlan(rawText: string, originalPrompt: string): StructuredPlan | null {
-  const trimmed = rawText.trim();
-
-  if (trimmed.length < 40) {
-    return null;
-  }
-
-  const parsed = parseStructuredPlanJson(trimmed, originalPrompt);
-
-  if (parsed) {
-    return parsed;
-  }
-
-  return {
-    id: `plan-${Date.now()}`,
-    title: 'پلن اجرایی پیشنهادی هوش مصنوعی',
-    summary: 'تولیدشده توسط هوش مصنوعی — می‌توانید متن زیر را مستقیماً ویرایش و سپس تأیید کنید.',
-    originalPrompt,
-    sections: [
-      {
-        id: 'ai-plan',
-        title: 'جزئیات کامل پلن',
-        content: trimmed.slice(0, 8_000),
-      },
-    ],
-  };
-}
 
 export const action = withSecurity(planAction, {
   allowedMethods: ['POST'],
@@ -65,7 +43,7 @@ async function planAction({ request, context }: ActionFunctionArgs) {
   let body: z.infer<typeof planRequestSchema>;
 
   try {
-    const raw = await readJsonBody(request, { maxBytes: 128 * 1024 });
+    const raw = await readJsonBody(request, { maxBytes: 192 * 1024 });
     const parsed = planRequestSchema.safeParse(raw);
 
     if (!parsed.success) {
@@ -78,19 +56,27 @@ async function planAction({ request, context }: ActionFunctionArgs) {
   }
 
   const env = context.cloudflare?.env as RuntimeEnv | undefined;
+  const isRevision = Boolean(body.currentPlan);
+  const baseOriginalPrompt = body.currentPlan?.originalPrompt || body.prompt;
+  const prevVersion = body.currentPlan?.version ?? 0;
 
   const webResearchContext =
-    body.webSearchEnabled !== false
+    !isRevision && body.webSearchEnabled !== false
       ? await runPreBuildWebContext(body.prompt, env as Record<string, string | undefined> | undefined)
       : undefined;
 
-  const llmPrompt = buildPlanGenerationPrompt({
-    userPrompt: body.prompt,
-    conversationSummary: body.conversationSummary,
-    webResearchContext,
-  });
+  const llmPrompt = isRevision
+    ? buildPlanRevisionPrompt({
+        currentPlan: body.currentPlan as StructuredPlan,
+        revisionFeedback: body.prompt,
+      })
+    : buildPlanGenerationPrompt({
+        userPrompt: body.prompt,
+        conversationSummary: body.conversationSummary,
+        webResearchContext,
+      });
 
-  // 1. Codex CLI (Web / VPS) — Strong/Auto Codex model, read-only sandbox
+  // 1. Codex CLI (Web / VPS) — Strong/Auto Codex model with full 180s budget for deep research + planning
   if (body.provider === 'CodexCLI') {
     const owner = await resolveWorkspaceOwner(request, env);
 
@@ -115,22 +101,23 @@ async function planAction({ request, context }: ActionFunctionArgs) {
       prompt: llmPrompt,
       model: routed.model,
       env,
-      timeoutMs: 90_000,
+      timeoutMs: 180_000,
+      retries: 1,
     });
 
-    const structured = rawText ? parseOrPreserveAiPlan(rawText, body.prompt) : null;
+    const structured = rawText ? parseMarkdownPlanResponse(rawText, baseOriginalPrompt, prevVersion) : null;
 
     if (structured) {
       return Response.json({ plan: structured, source: 'codex', modelUsed: routed.model });
     }
 
     return Response.json(
-      { error: 'پاسخی از Codex CLI برای ساخت پلن دریافت نشد. لطفاً دوباره امتحان کنید.' },
+      { error: 'پاسخ کامل پلن از مدل دریافت نشد (احتمالاً زمان تحلیل طولانی شد). لطفاً دوباره امتحان کنید.' },
       { status: 502 },
     );
   }
 
-  // 2. API Providers OR Admin-configured Site Credit Models (handled transparently by prepareGuardedLlmExecution)
+  // 2. User API Keys & Admin Site Credit Models (handled transparently by prepareGuardedLlmExecution)
   if (body.provider) {
     const manager = LLMManager.getInstance(env as any);
     const providerModels = manager.getStaticModelList().filter((m) => m.provider === body.provider);
@@ -170,22 +157,22 @@ async function planAction({ request, context }: ActionFunctionArgs) {
         env: guard.serverEnv as any,
         apiKeys: guard.apiKeys,
         providerSettings: guard.providerSettings,
-        options: { maxOutputTokens: 2_600 },
+        options: { maxOutputTokens: 4_000 },
       });
 
       const text = await result.text;
-      const structured = parseOrPreserveAiPlan(text, body.prompt);
+      const structured = parseMarkdownPlanResponse(text, baseOriginalPrompt, prevVersion);
 
       if (structured) {
         return Response.json({ plan: structured, source: 'llm', modelUsed: routed.model });
       }
     } catch (error) {
       return Response.json(
-        { error: error instanceof Error ? error.message : 'خطا در ارتباط با مدل هوش مصنوعی برای ساخت پلن.' },
+        { error: error instanceof Error ? error.message : 'خطا در ارتباط با مدل برای تولید پلن.' },
         { status: 502 },
       );
     }
   }
 
-  return Response.json({ error: 'هیچ ارائه‌دهنده هوش مصنوعی فعالی برای تولید پلن متصل نیست.' }, { status: 400 });
+  return Response.json({ error: 'هیچ ارائه‌دهنده فعالی برای تولید پلن متصل نیست.' }, { status: 400 });
 }

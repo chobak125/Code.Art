@@ -949,7 +949,10 @@ async function runServerCodexQuickCompletionOnce(input: {
 
     const timer = setTimeout(() => {
       terminateChildProcessTree(child);
-      finish(chunks.join('') || null);
+
+      // Do NOT return a tiny 1-line intermediate commentary stub on timeout
+      const joined = chunks.join('\n\n').trim();
+      finish(joined.length >= 200 ? joined : null);
     }, timeoutMs);
 
     if (child.stdin) {
@@ -982,7 +985,12 @@ async function runServerCodexQuickCompletionOnce(input: {
         }
       }
 
-      const full = chunks.join('').trim();
+      /*
+       * Codex emits brief commentary messages before tool calls and the complete final answer as the last message.
+       * Prefer the final substantial message when multiple messages were emitted.
+       */
+      const lastChunk = chunks[chunks.length - 1]?.trim() || '';
+      const full = lastChunk.length >= 160 ? lastChunk : chunks.join('\n\n').trim();
       finish(full || null);
     });
   });

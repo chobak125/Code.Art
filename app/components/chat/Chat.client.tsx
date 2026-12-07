@@ -897,9 +897,12 @@ export const ChatImpl = memo(
         return;
       }
 
-      // Lovable-style 100% AI-driven Step-by-Step Discovery (ZERO static/canned fallback questions)
+      const existingActivePlan = effectiveMode === 'plan' ? activePlanStore.get()?.plan : undefined;
+
+      // Lovable-style 100% AI-driven Step-by-Step Discovery (skipped when revising an already-open Plan!)
       if (
         !options?.skipDiscovery &&
+        !existingActivePlan &&
         (effectiveMode === 'plan' || (effectiveMode === 'build' && messages.length === 0)) &&
         uploadedFiles.length === 0 &&
         terminalContexts.length === 0 &&
@@ -968,15 +971,17 @@ export const ChatImpl = memo(
 
       pendingDiscoveryStore.set(null);
 
-      // Lovable-style PLAN MODE: generates an Editable Structured Plan View without touching any code or opening Workbench
+      // Lovable-style PLAN MODE: generates OR conversationally revises a deep Markdown Plan View without touching code
       if (effectiveMode === 'plan') {
-        activePlanStore.set(null);
+        const currentPlanForRevision = activePlanStore.get()?.plan;
         setInput('');
         removeSecureCookie(PROMPT_COOKIE_KEY);
         setFakeLoading(true);
         setBuildStage({
           phase: 'building',
-          labelFa: 'در حال تحقیق و تدوین پلن اجرایی ساختاریافته (قابل‌ویرایش)...',
+          labelFa: currentPlanForRevision
+            ? 'CodeArt در حال بازبینی و به‌روزرسانی پلن بر اساس نظر شماست...'
+            : 'CodeArt در حال تحقیق و تدوین پلن اجرایی جامع...',
         });
 
         const conversationSummary = messages
@@ -1001,17 +1006,18 @@ export const ChatImpl = memo(
                 model,
                 conversationSummary: conversationSummary || undefined,
                 webSearchEnabled: mcpSettings.webSearchEnabled,
+                currentPlan: currentPlanForRevision,
               }),
             },
-            { retries: 2 },
+            { retries: 1 },
           );
 
           const data = (await resp.json().catch(() => ({}))) as { plan?: StructuredPlan; error?: string };
 
-          if (resp.ok && data.plan && Array.isArray(data.plan.sections) && data.plan.sections.length > 0) {
+          if (resp.ok && data.plan && typeof data.plan.markdown === 'string' && data.plan.markdown.length > 100) {
             generatedPlan = data.plan;
           } else {
-            planError = data.error || 'خطا در دریافت پلن از هوش مصنوعی. لطفاً دوباره امتحان کنید.';
+            planError = data.error || 'دریافت پلن کامل ناموفق بود. لطفاً دوباره امتحان کنید.';
           }
         } catch (err) {
           planError = err instanceof Error ? err.message : 'ارتباط با سرور برای تولید پلن برقرار نشد.';

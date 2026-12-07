@@ -1,7 +1,8 @@
 import { useStore } from '@nanostores/react';
 import { motion } from 'framer-motion';
 import { atom } from 'nanostores';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { Markdown } from './Markdown';
 import type { StructuredPlan } from '~/lib/orchestrator/plan-protocol';
 
 export interface ActivePlanState {
@@ -38,14 +39,19 @@ interface PlanArtifactCardProps {
 }
 
 export function PlanArtifactCard({ plan, onApproveAndBuild, onClose }: PlanArtifactCardProps) {
-  const [draft, setDraft] = useState<StructuredPlan>(plan);
+  const [draftMarkdown, setDraftMarkdown] = useState(plan.markdown);
   const [isEditing, setIsEditing] = useState(false);
+  const [isExpanded, setIsExpanded] = useState(false);
 
-  const updateSectionContent = (sectionId: string, nextContent: string) => {
-    setDraft((prev) => ({
-      ...prev,
-      sections: prev.sections.map((s) => (s.id === sectionId ? { ...s, content: nextContent } : s)),
-    }));
+  // Sync whenever CodeArt revises the plan via conversational feedback in chat
+  useEffect(() => {
+    setDraftMarkdown(plan.markdown);
+    setIsEditing(false);
+  }, [plan.id, plan.markdown, plan.version]);
+
+  const currentPlan: StructuredPlan = {
+    ...plan,
+    markdown: draftMarkdown,
   };
 
   return (
@@ -53,83 +59,103 @@ export function PlanArtifactCard({ plan, onApproveAndBuild, onClose }: PlanArtif
       dir="rtl"
       initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.22 }}
-      className="mx-auto mb-3 w-full max-w-chat rounded-2xl border border-emerald-500/35 bg-bolt-elements-background-depth-2 p-4 shadow-2xl"
+      transition={{ duration: 0.2 }}
+      className={
+        isExpanded
+          ? 'fixed inset-4 z-50 flex flex-col rounded-2xl border border-emerald-500/40 bg-bolt-elements-background-depth-1 p-5 shadow-2xl'
+          : 'mx-auto mb-3 w-full max-w-chat rounded-2xl border border-emerald-500/35 bg-bolt-elements-background-depth-2 p-4 shadow-2xl'
+      }
     >
       {/* Header */}
       <div className="flex items-start justify-between gap-3 border-b border-bolt-elements-borderColor/70 pb-3">
         <div className="flex items-start gap-2.5 min-w-0">
           <span className="i-ph:clipboard-text-duotone mt-0.5 text-xl text-emerald-400 shrink-0" />
           <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-400">
-                پلن اجرایی (Plan View)
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-400">
+                پلن اجرایی CodeArt
               </span>
-              <span className="text-[11px] text-bolt-elements-textTertiary">قابل ویرایش پیش از شروع ساخت</span>
+              <span className="text-[11px] text-bolt-elements-textTertiary">
+                نسخه {plan.version.toLocaleString('fa-IR')}
+              </span>
             </div>
-            {isEditing ? (
-              <input
-                type="text"
-                value={draft.title}
-                onChange={(e) => setDraft((prev) => ({ ...prev, title: e.target.value }))}
-                className="mt-1.5 w-full rounded-lg border border-bolt-elements-borderColor bg-bolt-elements-background-depth-1 px-2.5 py-1 text-sm font-semibold text-bolt-elements-textPrimary focus:border-emerald-400 focus:outline-none"
-              />
-            ) : (
-              <h3 className="mt-1 text-sm font-bold text-bolt-elements-textPrimary">{draft.title}</h3>
-            )}
-            {draft.summary && (
-              <p className="mt-1 text-xs leading-relaxed text-bolt-elements-textSecondary">{draft.summary}</p>
-            )}
+            <h3 className="mt-1 text-sm font-bold text-bolt-elements-textPrimary">{plan.title}</h3>
+            <p className="mt-0.5 text-[11px] text-bolt-elements-textSecondary">
+              می‌توانید متن پلن را مستقیم ویرایش کنید یا در کادر چت پایین هر تغییری خواستید بنویسید تا CodeArt پلن را
+              بازبینی کند.
+            </p>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="بستن پلن"
-          className="rounded-lg p-1 text-bolt-elements-textTertiary hover:bg-bolt-elements-background-depth-3 hover:text-bolt-elements-textPrimary shrink-0"
-        >
-          <span className="i-ph:x text-sm" />
-        </button>
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={() => setIsExpanded((v) => !v)}
+            title={isExpanded ? 'کوچک‌نمایی' : 'نمایش تمام‌صفحه پلن'}
+            className="rounded-lg p-1.5 text-bolt-elements-textTertiary hover:bg-bolt-elements-background-depth-3 hover:text-bolt-elements-textPrimary"
+          >
+            <span className={isExpanded ? 'i-ph:arrows-in-simple text-sm' : 'i-ph:arrows-out-simple text-sm'} />
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="بستن پلن"
+            className="rounded-lg p-1.5 text-bolt-elements-textTertiary hover:bg-bolt-elements-background-depth-3 hover:text-bolt-elements-textPrimary"
+          >
+            <span className="i-ph:x text-sm" />
+          </button>
+        </div>
       </div>
 
-      {/* Structured Sections */}
-      <div className="mt-3 max-h-80 space-y-2.5 overflow-y-auto pe-1">
-        {draft.sections.map((section) => (
-          <div
-            key={section.id}
-            className="rounded-xl border border-bolt-elements-borderColor/70 bg-bolt-elements-background-depth-1/80 p-3"
-          >
-            <div className="text-xs font-semibold text-bolt-elements-textPrimary">{section.title}</div>
-            {isEditing ? (
-              <textarea
-                rows={4}
-                value={section.content}
-                onChange={(e) => updateSectionContent(section.id, e.target.value)}
-                className="mt-2 w-full rounded-lg border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 p-2 text-xs leading-relaxed text-bolt-elements-textPrimary focus:border-emerald-400 focus:outline-none"
-              />
-            ) : (
-              <div className="mt-1.5 whitespace-pre-wrap text-xs leading-relaxed text-bolt-elements-textSecondary">
-                {section.content}
-              </div>
-            )}
+      {/* Plan Document Body / Editor */}
+      <div
+        className={
+          isExpanded
+            ? 'mt-3 flex-1 overflow-y-auto rounded-xl border border-bolt-elements-borderColor/70 bg-bolt-elements-background-depth-2/60 p-4'
+            : 'mt-3 max-h-[420px] overflow-y-auto rounded-xl border border-bolt-elements-borderColor/70 bg-bolt-elements-background-depth-1/80 p-4'
+        }
+      >
+        {isEditing ? (
+          <textarea
+            value={draftMarkdown}
+            onChange={(e) => setDraftMarkdown(e.target.value)}
+            className={
+              isExpanded
+                ? 'h-full min-h-[400px] w-full resize-none bg-transparent font-sans text-xs leading-7 text-bolt-elements-textPrimary focus:outline-none'
+                : 'min-h-[340px] w-full resize-y bg-transparent font-sans text-xs leading-7 text-bolt-elements-textPrimary focus:outline-none'
+            }
+          />
+        ) : (
+          <div className="prose prose-sm prose-invert max-w-none text-xs leading-7 text-bolt-elements-textPrimary">
+            <Markdown>{draftMarkdown}</Markdown>
           </div>
-        ))}
+        )}
       </div>
 
       {/* Actions */}
       <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-bolt-elements-borderColor/70 pt-3">
         <button
           type="button"
-          onClick={() => setIsEditing((v) => !v)}
+          onClick={() => {
+            if (isEditing) {
+              // Persist manual edits into activePlanStore so conversational revisions see them too
+              const active = activePlanStore.get();
+
+              if (active) {
+                activePlanStore.set({ ...active, plan: currentPlan });
+              }
+            }
+
+            setIsEditing((v) => !v);
+          }}
           className="inline-flex items-center gap-1.5 rounded-xl border border-bolt-elements-borderColor bg-bolt-elements-background-depth-1 px-3 py-1.5 text-xs font-medium text-bolt-elements-textPrimary hover:bg-bolt-elements-background-depth-3 transition-colors"
         >
           <span className={isEditing ? 'i-ph:check text-xs text-emerald-400' : 'i-ph:pencil-simple text-xs'} />
-          <span>{isEditing ? 'ذخیره ویرایش‌ها' : 'ویرایش بخش‌های پلن'}</span>
+          <span>{isEditing ? 'ذخیره ویرایش مستقیم' : 'ویرایش مستقیم پلن'}</span>
         </button>
 
         <button
           type="button"
-          onClick={() => onApproveAndBuild(draft)}
+          onClick={() => onApproveAndBuild(currentPlan)}
           className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white shadow-md hover:bg-emerald-500 transition-colors"
         >
           <span className="i-ph:rocket-launch-duotone text-sm" />
