@@ -1,8 +1,16 @@
+export interface DiscoveryOption {
+  label: string;
+  description?: string;
+
+  /** Optional hex color palette swatches (e.g. ["#0f172a", "#10b981", "#f8fafc"]) for visual design choices */
+  swatches?: string[];
+}
+
 export interface DiscoveryQuestion {
   id: string;
   question: string;
   category?: 'product' | 'audience' | 'design' | 'architecture';
-  options: string[];
+  options: Array<string | DiscoveryOption>;
   multiSelect?: boolean;
   allowCustomText?: boolean;
 }
@@ -11,6 +19,20 @@ export interface DiscoveryPlan {
   needsClarification: boolean;
   understanding: string;
   questions: DiscoveryQuestion[];
+}
+
+export function normalizeDiscoveryOption(option: string | DiscoveryOption): DiscoveryOption {
+  if (typeof option === 'string') {
+    return { label: option };
+  }
+
+  return {
+    label: option.label,
+    description: option.description,
+    swatches: Array.isArray(option.swatches)
+      ? option.swatches.filter((c) => /^#[0-9a-fA-F]{3,8}$/.test(c)).slice(0, 5)
+      : undefined,
+  };
 }
 
 /**
@@ -30,7 +52,7 @@ export function shouldAskDiscoveryQuestions(prompt: string, mode: 'build' | 'pla
     return false;
   }
 
-  if (clean.startsWith('[APPROVED IMPLEMENTATION PLAN') || clean.startsWith('[CODEART SILENT AUTO-HEAL')) {
+  if (clean.startsWith('[APPROVED') || clean.startsWith('[CODEART SILENT AUTO-HEAL')) {
     return false;
   }
 

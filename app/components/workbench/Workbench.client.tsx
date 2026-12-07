@@ -13,6 +13,7 @@ import type { ElementInfo } from './Inspector';
 import { ProjectDatabaseModal } from './ProjectDatabaseModal';
 import { DEFAULT_TERMINAL_SIZE, TerminalTabs } from './terminal/TerminalTabs';
 
+import { activePlanStore } from '~/components/chat/PlanArtifactCard';
 import { ExportChatButton } from '~/components/chat/chatExportAndImport/ExportChatButton';
 import {
   type OnChangeCallback as OnEditorChange,
@@ -22,6 +23,7 @@ import { IconButton } from '~/components/ui/IconButton';
 import { Slider, type SliderOptions } from '~/components/ui/Slider';
 import useViewport from '~/lib/hooks';
 import { runtimeStatusStore } from '~/lib/runtime/docker-workspace-client';
+import { activityTimelineStore } from '~/lib/stores/activityTimeline';
 import { chatStore } from '~/lib/stores/chat';
 import { usePreviewStore } from '~/lib/stores/previews';
 import { projectDbStore } from '~/lib/stores/projectDb';
@@ -35,6 +37,13 @@ import { debounce } from '~/utils/debounce';
 // Lazy load heavy components for better initial load performance
 const DiffView = lazy(() => import('./DiffView').then((m) => ({ default: m.DiffView })));
 const Preview = lazy(() => import('./Preview').then((m) => ({ default: m.Preview })));
+
+const ActivityDetailsPanel = lazy(() =>
+  import('./ActivityDetailsPanel').then((m) => ({ default: m.ActivityDetailsPanel })),
+);
+const PlanWorkbenchView = lazy(() =>
+  import('~/components/chat/PlanArtifactCard').then((m) => ({ default: m.PlanWorkbenchView })),
+);
 import { cubicEasingFn } from '~/utils/easings';
 import { getLanguageFromFilename } from '~/utils/getLanguageFromExtension';
 import { renderLogger } from '~/utils/logger';
@@ -326,6 +335,8 @@ export const Workbench = memo(
     const streaming = useStore(streamingState);
     const runtimeStatus = useStore(runtimeStatusStore);
     const projectDbStatus = useStore(projectDbStore);
+    const activePlan = useStore(activePlanStore);
+    const activityTimeline = useStore(activityTimelineStore);
     const [isSyncing, setIsSyncing] = useState(false);
     const [runtimeBusy, setRuntimeBusy] = useState(false);
     const [dbModalOpen, setDbModalOpen] = useState(false);
@@ -464,6 +475,36 @@ export const Workbench = memo(
                     }}
                   />
                   <Slider selected={selectedView} options={sliderOptions} setSelected={setSelectedView} />
+                  {activePlan && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedView('plan')}
+                      className={classNames(
+                        'ms-1.5 inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium transition-colors',
+                        selectedView === 'plan'
+                          ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                          : 'bg-bolt-elements-background-depth-1 text-bolt-elements-textSecondary hover:text-bolt-elements-textPrimary border border-transparent',
+                      )}
+                    >
+                      <span className="i-ph:clipboard-text text-sm" />
+                      <span>پلن</span>
+                    </button>
+                  )}
+                  {activityTimeline.entries.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedView('details')}
+                      className={classNames(
+                        'ms-1 inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium transition-colors',
+                        selectedView === 'details'
+                          ? 'bg-accent-500/20 text-accent-300 border border-accent-500/40'
+                          : 'bg-bolt-elements-background-depth-1 text-bolt-elements-textSecondary hover:text-bolt-elements-textPrimary border border-transparent',
+                      )}
+                    >
+                      <span className="i-ph:list-bullets text-sm" />
+                      <span>جزئیات</span>
+                    </button>
+                  )}
                   {runtimeStatus?.mode === 'docker' && (
                     <Popover.Root>
                       <Popover.Trigger asChild>
@@ -662,6 +703,32 @@ export const Workbench = memo(
                             }
                           >
                             <Preview selectedElement={selectedElement} setSelectedElement={setSelectedElement} />
+                          </Suspense>
+                        </View>
+                      ) : null}
+                      {selectedView === 'plan' ? (
+                        <View initial={{ x: '0%' }} animate={{ x: '0%' }}>
+                          <Suspense
+                            fallback={
+                              <div className="flex items-center justify-center h-full">
+                                <div className="i-ph:spinner animate-spin text-2xl text-bolt-elements-textTertiary" />
+                              </div>
+                            }
+                          >
+                            <PlanWorkbenchView />
+                          </Suspense>
+                        </View>
+                      ) : null}
+                      {selectedView === 'details' ? (
+                        <View initial={{ x: '0%' }} animate={{ x: '0%' }}>
+                          <Suspense
+                            fallback={
+                              <div className="flex items-center justify-center h-full">
+                                <div className="i-ph:spinner animate-spin text-2xl text-bolt-elements-textTertiary" />
+                              </div>
+                            }
+                          >
+                            <ActivityDetailsPanel />
                           </Suspense>
                         </View>
                       ) : null}

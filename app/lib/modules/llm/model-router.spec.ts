@@ -74,5 +74,21 @@ describe('model-router', () => {
         existingFileCount: 12,
       }),
     ).toBe('database-schema');
+
+    expect(
+      inferTaskKindFromPrompt({
+        prompt: 'قیمت‌ها رو زنده کن',
+        chatMode: 'build',
+        existingFileCount: 12,
+      }),
+    ).toBe('complex-feature');
+
+    expect(
+      inferTaskKindFromPrompt({
+        prompt: 'تقویم رزرو و فیلتر شعبه رو اضافه کن',
+        chatMode: 'build',
+        existingFileCount: 12,
+      }),
+    ).toBe('complex-feature');
   });
 });

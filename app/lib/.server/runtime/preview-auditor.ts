@@ -17,6 +17,11 @@ export interface PreviewAuditResult {
     passedControls: number;
     failedControls: string[];
   };
+  screenshots?: Array<{
+    viewport: 'desktop' | 'mobile';
+    label: string;
+    dataUrl: string;
+  }>;
   summary: string;
 }
 
@@ -251,10 +256,50 @@ export async function auditPreviewUrl(url: string, options?: { timeoutMs?: numbe
     await sendCdp('Page.enable');
     await sendCdp('Runtime.enable');
     await sendCdp('Network.enable');
+    await sendCdp('Emulation.setDeviceMetricsOverride', {
+      width: 1280,
+      height: 800,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
     await sendCdp('Page.navigate', { url });
 
     // Wait for Vite ESM hydration and React mount
     await new Promise((r) => setTimeout(r, 2_400));
+
+    const screenshots: Array<{ viewport: 'desktop' | 'mobile'; label: string; dataUrl: string }> = [];
+
+    try {
+      const desktopShot = await sendCdp('Page.captureScreenshot', { format: 'jpeg', quality: 65 });
+
+      if (typeof desktopShot?.data === 'string' && desktopShot.data.length > 100) {
+        screenshots.push({
+          viewport: 'desktop',
+          label: 'preview-desktop.jpg',
+          dataUrl: `data:image/jpeg;base64,${desktopShot.data}`,
+        });
+      }
+
+      await sendCdp('Emulation.setDeviceMetricsOverride', {
+        width: 390,
+        height: 844,
+        deviceScaleFactor: 2,
+        mobile: true,
+      });
+      await new Promise((r) => setTimeout(r, 450));
+
+      const mobileShot = await sendCdp('Page.captureScreenshot', { format: 'jpeg', quality: 65 });
+
+      if (typeof mobileShot?.data === 'string' && mobileShot.data.length > 100) {
+        screenshots.push({
+          viewport: 'mobile',
+          label: 'preview-mobile.jpg',
+          dataUrl: `data:image/jpeg;base64,${mobileShot.data}`,
+        });
+      }
+    } catch {
+      /* screenshot capture is best-effort */
+    }
 
     const evalRes = await sendCdp('Runtime.evaluate', {
       returnByValue: true,
@@ -342,6 +387,7 @@ export async function auditPreviewUrl(url: string, options?: { timeoutMs?: numbe
         passedControls: Math.max(0, (Number(probe.testedCount) || 0) - failedControls.length),
         failedControls,
       },
+      screenshots: screenshots.length > 0 ? screenshots : undefined,
       summary: passed
         ? `پیش‌نمایش در مرورگر واقعی تأیید شد (${probe.rootTextLength} کاراکتر رندرشده، بدون خطای کنسول).`
         : [

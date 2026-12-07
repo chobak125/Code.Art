@@ -1,5 +1,6 @@
 import { atom } from 'nanostores';
 import { formatStaticAuditForAutoHeal, runStaticCodeAudit } from '~/lib/quality/static-code-audit';
+import { upsertActivityEntry } from '~/lib/stores/activityTimeline';
 import {
   CODEART_SHADCN_STARTER_NAME,
   detectIsPersianPrompt,
@@ -161,12 +162,28 @@ export async function runUnifiedPostBuildAudit(input: {
             consoleErrors?: string[];
             failedAssets?: string[];
             interactiveCheck?: { failedControls?: string[] };
+            screenshots?: Array<{ viewport: 'desktop' | 'mobile'; label: string; dataUrl: string }>;
           };
         };
 
         if (data.ok && data.audit) {
           browserPassed = data.audit.passed;
           browserSummary = data.audit.summary;
+
+          // Push real headless browser screenshots into the Lovable-style Details Timeline
+          if (Array.isArray(data.audit.screenshots)) {
+            for (const shot of data.audit.screenshots) {
+              upsertActivityEntry({
+                id: `screenshot-${shot.viewport}-${Date.now()}`,
+                kind: 'screenshot',
+                status: 'complete',
+                title: shot.viewport === 'mobile' ? 'بررسی بصری پیش‌نمایش موبایل' : 'بررسی بصری پیش‌نمایش دسکتاپ',
+                screenshotDataUrl: shot.dataUrl,
+                screenshotLabel: shot.label,
+                viewport: shot.viewport,
+              });
+            }
+          }
 
           if (!data.audit.passed) {
             const parts: string[] = [`Browser Preview Audit Failed: ${data.audit.summary}`];

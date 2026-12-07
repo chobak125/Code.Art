@@ -2,7 +2,7 @@ import { useStore } from '@nanostores/react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { atom } from 'nanostores';
 import { useState } from 'react';
-import type { DiscoveryPlan } from '~/lib/orchestrator/smart-discovery';
+import { normalizeDiscoveryOption, type DiscoveryPlan } from '~/lib/orchestrator/smart-discovery';
 
 export interface PendingDiscoveryState {
   originalPrompt: string;
@@ -195,29 +195,50 @@ export function DiscoveryCard({
             )}
           </div>
 
-          <div className="grid grid-cols-1 gap-1.5">
-            {currentQuestion.options.map((opt) => {
-              const active = chosen.includes(opt);
+          <div className="grid grid-cols-1 gap-2">
+            {currentQuestion.options.map((rawOpt) => {
+              const opt = normalizeDiscoveryOption(rawOpt);
+              const active = chosen.includes(opt.label);
 
               return (
                 <button
-                  key={opt}
+                  key={opt.label}
                   type="button"
-                  onClick={() => handleOptionClick(opt)}
+                  onClick={() => handleOptionClick(opt.label)}
                   className={
                     active
-                      ? 'flex items-center justify-between gap-2 rounded-xl border border-bolt-elements-item-contentAccent bg-bolt-elements-item-backgroundAccent px-3.5 py-2.5 text-start text-xs font-medium text-bolt-elements-item-contentAccent transition-all'
-                      : 'flex items-center justify-between gap-2 rounded-xl border border-bolt-elements-borderColor bg-bolt-elements-background-depth-1 px-3.5 py-2.5 text-start text-xs text-bolt-elements-textPrimary hover:border-bolt-elements-item-contentAccent/60 hover:bg-bolt-elements-background-depth-3/50 transition-all'
+                      ? 'flex items-center justify-between gap-3 rounded-xl border border-bolt-elements-item-contentAccent bg-bolt-elements-item-backgroundAccent px-3.5 py-2.5 text-start text-xs font-medium text-bolt-elements-item-contentAccent transition-all'
+                      : 'flex items-center justify-between gap-3 rounded-xl border border-bolt-elements-borderColor bg-bolt-elements-background-depth-1 px-3.5 py-2.5 text-start text-xs text-bolt-elements-textPrimary hover:border-bolt-elements-item-contentAccent/60 hover:bg-bolt-elements-background-depth-3/50 transition-all'
                   }
                 >
-                  <span>{opt}</span>
-                  <span
-                    className={
-                      active
-                        ? 'i-ph:check-circle-fill text-base text-bolt-elements-item-contentAccent shrink-0'
-                        : 'i-ph:circle text-base text-bolt-elements-textTertiary/60 shrink-0'
-                    }
-                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="font-medium">{opt.label}</div>
+                    {opt.description && (
+                      <div className="mt-0.5 text-[11px] font-normal text-bolt-elements-textSecondary">
+                        {opt.description}
+                      </div>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {opt.swatches && opt.swatches.length > 0 && (
+                      <div className="flex items-center -space-x-1 rtl:space-x-reverse" title="پالت رنگی پیشنهادی">
+                        {opt.swatches.map((hex, sIdx) => (
+                          <span
+                            key={`${hex}-${sIdx}`}
+                            className="h-4 w-4 rounded-full border border-white/25 shadow-sm"
+                            style={{ backgroundColor: hex }}
+                          />
+                        ))}
+                      </div>
+                    )}
+                    <span
+                      className={
+                        active
+                          ? 'i-ph:check-circle-fill text-base text-bolt-elements-item-contentAccent shrink-0'
+                          : 'i-ph:circle text-base text-bolt-elements-textTertiary/60 shrink-0'
+                      }
+                    />
+                  </div>
                 </button>
               );
             })}

@@ -10,6 +10,7 @@ import { LLMManager } from '~/lib/modules/llm/manager';
 import { AUTO_MODEL_ID, routeTaskToModel } from '~/lib/modules/llm/model-router';
 import {
   shouldAskDiscoveryQuestions,
+  type DiscoveryOption,
   type DiscoveryPlan,
   type DiscoveryQuestion,
 } from '~/lib/orchestrator/smart-discovery';
@@ -62,9 +63,36 @@ function parseDynamicDiscoveryJson(raw: string): DiscoveryPlan | null {
             : undefined,
         question: q.question.trim().slice(0, 180),
         options: q.options
-          .filter((o): o is string => typeof o === 'string' && o.trim().length > 0)
-          .slice(0, 4)
-          .map((o) => o.trim().slice(0, 100)),
+          .map((o): string | DiscoveryOption | null => {
+            if (typeof o === 'string' && o.trim().length > 0) {
+              return o.trim().slice(0, 100);
+            }
+
+            if (o && typeof o === 'object' && typeof (o as any).label === 'string' && (o as any).label.trim()) {
+              const rawSwatches = Array.isArray((o as any).swatches)
+                ? ((o as any).swatches as unknown[]).filter(
+                    (c): c is string => typeof c === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(c),
+                  )
+                : undefined;
+
+              return {
+                label: String((o as any).label)
+                  .trim()
+                  .slice(0, 100),
+                description:
+                  typeof (o as any).description === 'string'
+                    ? String((o as any).description)
+                        .trim()
+                        .slice(0, 140)
+                    : undefined,
+                swatches: rawSwatches && rawSwatches.length > 0 ? rawSwatches.slice(0, 4) : undefined,
+              };
+            }
+
+            return null;
+          })
+          .filter((o): o is string | DiscoveryOption => o !== null)
+          .slice(0, 4),
         multiSelect: Boolean(q.multiSelect),
         allowCustomText: true,
       }))
@@ -86,14 +114,18 @@ function parseDynamicDiscoveryJson(raw: string): DiscoveryPlan | null {
 
 function buildClarifyLlmPrompt(userPrompt: string): string {
   return [
-    'You are a senior product & software architect (operating like Lovable Plan Mode).',
-    'Carefully analyze the user request below and decide whether there are genuine ambiguities or high-impact product/design/architecture decisions that MUST be clarified before designing or building.',
-    '- If the prompt is already crystal clear and specific, return `{ "needsClarification": false, "understanding": "", "questions": [] }`.',
-    '- If there ARE genuine ambiguities, generate ONLY the 1 to 4 highest-impact questions tailored 100% specifically to THIS exact request (never generic template questions!).',
-    '- Tailor each question and its clickable options directly to the domain, workflows, edge cases, design direction, or technical tradeoffs of this exact request. Use `multiSelect: true` when multiple choices make sense.',
+    'You are CodeArt Senior Product & Design Architect (operating like Lovable Plan Mode).',
+    'Carefully analyze the user request below and decide whether there are genuine ambiguities or high-impact product, visual design, or architecture decisions that should be clarified before planning or building.',
+    '',
+    'CRITICAL RULES:',
+    '- NEVER ask obvious questions about the app language or target country/region! Infer it automatically from the prompt language (if the prompt is in Persian, assume Persian UI / Jalali / Toman / Iran market by default unless the user mentions another market; if English, assume English).',
+    '- If the prompt is already completely clear and specific, return `{ "needsClarification": false, "understanding": "", "questions": [] }`.',
+    '- If clarification IS valuable, generate 2 to 4 sharp, non-obvious questions tailored 100% specifically to THIS exact product (workflows, business rules, visual direction, data/integrations).',
+    '- INCLUDE a visual design & palette question (`category: "design"`) where each option is an object `{ "label": "نام سبک بصری", "description": "حس و چیدمان پیشنهادی", "swatches": ["#bgHex", "#primaryHex", "#accentHex"] }` with 3 real harmonious hex colors so the user sees actual color palettes!',
+    '- Use `multiSelect: true` when selecting multiple features/modules makes sense.',
     '- Write all text in natural Persian (unless the user wrote in English).',
     '- Return ONLY valid JSON matching:',
-    '{ "needsClarification": true | false, "understanding": "1-2 sentence summary of the user goal", "questions": [ { "id": "q1", "category": "product" | "audience" | "design" | "architecture", "question": "sharp domain-specific question", "multiSelect": false, "options": ["tailored option 1", "tailored option 2", "tailored option 3"] } ] }',
+    '{ "needsClarification": true | false, "understanding": "1-2 sentence summary", "questions": [ { "id": "q1", "category": "product" | "audience" | "design" | "architecture", "question": "sharp domain-specific question", "multiSelect": false, "options": ["option text" | { "label": "Style Name", "description": "short vibe", "swatches": ["#111827", "#10b981", "#f8fafc"] }] } ] }',
     '',
     `<user_request>\n${userPrompt.trim()}\n</user_request>`,
   ].join('\n');

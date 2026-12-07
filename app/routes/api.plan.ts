@@ -102,7 +102,7 @@ async function planAction({ request, context }: ActionFunctionArgs) {
       model: routed.model,
       env,
       timeoutMs: 180_000,
-      retries: 1,
+      retries: 0,
     });
 
     const structured = rawText ? parseMarkdownPlanResponse(rawText, baseOriginalPrompt, prevVersion) : null;

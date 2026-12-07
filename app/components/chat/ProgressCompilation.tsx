@@ -1,5 +1,6 @@
 import { AnimatePresence, motion } from 'framer-motion';
 import React, { useState } from 'react';
+import { workbenchStore } from '~/lib/stores/workbench';
 import type { ProgressAnnotation } from '~/types/context';
 import { classNames } from '~/utils/classNames';
 import { cubicEasingFn } from '~/utils/easings';
@@ -51,24 +52,40 @@ export default function ProgressCompilation({ data }: { data?: ProgressAnnotatio
           'shadow-md rounded-xl relative w-full max-w-chat mx-auto z-prompt mb-2 overflow-hidden',
         )}
       >
-        <button
-          type="button"
-          onClick={() => setExpanded((v) => !v)}
-          className="flex w-full items-center justify-between gap-2 px-3 py-2 text-xs font-medium text-bolt-elements-textPrimary hover:bg-bolt-elements-background-depth-3/60 transition-colors"
-        >
-          <div className="flex items-center gap-2 min-w-0">
+        <div className="flex w-full items-center justify-between gap-2 px-3 py-2 text-xs font-medium text-bolt-elements-textPrimary hover:bg-bolt-elements-background-depth-3/60 transition-colors">
+          <button
+            type="button"
+            onClick={() => setExpanded((v) => !v)}
+            className="flex flex-1 items-center gap-2 min-w-0 text-start"
+          >
             {inProgressCount > 0 ? (
               <span className="i-svg-spinners:90-ring-with-bg text-sm text-bolt-elements-item-contentAccent shrink-0" />
             ) : (
               <span className="i-ph:check-circle-fill text-sm text-emerald-500 shrink-0" />
             )}
             <span className="truncate">{activeSummary}</span>
+          </button>
+          <div className="flex items-center gap-2 text-[11px] text-bolt-elements-textSecondary shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                workbenchStore.showWorkbench.set(true);
+                workbenchStore.selectWorkbenchView('details', { userInitiated: true });
+              }}
+              className="rounded-md border border-bolt-elements-borderColor bg-bolt-elements-background-depth-1 px-2 py-0.5 text-[11px] font-medium text-bolt-elements-item-contentAccent hover:bg-bolt-elements-item-backgroundAccent transition-colors"
+            >
+              جزئیات کامل
+            </button>
+            <button
+              type="button"
+              onClick={() => setExpanded((v) => !v)}
+              aria-label={expanded ? 'بستن جزئیات' : 'مشاهده جزئیات'}
+              className="p-0.5"
+            >
+              <span className={expanded ? 'i-ph:caret-up-bold' : 'i-ph:caret-down-bold'} />
+            </button>
           </div>
-          <div className="flex items-center gap-1.5 text-[11px] text-bolt-elements-textSecondary shrink-0">
-            <span>{expanded ? 'بستن جزئیات' : 'مشاهده جزئیات'}</span>
-            <span className={expanded ? 'i-ph:caret-up-bold' : 'i-ph:caret-down-bold'} />
-          </div>
-        </button>
+        </div>
 
         <AnimatePresence initial={false}>
           {expanded && (

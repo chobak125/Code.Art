@@ -50,6 +50,11 @@ import { createMessage, getMessageParts, getMessageText, getToolName } from '~/l
 import { chatId } from '~/lib/persistence/useChatHistory';
 import type { PluginManifest } from '~/lib/plugins/schema';
 import { compileRulesAndSkillsPrompt } from '~/lib/rules-skills/types';
+import {
+  finishActivityTimelineTurn,
+  startActivityTimelineTurn,
+  upsertActivityEntry,
+} from '~/lib/stores/activityTimeline';
 import { authStore, getApiBaseUrl, getClientHeaders, refreshAuthSession } from '~/lib/stores/auth';
 import { chatStore } from '~/lib/stores/chat';
 import { logStore } from '~/lib/stores/logs';
@@ -453,6 +458,25 @@ export const ChatImpl = memo(
             ...previous.filter((annotation) => annotation.label !== data.label),
             data as ProgressAnnotation,
           ]);
+
+          const labelLower = data.label.toLowerCase();
+
+          const kind =
+            labelLower.includes('think') || labelLower.includes('plan') || labelLower.includes('analyz')
+              ? 'thought'
+              : labelLower.includes('read') || labelLower.includes('inspect')
+                ? 'read'
+                : labelLower.includes('cmd') || labelLower.includes('shell') || labelLower.includes('command')
+                  ? 'command'
+                  : 'narration';
+
+          upsertActivityEntry({
+            id: `api-progress-${data.label}`,
+            kind,
+            status: data.status === 'complete' ? 'complete' : 'in-progress',
+            title: data.message || data.label,
+            detail: data.detail,
+          });
         }
       },
 
@@ -464,11 +488,13 @@ export const ChatImpl = memo(
       sendAutomaticallyWhen: shouldContinueAfterToolResults,
       onError: (e) => {
         setFakeLoading(false);
+        finishActivityTimelineTurn();
         void refreshAuthSession(true);
         handleError(e, 'chat');
       },
       onFinish: ({ message }) => {
         setProgressAnnotations([]);
+        finishActivityTimelineTurn();
 
         const userMessages = messagesRef.current.filter((item) => item.role === 'user');
 
@@ -1009,7 +1035,7 @@ export const ChatImpl = memo(
                 currentPlan: currentPlanForRevision,
               }),
             },
-            { retries: 1 },
+            { retries: 0 },
           );
 
           const data = (await resp.json().catch(() => ({}))) as { plan?: StructuredPlan; error?: string };
@@ -1038,11 +1064,16 @@ export const ChatImpl = memo(
           onApproveAndBuild: (approvedPlan) => {
             setChatMode('build');
             setAgentMode(true);
+            workbenchStore.selectWorkbenchView('code', { userInitiated: false });
 
             const buildBrief = serializeApprovedPlanToBuildPrompt(approvedPlan);
             void sendMessage(_event, buildBrief, { skipDiscovery: true, forceMode: 'build' });
           },
         });
+
+        // Open the clean full-width Plan View inside the big left Workbench pane (just like Lovable)
+        workbenchStore.showWorkbench.set(true);
+        workbenchStore.selectWorkbenchView('plan', { userInitiated: true });
 
         return;
       }
@@ -1089,6 +1120,28 @@ export const ChatImpl = memo(
           diffPreview?: string;
           detail?: string;
         }) => {
+          // Mirror every step into the Lovable-style Details (Timeline / Changes) store
+          upsertActivityEntry({
+            id: progress.label,
+            kind:
+              progress.kind === 'thinking'
+                ? 'thought'
+                : progress.kind === 'read'
+                  ? 'read'
+                  : progress.kind === 'edit'
+                    ? 'edit'
+                    : progress.kind === 'audit'
+                      ? 'audit'
+                      : 'command',
+            status: progress.status,
+            title: progress.message,
+            detail: progress.detail,
+            filePath: progress.filePath,
+            addedLines: progress.addedLines,
+            removedLines: progress.removedLines,
+            diffPreview: progress.diffPreview,
+          });
+
           setProgressAnnotations((previous) => {
             const existingIdx = previous.findIndex((a) => a.label === progress.label);
             const nextOrder = existingIdx >= 0 ? previous[existingIdx].order : previous.length + 1;
@@ -1146,6 +1199,7 @@ export const ChatImpl = memo(
           const abortController = new AbortController();
           codexAbortRef.current = abortController;
           setProgressAnnotations([]);
+          startActivityTimelineTurn();
           setFakeLoading(true);
           setInput('');
           removeSecureCookie(PROMPT_COOKIE_KEY);
@@ -1203,6 +1257,22 @@ export const ChatImpl = memo(
               signal: abortController.signal,
               onProgress: pushCodexProgress,
               onChunk: (fullText) => {
+                // Record intermediate narration sentences into Details Timeline
+                const lastParagraph = fullText
+                  .trim()
+                  .split(/\n{2,}/)
+                  .slice(-1)[0]
+                  ?.trim();
+
+                if (lastParagraph && lastParagraph.length >= 25 && lastParagraph.length <= 260) {
+                  upsertActivityEntry({
+                    id: `narration-${lastParagraph.slice(0, 32)}`,
+                    kind: 'narration',
+                    status: 'complete',
+                    title: lastParagraph,
+                  });
+                }
+
                 setMessages(
                   baseMessages.map((m) =>
                     m.id === assistantMsgId
@@ -1292,6 +1362,7 @@ export const ChatImpl = memo(
             );
           } finally {
             codexAbortRef.current = null;
+            finishActivityTimelineTurn();
             setFakeLoading(false);
           }
 
@@ -1341,6 +1412,8 @@ export const ChatImpl = memo(
 
         const abortController = new AbortController();
         codexAbortRef.current = abortController;
+        setProgressAnnotations([]);
+        startActivityTimelineTurn();
         setFakeLoading(true);
         setInput('');
         removeSecureCookie(PROMPT_COOKIE_KEY);
@@ -1421,6 +1494,21 @@ export const ChatImpl = memo(
             signal: abortController.signal,
             onProgress: pushCodexProgress,
             onChunk: (fullText) => {
+              const lastParagraph = fullText
+                .trim()
+                .split(/\n{2,}/)
+                .slice(-1)[0]
+                ?.trim();
+
+              if (lastParagraph && lastParagraph.length >= 25 && lastParagraph.length <= 260) {
+                upsertActivityEntry({
+                  id: `narration-${lastParagraph.slice(0, 32)}`,
+                  kind: 'narration',
+                  status: 'complete',
+                  title: lastParagraph,
+                });
+              }
+
               setMessages(
                 baseMessages.map((m) =>
                   m.id === assistantMsgId
@@ -1476,6 +1564,7 @@ export const ChatImpl = memo(
           );
         } finally {
           codexAbortRef.current = null;
+          finishActivityTimelineTurn();
           setFakeLoading(false);
           setProgressAnnotations([]);
         }
@@ -1502,6 +1591,7 @@ export const ChatImpl = memo(
       }
 
       runAnimation();
+      startActivityTimelineTurn();
 
       if (!chatStarted) {
         setFakeLoading(true);

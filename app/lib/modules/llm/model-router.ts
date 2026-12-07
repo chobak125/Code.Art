@@ -125,16 +125,26 @@ export function inferTaskKindFromPrompt(input: {
     return 'greenfield-build';
   }
 
-  if (/(?:دیتابیس|پایگاه داده|جدول|پستگرس|احراز هویت|لاگین|database|schema|postgres|supabase|auth)/i.test(prompt)) {
+  if (
+    /(?:دیتابیس|پایگاه داده|جدول|پستگرس|احراز هویت|لاگین|ورود|ثبت[\u200c\s]?نام|database|schema|postgres|supabase|auth)/i.test(
+      prompt,
+    )
+  ) {
     return 'database-schema';
   }
 
-  const isSmallUiTweak =
-    prompt.length < 140 &&
-    /(?:رنگ|فونت|متن|عنوان|تایتل|حاشیه|فاصله|اندازه|تغییر نام|color|font|rename|padding|margin|copy|text|label)/i.test(
+  // Short prompts that still require real engineering/logic (API wiring, state, charts, booking, payments, animations)
+  const hasComplexEngineeringIntent =
+    /(?:صفحه جدید|قابلیت جدید|نمودار|چارت|api|دیتابیس|داشبورد|زنده کن|متصل کن|واچ[\u200c\s]?لیست|رزرو|نوبت|تقویم|پرداخت|سبد خرید|انیمیشن|فیلتر|جستجو|بک[\u200c\s]?اند|ریسپانسیو|new page|chart|dashboard|live|fetch|integrate|booking|calendar|payment|animation|filter|search|backend|refactor)/i.test(
       prompt,
-    ) &&
-    !/(?:صفحه جدید|قابلیت جدید|نمودار|api|دیتابیس|داشبورد|new page|chart|dashboard)/i.test(prompt);
+    );
+
+  const isSmallUiTweak =
+    prompt.length < 130 &&
+    !hasComplexEngineeringIntent &&
+    /(?:رنگ|فونت|متن|عنوان|تایتل|حاشیه|فاصله|اندازه|تغییر نام|آیکون|کپی|color|font|rename|padding|margin|copy|text|label|icon|typo)/i.test(
+      prompt,
+    );
 
   return isSmallUiTweak ? 'quick-edit' : 'complex-feature';
 }
