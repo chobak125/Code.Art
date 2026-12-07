@@ -6,6 +6,7 @@ import React, { lazy, Suspense, type RefCallback, useEffect, useState } from 're
 import { ClientOnly } from 'remix-utils/client-only';
 import { getApiKeysFromCookies } from './APIKeyManager';
 import styles from './BaseChat.module.scss';
+import { BuildStageIndicator } from './BuildStageIndicator';
 import ChatAlert from './ChatAlert';
 import { ChatBox } from './ChatBox';
 import GitCloneButton from './GitCloneButton';
@@ -13,6 +14,7 @@ import LlmErrorAlert from './LLMApiAlert';
 import type { DisplayMessage } from './Messages.client';
 import ProgressCompilation from './ProgressCompilation';
 import StarterTemplates from './StarterTemplates';
+import { SuggestionChips } from './SuggestionChips';
 import { SupabaseChatAlert } from './SupabaseAlert';
 import { ToolApprovalTray } from './ToolApprovalTray';
 import { loadTranscript, transcriptModule } from './load-transcript';
@@ -31,6 +33,7 @@ const LazyWorkbench = lazy(() =>
   import('~/components/workbench/Workbench.client').then((m) => ({ default: m.Workbench })),
 );
 import { StickToBottom, useStickToBottomContext } from '~/lib/hooks';
+import { useNextStepSuggestions } from '~/lib/hooks/useNextStepSuggestions';
 import type { ModelInfo } from '~/lib/modules/llm/types';
 import { expoUrlAtom } from '~/lib/stores/qrCodeStore';
 import { workbenchStore } from '~/lib/stores/workbench';
@@ -178,6 +181,19 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
     );
 
     const [qrModalOpen, setQrModalOpen] = useState(false);
+
+    const {
+      suggestions: nextStepSuggestions,
+      loading: nextStepSuggestionsLoading,
+      clearSuggestions: clearNextStepSuggestions,
+    } = useNextStepSuggestions({
+      messages: (messages ?? []) as any,
+      isStreaming: Boolean(isStreaming),
+      chatStarted: Boolean(chatStarted),
+      model,
+      providerName: provider?.name,
+    });
+
     const { component: Transcript, failed: transcriptError } = useStore(transcriptModule);
 
     useEffect(() => {
@@ -515,6 +531,20 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                   {llmErrorAlert && <LlmErrorAlert alert={llmErrorAlert} clearAlert={() => clearLlmErrorAlert?.()} />}
                 </div>
                 <ToolApprovalTray messages={messages} addToolOutput={addToolOutput} />
+                <BuildStageIndicator />
+                {chatStarted && !isStreaming && (
+                  <SuggestionChips
+                    suggestions={nextStepSuggestions}
+                    loading={nextStepSuggestionsLoading}
+                    onSelectPrompt={(promptText) => {
+                      handleInputChange?.({
+                        target: { value: promptText },
+                      } as React.ChangeEvent<HTMLTextAreaElement>);
+                      clearNextStepSuggestions();
+                      setTimeout(() => textareaRef?.current?.focus(), 20);
+                    }}
+                  />
+                )}
                 {incomingProgressAnnotations && <ProgressCompilation data={incomingProgressAnnotations} />}
                 <ChatBox
                   isModelSettingsCollapsed={isModelSettingsCollapsed}

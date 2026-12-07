@@ -1,6 +1,13 @@
 import { useEffect, useState, useMemo } from 'react';
 import { useSelectorMenu } from './useSelectorMenu';
 import { formatUsdCost, resolveModelUsdPricing } from '~/lib/billing/cost-format';
+import {
+  AUTO_MODEL_ID,
+  getStoredModelRouterOverrides,
+  selectLightAndStrongModels,
+  setStoredModelRouterOverrides,
+  type ModelRouterOverrides,
+} from '~/lib/modules/llm/model-router';
 import type { ModelInfo } from '~/lib/modules/llm/types';
 import { LOCAL_PROVIDERS } from '~/lib/stores/settings';
 import type { ProviderInfo } from '~/types/model';
@@ -124,6 +131,15 @@ export const ModelSelector = ({
   modelLoading,
 }: ModelSelectorProps) => {
   const [showFreeModelsOnly, setShowFreeModelsOnly] = useState(false);
+
+  const [routerOverrides, setRouterOverrides] = useState<ModelRouterOverrides>(() =>
+    getStoredModelRouterOverrides(provider?.name),
+  );
+
+  useEffect(() => {
+    setRouterOverrides(getStoredModelRouterOverrides(provider?.name));
+  }, [provider?.name]);
+
   const modelMenu = useSelectorMenu(showFreeModelsOnly);
   const providerMenu = useSelectorMenu();
 
@@ -153,11 +169,38 @@ export const ModelSelector = ({
     checkLocalProviders();
   }, [providerList, modelList]);
 
+  const providerModelsForRouting = useMemo(
+    () => [...modelList].filter((e) => e.provider === provider?.name && e.name && e.name !== AUTO_MODEL_ID),
+    [modelList, provider?.name],
+  );
+
+  const activeRouterPair = useMemo(
+    () => selectLightAndStrongModels(providerModelsForRouting, routerOverrides),
+    [providerModelsForRouting, routerOverrides],
+  );
+
   const filteredModels = useMemo(() => {
-    const baseModels = [...modelList].filter((e) => e.provider === provider?.name && e.name);
+    const providerModels = providerModelsForRouting;
+    const pair = activeRouterPair;
+
+    const autoOption: ModelInfo | null =
+      provider?.name && providerModels.length >= 2
+        ? {
+            name: AUTO_MODEL_ID,
+            label: `خودکار (هوشمند: ${pair.light ?? 'سبک'} / ${pair.strong ?? 'قوی'})`,
+            provider: provider.name,
+            maxTokenAllowed: Math.max(...providerModels.map((m) => m.maxTokenAllowed || 128000)),
+          }
+        : null;
+
+    const baseModels = autoOption ? [autoOption, ...providerModels] : providerModels;
 
     return baseModels
       .filter((model) => {
+        if (model.name === AUTO_MODEL_ID) {
+          return true;
+        }
+
         // Apply free models filter
         if (showFreeModelsOnly && !isModelLikelyFree(model, provider?.name)) {
           return false;
@@ -176,12 +219,20 @@ export const ModelSelector = ({
 
         return {
           ...model,
-          searchScore: bestScore,
+          searchScore: model.name === AUTO_MODEL_ID && !modelMenu.debouncedQuery ? 1000 : bestScore,
           searchMatches: matches,
         };
       })
       .filter((model) => model.searchMatches)
       .sort((a, b) => {
+        if (a.name === AUTO_MODEL_ID && !modelMenu.debouncedQuery) {
+          return -1;
+        }
+
+        if (b.name === AUTO_MODEL_ID && !modelMenu.debouncedQuery) {
+          return 1;
+        }
+
         // Sort by search score (highest first), then by label
         if (modelMenu.debouncedQuery) {
           return b.searchScore - a.searchScore;
@@ -189,7 +240,7 @@ export const ModelSelector = ({
 
         return a.label.localeCompare(b.label);
       });
-  }, [modelList, provider?.name, showFreeModelsOnly, modelMenu.debouncedQuery]);
+  }, [providerModelsForRouting, activeRouterPair, provider?.name, showFreeModelsOnly, modelMenu.debouncedQuery]);
 
   const filteredProviders = useMemo(() => {
     if (!providerMenu.debouncedQuery) {
@@ -695,6 +746,51 @@ export const ModelSelector = ({
           </div>
         )}
       </div>
+      {model === AUTO_MODEL_ID && provider?.name && providerModelsForRouting.length >= 2 && (
+        <div
+          dir="rtl"
+          className="flex flex-wrap items-center gap-2 rounded-lg border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2/70 px-2.5 py-1.5 text-[11px] text-bolt-elements-textSecondary"
+        >
+          <label className="flex items-center gap-1">
+            <span>مدل سبک:</span>
+            <select
+              aria-label="مدل سبک"
+              value={activeRouterPair.light || ''}
+              onChange={(e) => {
+                const next = { ...routerOverrides, lightModel: e.target.value };
+                setRouterOverrides(next);
+                setStoredModelRouterOverrides(provider.name, next);
+              }}
+              className="rounded border border-bolt-elements-borderColor bg-bolt-elements-background-depth-1 px-1.5 py-0.5 text-[11px] text-bolt-elements-textPrimary"
+            >
+              {providerModelsForRouting.map((m) => (
+                <option key={m.name} value={m.name}>
+                  {m.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="flex items-center gap-1">
+            <span>مدل قوی:</span>
+            <select
+              aria-label="مدل قوی"
+              value={activeRouterPair.strong || ''}
+              onChange={(e) => {
+                const next = { ...routerOverrides, strongModel: e.target.value };
+                setRouterOverrides(next);
+                setStoredModelRouterOverrides(provider.name, next);
+              }}
+              className="rounded border border-bolt-elements-borderColor bg-bolt-elements-background-depth-1 px-1.5 py-0.5 text-[11px] text-bolt-elements-textPrimary"
+            >
+              {providerModelsForRouting.map((m) => (
+                <option key={m.name} value={m.name}>
+                  {m.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+      )}
     </div>
   );
 };

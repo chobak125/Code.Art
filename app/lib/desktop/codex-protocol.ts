@@ -211,6 +211,9 @@ export function parseCodexDeviceAuthOutput(rawOutput: string): {
   };
 }
 
+import { getProductArchitectMandate } from '~/lib/common/prompts/product-architect';
+import { detectIsPersianPrompt } from '~/lib/templates/codeart-shadcn-starter';
+
 export interface CodexConversationTurn {
   role: string;
   text: string;
@@ -275,9 +278,24 @@ export function buildCodexOrchestratedPrompt(input: {
   conversationTurns?: CodexConversationTurn[];
   rulesAndSkillsPrompt?: string;
   existingFilePaths?: string[];
+  internalDbActive?: boolean;
+  webResearchContext?: string;
+  hasCliWebBridge?: boolean;
 }): string {
   const historyText = input.conversationTurns?.length ? formatCodexConversationContext(input.conversationTurns) : '';
   const files = input.existingFilePaths ?? [];
+  const isPersian = detectIsPersianPrompt(input.userPrompt);
+
+  const architectMandate =
+    input.chatMode === 'build'
+      ? getProductArchitectMandate({
+          isPersian,
+          dockerRuntime: true,
+          internalDbActive: input.internalDbActive ?? false,
+          webResearchContext: input.webResearchContext,
+          hasCliWebBridge: input.hasCliWebBridge ?? true,
+        })
+      : '';
 
   const modeDirective =
     input.chatMode === 'discuss'
@@ -302,6 +320,7 @@ export function buildCodexOrchestratedPrompt(input: {
 
   return [
     modeDirective,
+    architectMandate,
     input.rulesAndSkillsPrompt || '',
     historyText ? `<conversation_history>\n${historyText}\n</conversation_history>` : '',
     `<current_user_request>\n${input.userPrompt.trim()}\n</current_user_request>`,

@@ -32,6 +32,15 @@ PROVIDER_LIST.forEach((provider) => {
 
 export const STARTER_TEMPLATES: Template[] = [
   {
+    name: 'CodeArt Shadcn Starter',
+    label: 'CodeArt Lovable-Grade Starter (Vite + Tailwind + shadcn/ui + RTL)',
+    description:
+      'Offline pre-warmed Vite + React + TypeScript + Tailwind CSS + shadcn/ui + Recharts + Vazirmatn RTL starter',
+    githubRepo: 'builtin://codeart-shadcn-starter',
+    tags: ['react', 'vite', 'typescript', 'shadcn', 'tailwind', 'recharts', 'rtl', 'persian'],
+    icon: 'i-bolt:shadcn',
+  },
+  {
     name: 'Expo App',
     label: 'Expo App',
     description: 'Expo starter template for building cross-platform mobile apps',

@@ -1,0 +1,391 @@
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import net from 'node:net';
+
+export interface PreviewAuditResult {
+  passed: boolean;
+  mode: 'headless-cdp' | 'http-fallback';
+  url: string;
+  httpStatus?: number;
+  rootTextLength: number;
+  rootChildCount: number;
+  consoleErrors: string[];
+  pageErrors: string[];
+  failedAssets: string[];
+  interactiveCheck?: {
+    testedControls: number;
+    passedControls: number;
+    failedControls: string[];
+  };
+  summary: string;
+}
+
+const CHROMIUM_CANDIDATES: string[] = [
+  process.env.CODEART_CHROMIUM_PATH || '',
+  process.env.CHROME_PATH || '',
+  'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+  'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+  'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+  'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+  '/usr/bin/chromium',
+  '/usr/bin/chromium-browser',
+  '/usr/bin/google-chrome',
+  '/usr/bin/google-chrome-stable',
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+].filter(Boolean);
+
+export function findHeadlessBrowserBinary(): string | null {
+  for (const candidate of CHROMIUM_CANDIDATES) {
+    try {
+      if (fs.existsSync(candidate)) {
+        return candidate;
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+
+  return null;
+}
+
+function getFreePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.unref();
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address();
+      const port = typeof addr === 'object' && addr ? addr.port : 0;
+      server.close(() => resolve(port));
+    });
+  });
+}
+
+async function waitForCdpTarget(port: number, timeoutMs = 8_000): Promise<string> {
+  const deadline = Date.now() + timeoutMs;
+
+  while (Date.now() < deadline) {
+    try {
+      const resp = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(1_000) });
+
+      if (resp.ok) {
+        const targets = (await resp.json()) as Array<{ type?: string; webSocketDebuggerUrl?: string }>;
+        const page = targets.find((t) => t.type === 'page' && t.webSocketDebuggerUrl);
+
+        if (page?.webSocketDebuggerUrl) {
+          return page.webSocketDebuggerUrl;
+        }
+      }
+    } catch {
+      /* retry */
+    }
+
+    await new Promise((r) => setTimeout(r, 150));
+  }
+
+  throw new Error('Timed out waiting for headless browser DevTools target');
+}
+
+async function runHttpFallbackAudit(url: string): Promise<PreviewAuditResult> {
+  try {
+    const resp = await fetch(url, { signal: AbortSignal.timeout(8_000) });
+    const html = await resp.text();
+    const hasRoot = /id=["']root["']/i.test(html) || /<body[^>]*>[\s\S]{40,}<\/body>/i.test(html);
+    const passed = resp.ok && hasRoot;
+
+    return {
+      passed,
+      mode: 'http-fallback',
+      url,
+      httpStatus: resp.status,
+      rootTextLength: html.length,
+      rootChildCount: hasRoot ? 1 : 0,
+      consoleErrors: [],
+      pageErrors: passed ? [] : [`Preview returned HTTP ${resp.status} or missing root container`],
+      failedAssets: [],
+      summary: passed
+        ? 'پیش‌نمایش با بررسی HTTP سالم است (مرورگر Headless روی این محیط نصب نیست).'
+        : `پیش‌نمایش با خطای HTTP ${resp.status} یا ساختار HTML ناقص مواجه شد.`,
+    };
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+
+    return {
+      passed: false,
+      mode: 'http-fallback',
+      url,
+      rootTextLength: 0,
+      rootChildCount: 0,
+      consoleErrors: [],
+      pageErrors: [msg],
+      failedAssets: [],
+      summary: `اتصال به پیش‌نمایش ناموفق بود: ${msg}`,
+    };
+  }
+}
+
+/**
+ * Opens the live preview URL in headless Chrome/Edge/Chromium via CDP (zero extra npm dependencies),
+ * verifies rendered DOM content, captures console/page/network errors, and runs interactive smoke clicks.
+ */
+export async function auditPreviewUrl(url: string, options?: { timeoutMs?: number }): Promise<PreviewAuditResult> {
+  const browserPath = findHeadlessBrowserBinary();
+
+  if (!browserPath || typeof WebSocket === 'undefined') {
+    return runHttpFallbackAudit(url);
+  }
+
+  const timeoutMs = options?.timeoutMs ?? 12_000;
+  const debugPort = await getFreePort();
+
+  const child = spawn(
+    browserPath,
+    [
+      '--headless=new',
+      '--disable-gpu',
+      '--no-sandbox',
+      '--disable-dev-shm-usage',
+      `--remote-debugging-port=${debugPort}`,
+      'about:blank',
+    ],
+    {
+      stdio: 'ignore',
+      windowsHide: true,
+    },
+  );
+
+  const consoleErrors: string[] = [];
+  const pageErrors: string[] = [];
+  const failedAssets: string[] = [];
+
+  try {
+    const wsUrl = await waitForCdpTarget(debugPort, 7_000);
+    const ws = new WebSocket(wsUrl);
+
+    await new Promise<void>((resolve, reject) => {
+      const t = setTimeout(() => reject(new Error('CDP WebSocket open timeout')), 4_000);
+      ws.addEventListener('open', () => {
+        clearTimeout(t);
+        resolve();
+      });
+      ws.addEventListener('error', () => {
+        clearTimeout(t);
+        reject(new Error('CDP WebSocket error'));
+      });
+    });
+
+    let nextId = 1;
+
+    const pending = new Map<number, { resolve: (v: any) => void; reject: (e: Error) => void }>();
+
+    ws.addEventListener('message', (event) => {
+      let msg: any;
+
+      try {
+        msg = JSON.parse(String(event.data));
+      } catch {
+        return;
+      }
+
+      if (typeof msg.id === 'number' && pending.has(msg.id)) {
+        const entry = pending.get(msg.id)!;
+        pending.delete(msg.id);
+
+        if (msg.error) {
+          entry.reject(new Error(msg.error.message || 'CDP error'));
+        } else {
+          entry.resolve(msg.result);
+        }
+
+        return;
+      }
+
+      if (msg.method === 'Runtime.exceptionThrown') {
+        const desc =
+          msg.params?.exceptionDetails?.exception?.description ||
+          msg.params?.exceptionDetails?.text ||
+          'Uncaught runtime exception';
+        pageErrors.push(String(desc).slice(0, 400));
+      } else if (msg.method === 'Runtime.consoleAPICalled' && msg.params?.type === 'error') {
+        const text = (msg.params.args ?? [])
+          .map((a: any) => a.value ?? a.description ?? '')
+          .filter(Boolean)
+          .join(' ');
+
+        if (text) {
+          consoleErrors.push(text.slice(0, 400));
+        }
+      } else if (msg.method === 'Network.responseReceived') {
+        const status = Number(msg.params?.response?.status ?? 0);
+        const resUrl = String(msg.params?.response?.url ?? '');
+        const resType = String(msg.params?.type ?? '');
+
+        if (status >= 400 && (resType === 'Script' || resType === 'Stylesheet' || resType === 'Document')) {
+          failedAssets.push(`HTTP ${status} (${resType}): ${resUrl}`);
+        }
+      }
+    });
+
+    const sendCdp = (method: string, params: Record<string, unknown> = {}) =>
+      new Promise<any>((resolve, reject) => {
+        const id = nextId++;
+
+        const timer = setTimeout(() => {
+          pending.delete(id);
+          reject(new Error(`CDP timeout on ${method}`));
+        }, timeoutMs);
+
+        pending.set(id, {
+          resolve: (val) => {
+            clearTimeout(timer);
+            resolve(val);
+          },
+          reject: (err) => {
+            clearTimeout(timer);
+            reject(err);
+          },
+        });
+        ws.send(JSON.stringify({ id, method, params }));
+      });
+
+    await sendCdp('Page.enable');
+    await sendCdp('Runtime.enable');
+    await sendCdp('Network.enable');
+    await sendCdp('Page.navigate', { url });
+
+    // Wait for Vite ESM hydration and React mount
+    await new Promise((r) => setTimeout(r, 2_400));
+
+    const evalRes = await sendCdp('Runtime.evaluate', {
+      returnByValue: true,
+      awaitPromise: true,
+      expression: `(() => {
+        const root = document.getElementById('root') || document.body;
+        const rootText = (root?.innerText || '').trim();
+        const rootChildCount = root ? root.children.length : 0;
+
+        // Safe interactive smoke check on switches, tabs, and theme toggle buttons
+        const testedControls = [];
+        const failedControls = [];
+        const candidates = Array.from(document.querySelectorAll('[role="switch"], [role="tab"], button[aria-label*="theme" i], button[aria-label*="تم"]')).slice(0, 6);
+
+        for (const el of candidates) {
+          if (!(el instanceof HTMLElement) || el.hasAttribute('disabled')) continue;
+          const beforeAria = el.getAttribute('aria-checked') || el.getAttribute('aria-selected') || '';
+          const beforeClass = document.documentElement.className;
+          const beforeText = (document.getElementById('root')?.innerText || '').slice(0, 400);
+          try {
+            el.click();
+          } catch (err) {
+            failedControls.push('Click threw on ' + (el.innerText || el.getAttribute('aria-label') || el.tagName));
+            continue;
+          }
+          const afterAria = el.getAttribute('aria-checked') || el.getAttribute('aria-selected') || '';
+          const afterClass = document.documentElement.className;
+          const afterText = (document.getElementById('root')?.innerText || '').slice(0, 400);
+          testedControls.push(el.tagName);
+
+          const isAlreadySelectedTab = el.getAttribute('role') === 'tab' && beforeAria === 'true';
+          if (!isAlreadySelectedTab && beforeAria === afterAria && beforeClass === afterClass && beforeText === afterText) {
+            failedControls.push('Control had no observable state change: ' + (el.innerText || el.getAttribute('aria-label') || el.getAttribute('role') || el.tagName).trim());
+          }
+        }
+
+        return {
+          rootTextLength: rootText.length,
+          rootChildCount,
+          testedCount: testedControls.length,
+          failedControls,
+        };
+      })()`,
+    });
+
+    const probe = evalRes?.result?.value ?? {
+      rootTextLength: 0,
+      rootChildCount: 0,
+      testedCount: 0,
+      failedControls: [],
+    };
+
+    try {
+      ws.close();
+    } catch {
+      /* ignore */
+    }
+
+    const isBlank = probe.rootChildCount === 0 || probe.rootTextLength < 10;
+    const failedControls: string[] = Array.isArray(probe.failedControls) ? probe.failedControls : [];
+
+    if (isBlank) {
+      pageErrors.push('Rendered #root container is blank or empty (possible black/white screen crash).');
+    }
+
+    const passed =
+      !isBlank &&
+      pageErrors.length === 0 &&
+      consoleErrors.length === 0 &&
+      failedAssets.length === 0 &&
+      failedControls.length === 0;
+
+    return {
+      passed,
+      mode: 'headless-cdp',
+      url,
+      httpStatus: 200,
+      rootTextLength: Number(probe.rootTextLength) || 0,
+      rootChildCount: Number(probe.rootChildCount) || 0,
+      consoleErrors,
+      pageErrors,
+      failedAssets,
+      interactiveCheck: {
+        testedControls: Number(probe.testedCount) || 0,
+        passedControls: Math.max(0, (Number(probe.testedCount) || 0) - failedControls.length),
+        failedControls,
+      },
+      summary: passed
+        ? `پیش‌نمایش در مرورگر واقعی تأیید شد (${probe.rootTextLength} کاراکتر رندرشده، بدون خطای کنسول).`
+        : [
+            pageErrors.length ? `خطای زمان اجرا: ${pageErrors[0]}` : '',
+            consoleErrors.length ? `خطای کنسول: ${consoleErrors[0]}` : '',
+            failedAssets.length ? `فایل ناموفق: ${failedAssets[0]}` : '',
+            failedControls.length ? `کنترل بی‌عملکرد: ${failedControls[0]}` : '',
+          ]
+            .filter(Boolean)
+            .join(' | '),
+    };
+  } catch {
+    return runHttpFallbackAudit(url);
+  } finally {
+    try {
+      child.kill('SIGKILL');
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+export function formatPreviewAuditForAutoHeal(audit: PreviewAuditResult): string {
+  if (audit.passed) {
+    return '';
+  }
+
+  const lines = [`CodeArt Headless Browser Preview Audit FAILED on ${audit.url}:`];
+
+  if (audit.pageErrors.length > 0) {
+    lines.push('Runtime / Page Errors:', ...audit.pageErrors.map((e) => `- ${e}`));
+  }
+
+  if (audit.consoleErrors.length > 0) {
+    lines.push('Browser Console Errors:', ...audit.consoleErrors.map((e) => `- ${e}`));
+  }
+
+  if (audit.failedAssets.length > 0) {
+    lines.push('Failed Network Assets:', ...audit.failedAssets.map((e) => `- ${e}`));
+  }
+
+  if (audit.interactiveCheck?.failedControls.length) {
+    lines.push('Non-responsive / Dead UI Controls:', ...audit.interactiveCheck.failedControls.map((e) => `- ${e}`));
+  }
+
+  return lines.join('\n');
+}

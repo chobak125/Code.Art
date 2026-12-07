@@ -1,7 +1,8 @@
 import type { ActionFunctionArgs } from 'react-router';
 import { z } from 'zod';
+import { enhancedWebSearch } from '~/lib/.server/llm/unified-web-research';
 import { getTrustedClientIP } from '~/lib/security';
-import { validatePublicHttpUrl, webFetch, webSearch } from '~/lib/services/webTools.server';
+import { validatePublicHttpUrl, webFetch } from '~/lib/services/webTools.server';
 
 const MAX_BODY_BYTES = 4_096;
 const RATE_LIMIT_WINDOW_MS = 60_000;
@@ -144,9 +145,13 @@ export async function action({ request, context }: ActionFunctionArgs) {
         return rateLimitResponse;
       }
 
-      const results = await webSearch(parsed.data.query, parsed.data.limit ?? 8);
+      const results = await enhancedWebSearch(
+        parsed.data.query,
+        parsed.data.limit ?? 8,
+        context.cloudflare?.env as Record<string, string | undefined> | undefined,
+      );
 
-      return Response.json({ success: true, data: { query: parsed.data.query, source: 'DuckDuckGo', results } });
+      return Response.json({ success: true, data: { query: parsed.data.query, source: 'CodeArtWeb', results } });
     }
 
     const parsed = fetchRequestSchema.safeParse(body);

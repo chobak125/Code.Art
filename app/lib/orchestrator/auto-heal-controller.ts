@@ -1,0 +1,104 @@
+export interface AutoHealState {
+  attempts: number;
+  maxAttempts: number;
+  lastErrorSignature: string | null;
+  exhausted: boolean;
+}
+
+export interface AutoHealDecision {
+  shouldHeal: boolean;
+  attemptNumber: number;
+  escalateToStrongModel: boolean;
+  reason?: string;
+}
+
+export const DEFAULT_MAX_AUTO_HEAL_ATTEMPTS = 3;
+
+export function createAutoHealState(maxAttempts = DEFAULT_MAX_AUTO_HEAL_ATTEMPTS): AutoHealState {
+  return {
+    attempts: 0,
+    maxAttempts: Math.max(1, maxAttempts),
+    lastErrorSignature: null,
+    exhausted: false,
+  };
+}
+
+function fingerprintError(diagnostic: string): string {
+  return diagnostic.toLowerCase().replace(/\d+/g, '#').replace(/\s+/g, ' ').trim().slice(0, 260);
+}
+
+/**
+ * Decides whether CodeArt should run another silent AI repair round,
+ * prevents repeating identical unfixable errors, and signals escalation to the Strong model
+ * on attempt 2+.
+ */
+export function evaluateAutoHealAttempt(
+  state: AutoHealState,
+  diagnostic: string,
+): { nextState: AutoHealState; decision: AutoHealDecision } {
+  const cleanDiag = diagnostic.trim();
+
+  if (!cleanDiag) {
+    return {
+      nextState: state,
+      decision: { shouldHeal: false, attemptNumber: state.attempts, escalateToStrongModel: false, reason: 'no-error' },
+    };
+  }
+
+  if (state.attempts >= state.maxAttempts) {
+    return {
+      nextState: { ...state, exhausted: true },
+      decision: {
+        shouldHeal: false,
+        attemptNumber: state.attempts,
+        escalateToStrongModel: false,
+        reason: 'max-attempts-reached',
+      },
+    };
+  }
+
+  const signature = fingerprintError(cleanDiag);
+
+  if (state.lastErrorSignature && state.lastErrorSignature === signature && state.attempts >= 2) {
+    return {
+      nextState: { ...state, exhausted: true },
+      decision: {
+        shouldHeal: false,
+        attemptNumber: state.attempts,
+        escalateToStrongModel: false,
+        reason: 'duplicate-error-loop',
+      },
+    };
+  }
+
+  const nextAttempt = state.attempts + 1;
+
+  return {
+    nextState: {
+      ...state,
+      attempts: nextAttempt,
+      lastErrorSignature: signature,
+      exhausted: false,
+    },
+    decision: {
+      shouldHeal: true,
+      attemptNumber: nextAttempt,
+      escalateToStrongModel: nextAttempt >= 2,
+    },
+  };
+}
+
+export function buildSilentAutoHealPrompt(diagnostic: string, attemptNumber: number, maxAttempts: number): string {
+  return [
+    `[CODEART SILENT AUTO-HEAL — ATTEMPT ${attemptNumber}/${maxAttempts}]`,
+    'Automated CodeArt quality & browser verification detected the following issues in the workspace:',
+    '',
+    diagnostic.trim(),
+    '',
+    'Fix ALL listed issues directly in the workspace files now:',
+    '- Do NOT use `// @ts-nocheck` or `// @ts-ignore`.',
+    '- Wire every button, switch, tab, and theme toggle to real working state.',
+    '- Eliminate all browser console/runtime exceptions and ensure `#root` renders cleanly.',
+    '- Keep your response concise in Persian once fixed.',
+  ].join('\n');
+}

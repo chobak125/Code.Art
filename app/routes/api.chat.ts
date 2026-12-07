@@ -27,6 +27,8 @@ import { estimateMessageUsdCost } from '~/lib/billing/cost-format';
 import { getAgentLoopInstructions, getAgentLoopProgress } from '~/lib/common/agentLoop';
 import { CONTINUE_PROMPT } from '~/lib/common/prompts/prompts';
 import { getStarterBuildProgress } from '~/lib/common/starterBuild';
+import { LLMManager } from '~/lib/modules/llm/manager';
+import { AUTO_MODEL_ID, inferTaskKindFromPrompt, routeTaskToModel } from '~/lib/modules/llm/model-router';
 import { createMessage, getMessageText } from '~/lib/persistence/messageMigration';
 import { getPluginToolDescriptions, getPluginTools } from '~/lib/plugins/adapters';
 import { compileRulesAndSkillsPrompt, type RuleSkillItem } from '~/lib/rules-skills/types';
@@ -82,9 +84,56 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
 
   const lastUserMessage = messages.filter((x) => x.role === 'user').slice(-1)[0];
 
-  const initialModelProps = lastUserMessage
+  const rawModelProps = lastUserMessage
     ? extractPropertiesFromMessage(lastUserMessage)
     : { model: 'default', provider: 'default' };
+
+  let resolvedModel = rawModelProps.model;
+  let auxiliaryLightModel: string | undefined;
+
+  if (rawModelProps.model === AUTO_MODEL_ID && lastUserMessage) {
+    const manager = LLMManager.getInstance(context.cloudflare?.env as any);
+    const providerModels = manager.getStaticModelList().filter((m) => m.provider === rawModelProps.provider);
+    const lastText = getMessageText(lastUserMessage);
+    const healMatch = lastText.match(/ATTEMPT\s+(\d+)\//i);
+
+    const taskKind = inferTaskKindFromPrompt({
+      prompt: lastText,
+      chatMode: chatMode === 'discuss' ? 'discuss' : 'build',
+      existingFileCount: Object.keys(files ?? {}).length,
+      isAutoHeal: Boolean(healMatch),
+    });
+    const routed = routeTaskToModel({
+      requestedModel: AUTO_MODEL_ID,
+      availableModels: providerModels,
+      taskKind,
+      autoHealAttempt: healMatch ? Number(healMatch[1]) : undefined,
+    });
+    resolvedModel = routed.model;
+    auxiliaryLightModel = routeTaskToModel({
+      requestedModel: AUTO_MODEL_ID,
+      availableModels: providerModels,
+      taskKind: 'summary',
+    }).model;
+
+    // Rewrite `[Model: auto]` in the last user message so downstream streamText uses the routed model
+    if (resolvedModel && resolvedModel !== AUTO_MODEL_ID) {
+      for (const part of (lastUserMessage as any).parts ?? []) {
+        if (part?.type === 'text' && typeof part.text === 'string') {
+          part.text = part.text.replace(/\[Model:\s*auto\]/i, `[Model: ${resolvedModel}]`);
+        }
+      }
+
+      if (typeof (lastUserMessage as any).content === 'string') {
+        (lastUserMessage as any).content = (lastUserMessage as any).content.replace(
+          /\[Model:\s*auto\]/i,
+          `[Model: ${resolvedModel}]`,
+        );
+      }
+    }
+  }
+
+  const initialModelProps = { ...rawModelProps, model: resolvedModel };
 
   const estimatedPromptChars = messages.reduce((acc, m) => acc + getMessageText(m).length, 0);
 
@@ -205,8 +254,24 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
           // Create a summary of the chat
           console.log(`Messages count: ${processedMessages.length}`);
 
+          // Route auxiliary summary & file-selection tasks to the Light model when Auto mode is active
+          const auxiliaryMessages = auxiliaryLightModel
+            ? processedMessages.map((m, idx) =>
+                idx === processedMessages.length - 1 && m.role === 'user'
+                  ? {
+                      ...m,
+                      parts: ((m as any).parts ?? []).map((p: any) =>
+                        p?.type === 'text' && typeof p.text === 'string'
+                          ? { ...p, text: p.text.replace(/\[Model:\s*[^\]]+\]/i, `[Model: ${auxiliaryLightModel}]`) }
+                          : p,
+                      ),
+                    }
+                  : m,
+              )
+            : [...processedMessages];
+
           summary = await createSummary({
-            messages: [...processedMessages],
+            messages: auxiliaryMessages as any,
             env: serverEnv as any,
             apiKeys,
             providerSettings,
@@ -235,7 +300,7 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
           // Select context files
           console.log(`Messages count: ${processedMessages.length}`);
           filteredFiles = await selectContext({
-            messages: [...processedMessages],
+            messages: auxiliaryMessages as any,
             env: serverEnv as any,
             apiKeys,
             files: files ?? {},

@@ -1,4 +1,5 @@
 import { LANGUAGE_SEPARATION_POLICY } from './language-policy';
+import { getProductArchitectMandate } from './product-architect';
 import type { DesignScheme } from '~/types/design-scheme';
 import { WORK_DIR } from '~/utils/constants';
 import { allowedHTMLElements } from '~/utils/markdown';
@@ -239,6 +240,12 @@ The year is 2025.
   - Does it push boundaries with innovative layouts, animations, or interactions that set it apart from generic designs?
   - Would this design make a top-tier designer (e.g., from Apple or Stripe) stop and admire it?
 </design_instructions>
+
+${getProductArchitectMandate({
+  isPersian: true,
+  dockerRuntime: true,
+  internalDbActive: Boolean(supabase?.isConnected && supabase?.hasSelectedProject),
+})}
 
 <mobile_app_instructions>
   CRITICAL: React Native and Expo are ONLY supported mobile frameworks.

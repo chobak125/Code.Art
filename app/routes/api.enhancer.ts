@@ -4,7 +4,12 @@ import { ApiError, toApiErrorResponse, toMissingCredentialError } from '~/lib/.s
 import { readJsonBody } from '~/lib/.server/api/read-body';
 import { REQUEST_LIMITS, enhancerRequestSchema, parseBody } from '~/lib/.server/api/schemas';
 import { prepareGuardedLlmExecution } from '~/lib/.server/billing/request-guard';
+import { getServerCodexStatus, runServerCodexQuickCompletion } from '~/lib/.server/codex/server-codex';
+import type { RuntimeEnv } from '~/lib/.server/db/client';
 import { streamText } from '~/lib/.server/llm/stream-text';
+import { resolveWorkspaceOwner } from '~/lib/.server/runtime/workspace-auth';
+import { LLMManager } from '~/lib/modules/llm/manager';
+import { AUTO_MODEL_ID, routeTaskToModel } from '~/lib/modules/llm/model-router';
 import { createMessage } from '~/lib/persistence/messageMigration';
 import { stripIndents } from '~/utils/stripIndent';
 
@@ -40,8 +45,54 @@ async function enhancerAction({ context, request }: ActionFunctionArgs) {
     return toApiErrorResponse(error);
   }
 
-  const { message, model } = body;
+  const { message } = body;
   const providerName = body.provider.name;
+
+  let model = body.model;
+
+  // Support pure Codex CLI prompt enhancement on the Light Codex model
+  if (providerName === 'CodexCLI') {
+    const env = context.cloudflare?.env as RuntimeEnv | undefined;
+    const owner = await resolveWorkspaceOwner(request, env);
+
+    if (owner instanceof Response) {
+      return owner;
+    }
+
+    const status = await getServerCodexStatus(owner.ownerKey, env);
+
+    if (status.installed && status.loggedIn) {
+      const routed = routeTaskToModel({
+        requestedModel: model === AUTO_MODEL_ID ? 'codex-auto' : model,
+        availableModels: status.models ?? [],
+        taskKind: 'enhancer',
+      });
+      const enhanced = await runServerCodexQuickCompletion({
+        ownerKey: owner.ownerKey,
+        model: routed.model,
+        env,
+        timeoutMs: 15_000,
+        prompt: `Improve and expand this user prompt into a clear, actionable, production-grade specification in the same language (Persian if Persian). Output ONLY the improved prompt text:\n\n${message}`,
+      });
+
+      if (enhanced) {
+        return new Response(enhanced, {
+          status: 200,
+          headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+        });
+      }
+    }
+  }
+
+  if (model === AUTO_MODEL_ID) {
+    const manager = LLMManager.getInstance(context.cloudflare?.env as any);
+    const providerModels = manager.getStaticModelList().filter((m) => m.provider === providerName);
+    model = routeTaskToModel({
+      requestedModel: AUTO_MODEL_ID,
+      availableModels: providerModels,
+      taskKind: 'enhancer',
+    }).model;
+  }
 
   const guard = await prepareGuardedLlmExecution({
     request,

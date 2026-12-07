@@ -63,4 +63,28 @@ describe('selectStarterTemplate', () => {
     expect(result.template).toBe(template);
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  it('selects CodeArt Shadcn Starter for Persian and generic web app prompts without network calls', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    const persianResult = await selectStarterTemplate({
+      message: 'یه پنل میخوام که بهم سیگنال ترید فیوچرز و اسپات بده',
+    });
+    expect(persianResult.template).toBe('CodeArt Shadcn Starter');
+
+    const englishResult = await selectStarterTemplate({
+      message: 'Build an analytics dashboard with charts and filters',
+    });
+    expect(englishResult.template).toBe('CodeArt Shadcn Starter');
+
+    const tpl = await getTemplates('CodeArt Shadcn Starter', 'پنل ترید');
+    expect(tpl?.files.some((f) => f.path === 'src/components/ui/switch.tsx')).toBe(true);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('treats Persian information questions as blank when no build intent is present', async () => {
+    const res = await selectStarterTemplate({ message: 'توضیح بده هوک useEffect در ری‌اکت چطور کار میکنه' });
+    expect(res.template).toBe('blank');
+  });
 });

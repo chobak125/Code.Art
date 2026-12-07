@@ -1,6 +1,11 @@
 import ignore from 'ignore';
 import { STARTER_TEMPLATES } from './constants';
 import { createCommandActionsString, detectProjectCommands } from './projectCommands';
+import {
+  CODEART_SHADCN_STARTER_NAME,
+  detectIsPersianPrompt,
+  getCodeArtShadcnStarterFiles,
+} from '~/lib/templates/codeart-shadcn-starter';
 import type { ProviderInfo } from '~/types/model';
 
 export const selectStarterTemplate = async (options: { message: string; model?: string; provider?: ProviderInfo }) => {
@@ -10,9 +15,13 @@ export const selectStarterTemplate = async (options: { message: string; model?: 
   const informationRequest =
     /^\s*(?:(?:please|can you|could you)\s+)*(?:find|search|look up|research|explain|tell me|what|where|when|why|how|which|who)\b/i.test(
       message,
-    );
+    ) || /^\s*(?:توضیح بده|بگو|چیست|چیه|چطور|چگونه|فرق|تفاوت|مقایسه کن|جستجو کن)(?:\s|$)/.test(message);
 
-  const buildRequest = /\b(?:build|create|implement|develop|design|code|make|add)\b/i.test(message);
+  const buildRequest =
+    /\b(?:build|create|implement|develop|design|code|make|add)\b/i.test(message) ||
+    /(?:بساز|بسازی|طراحی کن|درست کن|ایجاد کن|پیاده[\u200c\s]?سازی|پنل|داشبورد|سایت|وب[\u200c\s]?سایت|اپلیکیشن|فروشگاه|سیستم|پلتفرم|فرم|صفحه)/.test(
+      message,
+    );
 
   if (informationRequest && !buildRequest) {
     return { template: 'blank', title: message.trim().slice(0, 100) };
@@ -20,7 +29,7 @@ export const selectStarterTemplate = async (options: { message: string; model?: 
 
   const requestedFrameworks: [RegExp, string][] = [
     [/\bnext\.?js\b/i, /\bshadcn\b/i.test(message) ? 'NextJS Shadcn' : 'blank'],
-    [/\bshadcn\b/i, 'Vite Shadcn'],
+    [/\bshadcn\b/i, CODEART_SHADCN_STARTER_NAME],
     [/\bastro\b/i, 'Basic Astro'],
     [/\bexpo\b/i, 'Expo App'],
     [/\bremix\b/i, 'Remix Typescript'],
@@ -41,7 +50,7 @@ export const selectStarterTemplate = async (options: { message: string; model?: 
   const simpleTask = /\b(script|snippet|one[- ]off|quick calculation|simple command)\b/i.test(message);
 
   return {
-    template: simpleTask ? 'blank' : 'Vite React',
+    template: simpleTask ? 'blank' : CODEART_SHADCN_STARTER_NAME,
     title: message.trim().slice(0, 100) || 'Untitled Project',
   };
 };
@@ -75,8 +84,27 @@ export async function getTemplates(templateName: string, title?: string, signal?
     return null;
   }
 
-  const githubRepo = template.githubRepo;
-  const files = await getGitHubRepoContent(githubRepo, signal);
+  const isBuiltinOffline =
+    template.name === CODEART_SHADCN_STARTER_NAME || template.githubRepo.startsWith('builtin://');
+
+  let files: { name: string; path: string; content: string }[];
+
+  if (isBuiltinOffline) {
+    const rtl = title ? detectIsPersianPrompt(title) : true;
+    files = getCodeArtShadcnStarterFiles({ rtl, title });
+  } else {
+    try {
+      files = await getGitHubRepoContent(template.githubRepo, signal);
+    } catch (error) {
+      if (signal?.aborted) {
+        throw error;
+      }
+
+      // Offline/rate-limit resilience: fall back to the embedded Lovable-grade starter
+      const rtl = title ? detectIsPersianPrompt(title) : true;
+      files = getCodeArtShadcnStarterFiles({ rtl, title });
+    }
+  }
 
   if (!files.length) {
     throw new Error('The starter template did not contain any files.');

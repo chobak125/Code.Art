@@ -28,6 +28,18 @@ import {
 import { buildCodexOrchestratedPrompt } from '~/lib/desktop/codex-protocol';
 import { useMessageParser, usePromptEnhancer, useShortcuts } from '~/lib/hooks';
 import { useSettings } from '~/lib/hooks/useSettings';
+import {
+  buildSilentAutoHealPrompt,
+  createAutoHealState,
+  evaluateAutoHealAttempt,
+} from '~/lib/orchestrator/auto-heal-controller';
+import {
+  clearBuildStage,
+  resolveUnifiedStarterFiles,
+  runUnifiedPostBuildAudit,
+  setBuildStage,
+  waitForPreviewPort,
+} from '~/lib/orchestrator/unified-build-pipeline';
 import { journeys } from '~/lib/performance/metrics';
 import { description, useChatHistory } from '~/lib/persistence';
 import { createMessage, getMessageParts, getMessageText, getToolName } from '~/lib/persistence/messageMigration';
@@ -232,7 +244,75 @@ export const ChatImpl = memo(
     const [apiKeys, setApiKeys] = useState<Record<string, string>>({});
     const [chatMode, setChatMode] = useState<'discuss' | 'build'>('build');
     const terminalContexts = useStore(terminalContextAttachments);
-    const [agentMode, setAgentMode] = useState(() => Cookies.get('agentMode') === 'true');
+    const [agentMode, setAgentMode] = useState(() => Cookies.get('agentMode') !== 'false');
+    const autoHealStateRef = useRef(createAutoHealState());
+    const sendMessageRef = useRef<((event: React.UIEvent, messageInput?: string) => Promise<void>) | null>(null);
+
+    const runPostBuildAuditAndHeal = useCallback(async () => {
+      if (chatMode !== 'build') {
+        clearBuildStage();
+        return;
+      }
+
+      await workbenchStore.waitForExecutionQueue();
+
+      const filesSnapshot = workbenchStore.files.get();
+
+      if (Object.keys(filesSnapshot).length === 0) {
+        clearBuildStage();
+        return;
+      }
+
+      setBuildStage({
+        phase: 'auditing',
+        labelFa: 'در حال بررسی خودکار کیفیت کد و سلامت پیش‌نمایش در مرورگر...',
+      });
+
+      const fileTextMap: Record<string, string> = {};
+
+      for (const [p, entry] of Object.entries(filesSnapshot)) {
+        if (entry?.type === 'file' && !entry.isBinary) {
+          fileTextMap[p] = entry.content;
+        }
+      }
+
+      const previewPort = await waitForPreviewPort(() => workbenchStore.previews.get()[0]?.port, 16_000);
+
+      const audit = await runUnifiedPostBuildAudit({
+        files: fileTextMap,
+        workspaceId: chatId.get() || 'default',
+        previewPort,
+      });
+
+      if (audit.passed) {
+        setBuildStage({ phase: 'ready', labelFa: audit.summaryFa });
+        setTimeout(() => clearBuildStage(), 3500);
+
+        return;
+      }
+
+      const { nextState, decision } = evaluateAutoHealAttempt(autoHealStateRef.current, audit.diagnosticPrompt);
+      autoHealStateRef.current = nextState;
+
+      if (decision.shouldHeal && sendMessageRef.current) {
+        setBuildStage({
+          phase: 'auto-healing',
+          labelFa: 'کشف خطا در ممیزی خودکار؛ در حال اصلاح بی‌سروصدا با هوش مصنوعی...',
+          attempt: decision.attemptNumber,
+          maxAttempts: nextState.maxAttempts,
+        });
+
+        const healPrompt = buildSilentAutoHealPrompt(
+          audit.diagnosticPrompt,
+          decision.attemptNumber,
+          nextState.maxAttempts,
+        );
+        void sendMessageRef.current({} as React.UIEvent, healPrompt);
+      } else {
+        clearBuildStage();
+      }
+    }, [chatMode]);
+
     const [selectedElement, setSelectedElement] = useState<ElementInfo | null>(null);
     const mcpSettings = useMCPStore((state) => state.settings);
     const initializeMcp = useMCPStore((state) => state.initialize);
@@ -424,6 +504,11 @@ export const ChatImpl = memo(
 
         logger.debug('Finished streaming');
         void refreshAuthSession(true);
+
+        // Unified Post-Build Quality Gate + Silent Auto-Heal for API mode (identical to Codex CLI)
+        if (chatMode === 'build' && Object.keys(workbenchStore.files.get()).length > 0) {
+          void runPostBuildAuditAndHeal();
+        }
       },
 
       /*
@@ -893,6 +978,42 @@ export const ChatImpl = memo(
           setMessages(baseMessages);
 
           try {
+            const isAutoHealTurn = enrichedMessageContent.startsWith('[CODEART SILENT AUTO-HEAL');
+
+            if (!isAutoHealTurn) {
+              autoHealStateRef.current = createAutoHealState();
+            }
+
+            // Unified Starter Seeding (identical to API mode — eliminates 0-file cold starts in Codex CLI)
+            const existingPaths = Object.keys(workbenchStore.files.get());
+
+            const starterPlan = await resolveUnifiedStarterFiles({
+              existingFilePaths: existingPaths,
+              userPrompt: enrichedMessageContent,
+              chatMode,
+            });
+
+            if (starterPlan.shouldSeed && starterPlan.files.length > 0) {
+              setBuildStage({
+                phase: 'seeding-starter',
+                labelFa: 'در حال آماده‌سازی قالب استاندارد رابط کاربری (Tailwind + shadcn/ui + RTL)...',
+              });
+
+              for (const starterFile of starterPlan.files) {
+                const fullPath = starterFile.path.startsWith('/home/project/')
+                  ? starterFile.path
+                  : `/home/project/${starterFile.path.replace(/^\/+/, '')}`;
+                await workbenchStore.createFile(fullPath, starterFile.content);
+              }
+            }
+
+            setBuildStage({
+              phase: 'building',
+              labelFa: isAutoHealTurn
+                ? 'در حال رفع خودکار خطاها با هوش مصنوعی...'
+                : 'در حال معماری و پیاده‌سازی پروژه...',
+            });
+
             const conversationHistory = messages
               .filter((m) => m.role === 'user' || m.role === 'assistant')
               .map((m) => ({
@@ -958,6 +1079,11 @@ export const ChatImpl = memo(
               workbenchStore.previews.get().length === 0 &&
               (Object.keys(workbenchStore.files.get()).length > 0 || (result.syncedCount ?? 0) > 0 || isFixErrorPrompt)
             ) {
+              setBuildStage({
+                phase: 'starting-preview',
+                labelFa: 'در حال راه‌اندازی خودکار سرور پیش‌نمایش...',
+              });
+
               const projectFiles = collectRelativeProjectFiles(workbenchStore.files.get());
               const commands = await detectProjectCommands(projectFiles);
 
@@ -972,6 +1098,13 @@ export const ChatImpl = memo(
             }
 
             setMessages(nextMessages);
+
+            // Unified Post-Build Quality Gate + Silent Auto-Heal
+            if (chatMode === 'build') {
+              void runPostBuildAuditAndHeal();
+            } else {
+              clearBuildStage();
+            }
           } catch (err) {
             const errText = err instanceof Error ? err.message : 'اجرای Codex CLI با خطا مواجه شد.';
             toast.error(errText);
@@ -1056,6 +1189,40 @@ export const ChatImpl = memo(
         setMessages(baseMessages);
 
         try {
+          const isAutoHealTurn = enrichedMessageContent.startsWith('[CODEART SILENT AUTO-HEAL');
+
+          if (!isAutoHealTurn) {
+            autoHealStateRef.current = createAutoHealState();
+          }
+
+          // Unified Starter Seeding for Desktop Codex CLI (exact parity with Web Codex CLI & API)
+          const desktopStarterPlan = await resolveUnifiedStarterFiles({
+            existingFilePaths: Object.keys(workbenchStore.files.get()),
+            userPrompt: enrichedMessageContent,
+            chatMode,
+          });
+
+          if (desktopStarterPlan.shouldSeed && desktopStarterPlan.files.length > 0) {
+            setBuildStage({
+              phase: 'seeding-starter',
+              labelFa: 'در حال آماده‌سازی قالب استاندارد رابط کاربری (Tailwind + shadcn/ui + RTL)...',
+            });
+
+            for (const starterFile of desktopStarterPlan.files) {
+              const fullPath = starterFile.path.startsWith('/home/project/')
+                ? starterFile.path
+                : `/home/project/${starterFile.path.replace(/^\/+/, '')}`;
+              await workbenchStore.createFile(fullPath, starterFile.content);
+            }
+          }
+
+          setBuildStage({
+            phase: 'building',
+            labelFa: isAutoHealTurn
+              ? 'در حال رفع خودکار خطاها با هوش مصنوعی...'
+              : 'در حال معماری و پیاده‌سازی پروژه...',
+          });
+
           const desktopRules = compileRulesAndSkillsPrompt({
             items: rulesSkillsStore.get().items,
             projectId: activeChatId || 'default',
@@ -1073,6 +1240,7 @@ export const ChatImpl = memo(
             conversationTurns: desktopHistory,
             rulesAndSkillsPrompt: desktopRules,
             existingFilePaths: Object.keys(workbenchStore.files.get()),
+            internalDbActive: projectDbStore.get().database?.status === 'active',
           });
 
           const result = await executeCodexPromptStreaming({
@@ -1116,6 +1284,12 @@ export const ChatImpl = memo(
           }
 
           setMessages(nextMessages);
+
+          if (chatMode === 'build') {
+            void runPostBuildAuditAndHeal();
+          } else {
+            clearBuildStage();
+          }
         } catch (err) {
           const errText = err instanceof Error ? err.message : 'اجرای Codex CLI با خطا مواجه شد.';
           toast.error(errText);
@@ -1277,6 +1451,32 @@ export const ChatImpl = memo(
 
       textareaRef.current?.blur();
     };
+
+    sendMessageRef.current = sendMessage;
+
+    // Silent Auto-Heal for live iframe preview exceptions (`PREVIEW_UNCAUGHT_EXCEPTION`)
+    useEffect(() => {
+      if (!actionAlert || actionAlert.source !== 'preview' || isLoading || fakeLoading || chatMode !== 'build') {
+        return;
+      }
+
+      const diagnostic = [actionAlert.title, actionAlert.description, actionAlert.content].filter(Boolean).join('\n');
+      const { nextState, decision } = evaluateAutoHealAttempt(autoHealStateRef.current, diagnostic);
+      autoHealStateRef.current = nextState;
+
+      if (decision.shouldHeal && sendMessageRef.current) {
+        workbenchStore.clearAlert();
+        setBuildStage({
+          phase: 'auto-healing',
+          labelFa: 'خطای زمان اجرا در پیش‌نمایش شناسایی شد؛ در حال اصلاح خودکار...',
+          attempt: decision.attemptNumber,
+          maxAttempts: nextState.maxAttempts,
+        });
+
+        const healPrompt = buildSilentAutoHealPrompt(diagnostic, decision.attemptNumber, nextState.maxAttempts);
+        void sendMessageRef.current({} as React.UIEvent, healPrompt);
+      }
+    }, [actionAlert, isLoading, fakeLoading, chatMode]);
 
     /*
      * Builds a user message carrying its images and uploads. v5 removed

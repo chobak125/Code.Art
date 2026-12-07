@@ -3,9 +3,11 @@ import { z } from 'zod';
 import { readJsonBody } from '~/lib/.server/api/read-body';
 import { createWebCodexStream, getServerCodexStatus } from '~/lib/.server/codex/server-codex';
 import type { RuntimeEnv } from '~/lib/.server/db/client';
+import { runPreBuildWebContext } from '~/lib/.server/llm/unified-web-research';
 import { listRulesAndSkills } from '~/lib/.server/rules-skills/store';
 import { resolveWorkspaceOwner } from '~/lib/.server/runtime/workspace-auth';
 import { buildCodexOrchestratedPrompt } from '~/lib/desktop/codex-protocol';
+import { AUTO_MODEL_ID, inferTaskKindFromPrompt, routeTaskToModel } from '~/lib/modules/llm/model-router';
 import { compileRulesAndSkillsPrompt, type RuleSkillItem } from '~/lib/rules-skills/types';
 
 const codexChatSchema = z.object({
@@ -14,6 +16,8 @@ const codexChatSchema = z.object({
   workspaceId: z.string().trim().min(1).max(80).optional().default('default'),
   chatMode: z.enum(['build', 'discuss']).optional().default('build'),
   projectId: z.string().max(120).optional(),
+  internalDbActive: z.boolean().optional(),
+  webSearchEnabled: z.boolean().optional().default(true),
   conversationHistory: z
     .array(
       z.object({
@@ -86,19 +90,43 @@ export async function action({ request, context }: ActionFunctionArgs) {
     userMessage: parsedBody.prompt,
   });
 
+  const webResearchContext =
+    parsedBody.chatMode === 'build' && parsedBody.webSearchEnabled !== false
+      ? await runPreBuildWebContext(parsedBody.prompt, env as Record<string, string | undefined> | undefined)
+      : undefined;
+
   const fullPrompt = buildCodexOrchestratedPrompt({
     chatMode: parsedBody.chatMode,
     userPrompt: parsedBody.prompt,
     conversationTurns: parsedBody.conversationHistory,
     rulesAndSkillsPrompt: compiledRulesPrompt,
     existingFilePaths: parsedBody.filesSnapshot?.map((f) => f.relativePath),
+    internalDbActive: parsedBody.internalDbActive ?? false,
+    webResearchContext,
+    hasCliWebBridge: true,
+  });
+
+  const autoHealMatch = parsedBody.prompt.match(/ATTEMPT\s+(\d+)\//i);
+  const autoHealAttempt = autoHealMatch ? Number(autoHealMatch[1]) : undefined;
+
+  const taskKind = inferTaskKindFromPrompt({
+    prompt: parsedBody.prompt,
+    chatMode: parsedBody.chatMode,
+    existingFileCount: parsedBody.filesSnapshot?.length ?? 0,
+    isAutoHeal: Boolean(autoHealAttempt),
+  });
+  const routedModel = routeTaskToModel({
+    requestedModel: parsedBody.model === AUTO_MODEL_ID ? 'codex-auto' : parsedBody.model,
+    availableModels: status.models ?? [],
+    taskKind,
+    autoHealAttempt,
   });
 
   const stream = await createWebCodexStream({
     ownerKey: owner.ownerKey,
     workspaceId: parsedBody.workspaceId,
     prompt: fullPrompt,
-    model: parsedBody.model,
+    model: routedModel.model,
     chatMode: parsedBody.chatMode,
     filesSnapshot: parsedBody.filesSnapshot,
     env,

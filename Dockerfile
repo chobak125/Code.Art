@@ -59,12 +59,14 @@ ENV VITE_LOG_LEVEL=${VITE_LOG_LEVEL} \
 # Note: API keys should be provided at runtime via docker run -e or docker-compose
 # Example: docker run -e OPENAI_API_KEY=your_key_here ...
 
-# Install curl, CA certs for outbound HTTPS, and Codex CLI for Web/Server ChatGPT OAuth execution
-RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates \
+# Install curl, CA certs, headless Chromium for automated preview auditing, and Codex CLI for Web/Server execution
+RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates chromium \
   && update-ca-certificates \
   && test -s /etc/ssl/certs/ca-certificates.crt \
   && rm -rf /var/lib/apt/lists/* \
   && npm install -g @openai/codex
+
+ENV CODEART_CHROMIUM_PATH=/usr/bin/chromium
 
 # Copy Docker CLI client for sandbox orchestration (connects to DOCKER_HOST socket proxy)
 COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
@@ -72,6 +74,7 @@ COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
 # Copy built files
 COPY --from=prod-deps /app/build /app/build
 COPY --from=prod-deps /app/server /app/server
+COPY --from=prod-deps /app/scripts /app/scripts
 COPY --from=prod-deps /app/node_modules /app/node_modules
 COPY --from=prod-deps /app/package.json /app/package.json
 

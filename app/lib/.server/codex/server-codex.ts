@@ -80,6 +80,8 @@ export function buildSanitizedCodexEnv(codexHome: string): NodeJS.ProcessEnv {
     }
   }
 
+  cleanEnv.CODEART_WEB_TOOL = path.resolve(process.cwd(), 'scripts', 'codeart-web.mjs');
+
   return cleanEnv;
 }
 
@@ -772,5 +774,87 @@ export async function createWebCodexStream(input: {
         terminateChildProcessTree(proc);
       }
     },
+  });
+}
+
+/**
+ * Runs a fast, bounded, read-only Codex CLI text completion (e.g. for dynamic next-step suggestions
+ * or prompt enhancement when the user is connected purely via Codex CLI without separate API keys).
+ */
+export async function runServerCodexQuickCompletion(input: {
+  ownerKey: string;
+  prompt: string;
+  model?: string;
+  env?: RuntimeEnv;
+  timeoutMs?: number;
+}): Promise<string | null> {
+  const codexHome = getUserCodexHomeDir(input.ownerKey, input.env);
+  const timeoutMs = input.timeoutMs ?? 12_000;
+  const args = ['exec', '--json', '--skip-git-repo-check', '--sandbox', 'read-only'];
+
+  if (input.model && input.model !== 'codex-auto' && input.model !== 'auto') {
+    args.push('-m', input.model);
+  }
+
+  return new Promise((resolve) => {
+    let settled = false;
+    let lineBuf = '';
+
+    const chunks: string[] = [];
+
+    const child = spawn('codex', args, {
+      cwd: process.cwd(),
+      env: buildSanitizedCodexEnv(codexHome),
+      shell: process.platform === 'win32',
+      stdio: ['pipe', 'pipe', 'ignore'],
+      windowsHide: true,
+    });
+
+    const finish = (value: string | null) => {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        resolve(value);
+      }
+    };
+
+    const timer = setTimeout(() => {
+      terminateChildProcessTree(child);
+      finish(chunks.join('') || null);
+    }, timeoutMs);
+
+    if (child.stdin) {
+      child.stdin.write(input.prompt, 'utf8');
+      child.stdin.end();
+    }
+
+    child.stdout?.on('data', (chunk: Buffer) => {
+      lineBuf += Buffer.from(chunk).toString('utf8');
+
+      const lines = lineBuf.split(/\r?\n/);
+      lineBuf = lines.pop() ?? '';
+
+      for (const line of lines) {
+        const parsed = extractTextFromCodexJsonLine(line);
+
+        if (parsed?.kind === 'text') {
+          chunks.push(parsed.text);
+        }
+      }
+    });
+
+    child.on('error', () => finish(null));
+    child.on('close', () => {
+      if (lineBuf.trim()) {
+        const parsed = extractTextFromCodexJsonLine(lineBuf);
+
+        if (parsed?.kind === 'text') {
+          chunks.push(parsed.text);
+        }
+      }
+
+      const full = chunks.join('').trim();
+      finish(full || null);
+    });
   });
 }
