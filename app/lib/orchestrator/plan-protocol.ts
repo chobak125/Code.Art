@@ -81,43 +81,6 @@ export function parseStructuredPlanJson(raw: string, originalPrompt: string): St
   }
 }
 
-export function buildFallbackStructuredPlan(originalPrompt: string): StructuredPlan {
-  const cleanTitle = originalPrompt.trim().slice(0, 70) || 'طرح اجرای پروژه';
-
-  return {
-    id: `plan-${Date.now()}`,
-    title: `پلن اجرایی: ${cleanTitle}`,
-    summary:
-      'این پلن بر اساس درخواست شما و روی زیرساخت یکپارچه سرور ابری CodeArt آماده شده است. می‌توانید هر بخش را قبل از تأیید مستقیم ویرایش کنید.',
-    originalPrompt,
-    sections: [
-      {
-        id: 'scope',
-        title: '۱. دامنه نسخه اول و جریان‌های کاربری',
-        content: `پیاده‌سازی کامل و قابل استفاده از درخواست اصلی:\n${originalPrompt.trim()}\n- تمرکز روی جریان‌های اصلی کاربر با وضعیت‌های Loading، Empty و Error واقعی.\n- امکان جستجو، فیلتر، مرتب‌سازی و مدیریت کامل داده‌ها بدون دکمه‌های نمایشی.`,
-      },
-      {
-        id: 'data',
-        title: '۲. معماری داده و سرور ابری CodeArt',
-        content:
-          '- استفاده از دیتابیس داخلی PostgreSQL سرور ابری CodeArt و بک‌اند TypeScript برای ذخیره‌سازی پایدار و تراکنش‌های امن.\n- جداسازی مدل‌های داده، سرویس‌های API و لایه state در فرانت‌اند.',
-      },
-      {
-        id: 'ui',
-        title: '۳. هویت بصری، صفحات و انیمیشن‌ها',
-        content:
-          '- طراحی هویت بصری اختصاصی متناسب با موضوع پروژه (پالت معنایی، تایپوگرافی فارسی Vazirmatn و واکنش‌گرایی کامل موبایل و دسکتاپ).\n- استفاده نرم از Framer Motion برای ورود کارت‌ها، تغییر تب‌ها و باز شدن مودال/دراورها.',
-      },
-      {
-        id: 'steps',
-        title: '۴. ترتیب اجرای گام‌به‌گام',
-        content:
-          '1. آماده‌سازی ساختار تایپ‌ها، سرویس داده و ذخیره پایدار\n2. پیاده‌سازی صفحات اصلی و کامپوننت‌های تعاملی\n3. بررسی خودکار TypeScript، تست مرورگر واقعی و رفع خطاهای احتمالی\n4. تحویل پیش‌نمایش زنده آماده استفاده',
-      },
-    ],
-  };
-}
-
 export function serializeApprovedPlanToBuildPrompt(plan: StructuredPlan): string {
   const sectionsText = plan.sections.map((s, idx) => `### ${idx + 1}. ${s.title}\n${s.content}`).join('\n\n');
 

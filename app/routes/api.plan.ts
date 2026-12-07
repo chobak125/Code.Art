@@ -10,9 +10,9 @@ import { resolveWorkspaceOwner } from '~/lib/.server/runtime/workspace-auth';
 import { LLMManager } from '~/lib/modules/llm/manager';
 import { AUTO_MODEL_ID, routeTaskToModel } from '~/lib/modules/llm/model-router';
 import {
-  buildFallbackStructuredPlan,
   buildPlanGenerationPrompt,
   parseStructuredPlanJson,
+  type StructuredPlan,
 } from '~/lib/orchestrator/plan-protocol';
 import { withSecurity } from '~/lib/security';
 
@@ -23,6 +23,38 @@ const planRequestSchema = z.object({
   conversationSummary: z.string().max(12_000).optional(),
   webSearchEnabled: z.boolean().optional().default(true),
 });
+
+/**
+ * If the AI returned a real, rich plan in Markdown/prose instead of strict JSON,
+ * preserve the AI's actual words verbatim inside an editable Plan View — NEVER replace with static boilerplate!
+ */
+function parseOrPreserveAiPlan(rawText: string, originalPrompt: string): StructuredPlan | null {
+  const trimmed = rawText.trim();
+
+  if (trimmed.length < 40) {
+    return null;
+  }
+
+  const parsed = parseStructuredPlanJson(trimmed, originalPrompt);
+
+  if (parsed) {
+    return parsed;
+  }
+
+  return {
+    id: `plan-${Date.now()}`,
+    title: 'پلن اجرایی پیشنهادی هوش مصنوعی',
+    summary: 'تولیدشده توسط هوش مصنوعی — می‌توانید متن زیر را مستقیماً ویرایش و سپس تأیید کنید.',
+    originalPrompt,
+    sections: [
+      {
+        id: 'ai-plan',
+        title: 'جزئیات کامل پلن',
+        content: trimmed.slice(0, 8_000),
+      },
+    ],
+  };
+}
 
 export const action = withSecurity(planAction, {
   allowedMethods: ['POST'],
@@ -59,90 +91,100 @@ async function planAction({ request, context }: ActionFunctionArgs) {
 
   // 1. Codex CLI (Web / VPS) — Strong/Auto Codex model, read-only sandbox
   if (body.provider === 'CodexCLI') {
-    try {
-      const owner = await resolveWorkspaceOwner(request, env);
+    const owner = await resolveWorkspaceOwner(request, env);
 
-      if (!(owner instanceof Response)) {
-        const status = await getServerCodexStatus(owner.ownerKey, env);
-
-        if (status.installed && status.loggedIn) {
-          const routed = routeTaskToModel({
-            requestedModel: body.model === AUTO_MODEL_ID || !body.model ? 'codex-auto' : body.model,
-            availableModels: status.models ?? [],
-            taskKind: 'greenfield-build',
-          });
-          const rawText = await runServerCodexQuickCompletion({
-            ownerKey: owner.ownerKey,
-            prompt: llmPrompt,
-            model: routed.model,
-            env,
-            timeoutMs: 28_000,
-          });
-
-          const structured = rawText ? parseStructuredPlanJson(rawText, body.prompt) : null;
-
-          if (structured) {
-            return Response.json({ plan: structured, source: 'codex', modelUsed: routed.model });
-          }
-        }
-      }
-    } catch {
-      /* fall through to fallback */
+    if (owner instanceof Response) {
+      return owner;
     }
 
-    return Response.json({ plan: buildFallbackStructuredPlan(body.prompt), source: 'fallback' });
+    const status = await getServerCodexStatus(owner.ownerKey, env);
+
+    if (!status.installed || !status.loggedIn) {
+      return Response.json({ error: status.hintFa || 'اکانت Codex CLI متصل نیست.' }, { status: 401 });
+    }
+
+    const routed = routeTaskToModel({
+      requestedModel: body.model === AUTO_MODEL_ID || !body.model ? 'codex-auto' : body.model,
+      availableModels: status.models ?? [],
+      taskKind: 'greenfield-build',
+    });
+
+    const rawText = await runServerCodexQuickCompletion({
+      ownerKey: owner.ownerKey,
+      prompt: llmPrompt,
+      model: routed.model,
+      env,
+      timeoutMs: 90_000,
+    });
+
+    const structured = rawText ? parseOrPreserveAiPlan(rawText, body.prompt) : null;
+
+    if (structured) {
+      return Response.json({ plan: structured, source: 'codex', modelUsed: routed.model });
+    }
+
+    return Response.json(
+      { error: 'پاسخی از Codex CLI برای ساخت پلن دریافت نشد. لطفاً دوباره امتحان کنید.' },
+      { status: 502 },
+    );
   }
 
-  // 2. API Providers OR Admin-configured Site Credit Models (handled transparently by prepareGuardedLlmExecution!)
+  // 2. API Providers OR Admin-configured Site Credit Models (handled transparently by prepareGuardedLlmExecution)
   if (body.provider) {
+    const manager = LLMManager.getInstance(env as any);
+    const providerModels = manager.getStaticModelList().filter((m) => m.provider === body.provider);
+
+    const routed = routeTaskToModel({
+      requestedModel: body.model || AUTO_MODEL_ID,
+      availableModels: providerModels,
+      taskKind: 'greenfield-build',
+    });
+
+    const guard = await prepareGuardedLlmExecution({
+      request,
+      env: env as any,
+      provider: body.provider,
+      model: routed.model,
+      estimatedPromptChars: llmPrompt.length,
+      maxSteps: 1,
+    });
+
+    if (guard instanceof Response) {
+      return guard;
+    }
+
     try {
-      const manager = LLMManager.getInstance(env as any);
-      const providerModels = manager.getStaticModelList().filter((m) => m.provider === body.provider);
-
-      const routed = routeTaskToModel({
-        requestedModel: body.model || AUTO_MODEL_ID,
-        availableModels: providerModels,
-        taskKind: 'greenfield-build',
+      const result = await streamText({
+        messages: [
+          {
+            role: 'user',
+            parts: [
+              {
+                type: 'text',
+                text: `[Model: ${routed.model}]\n\n[Provider: ${body.provider}]\n\n${llmPrompt}`,
+              },
+            ],
+          },
+        ],
+        env: guard.serverEnv as any,
+        apiKeys: guard.apiKeys,
+        providerSettings: guard.providerSettings,
+        options: { maxOutputTokens: 2_600 },
       });
-      const guard = await prepareGuardedLlmExecution({
-        request,
-        env: env as any,
-        provider: body.provider,
-        model: routed.model,
-        estimatedPromptChars: llmPrompt.length,
-        maxSteps: 1,
-      });
 
-      if (!(guard instanceof Response)) {
-        const result = await streamText({
-          messages: [
-            {
-              role: 'user',
-              parts: [
-                {
-                  type: 'text',
-                  text: `[Model: ${routed.model}]\n\n[Provider: ${body.provider}]\n\n${llmPrompt}`,
-                },
-              ],
-            },
-          ],
-          env: guard.serverEnv as any,
-          apiKeys: guard.apiKeys,
-          providerSettings: guard.providerSettings,
-          options: { maxOutputTokens: 2_200 },
-        });
+      const text = await result.text;
+      const structured = parseOrPreserveAiPlan(text, body.prompt);
 
-        const text = await result.text;
-        const structured = parseStructuredPlanJson(text, body.prompt);
-
-        if (structured) {
-          return Response.json({ plan: structured, source: 'llm', modelUsed: routed.model });
-        }
+      if (structured) {
+        return Response.json({ plan: structured, source: 'llm', modelUsed: routed.model });
       }
-    } catch {
-      /* fall through to fallback */
+    } catch (error) {
+      return Response.json(
+        { error: error instanceof Error ? error.message : 'خطا در ارتباط با مدل هوش مصنوعی برای ساخت پلن.' },
+        { status: 502 },
+      );
     }
   }
 
-  return Response.json({ plan: buildFallbackStructuredPlan(body.prompt), source: 'fallback' });
+  return Response.json({ error: 'هیچ ارائه‌دهنده هوش مصنوعی فعالی برای تولید پلن متصل نیست.' }, { status: 400 });
 }

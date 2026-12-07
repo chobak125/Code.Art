@@ -917,12 +917,13 @@ async function runServerCodexQuickCompletionOnce(input: {
   timeoutMs?: number;
 }): Promise<string | null> {
   const codexHome = getUserCodexHomeDir(input.ownerKey, input.env);
-  const timeoutMs = input.timeoutMs ?? 12_000;
-  const args = ['exec', '--json', '--skip-git-repo-check', '--sandbox', 'read-only'];
+  const timeoutMs = input.timeoutMs ?? 30_000;
 
-  if (input.model && input.model !== 'codex-auto' && input.model !== 'auto') {
-    args.push('-m', input.model);
-  }
+  const args = buildCodexExecArgs({
+    model: input.model === 'auto' ? 'codex-auto' : input.model,
+    chatMode: 'discuss',
+    useStdin: true,
+  });
 
   return new Promise((resolve) => {
     let settled = false;

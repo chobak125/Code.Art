@@ -144,7 +144,7 @@ async function clarifyAction({ request, context }: ActionFunctionArgs) {
             prompt: buildClarifyLlmPrompt(body.prompt),
             model: routed.model,
             env,
-            timeoutMs: 25_000,
+            timeoutMs: 45_000,
           });
 
           const dynamicPlan = rawText ? parseDynamicDiscoveryJson(rawText) : null;

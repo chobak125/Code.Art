@@ -35,11 +35,7 @@ import {
   createAutoHealState,
   evaluateAutoHealAttempt,
 } from '~/lib/orchestrator/auto-heal-controller';
-import {
-  buildFallbackStructuredPlan,
-  serializeApprovedPlanToBuildPrompt,
-  type StructuredPlan,
-} from '~/lib/orchestrator/plan-protocol';
+import { serializeApprovedPlanToBuildPrompt, type StructuredPlan } from '~/lib/orchestrator/plan-protocol';
 import { shouldAskDiscoveryQuestions, type DiscoveryPlan } from '~/lib/orchestrator/smart-discovery';
 import {
   clearBuildStage,
@@ -989,7 +985,8 @@ export const ChatImpl = memo(
           .map((m) => `${m.role}: ${getMessageText(m).slice(0, 600)}`)
           .join('\n');
 
-        let generatedPlan: StructuredPlan = buildFallbackStructuredPlan(messageContent);
+        let generatedPlan: StructuredPlan | null = null;
+        let planError: string | null = null;
 
         try {
           const resp = await fetchWithRetry(
@@ -1009,18 +1006,25 @@ export const ChatImpl = memo(
             { retries: 2 },
           );
 
-          if (resp.ok) {
-            const data = (await resp.json()) as { plan?: StructuredPlan };
+          const data = (await resp.json().catch(() => ({}))) as { plan?: StructuredPlan; error?: string };
 
-            if (data.plan && Array.isArray(data.plan.sections) && data.plan.sections.length > 0) {
-              generatedPlan = data.plan;
-            }
+          if (resp.ok && data.plan && Array.isArray(data.plan.sections) && data.plan.sections.length > 0) {
+            generatedPlan = data.plan;
+          } else {
+            planError = data.error || 'خطا در دریافت پلن از هوش مصنوعی. لطفاً دوباره امتحان کنید.';
           }
-        } catch {
-          /* fallback structured plan already initialized */
+        } catch (err) {
+          planError = err instanceof Error ? err.message : 'ارتباط با سرور برای تولید پلن برقرار نشد.';
         } finally {
           setFakeLoading(false);
           clearBuildStage();
+        }
+
+        if (!generatedPlan) {
+          toast.error(planError || 'تولید پلن ناموفق بود.');
+          setInput(messageContent);
+
+          return;
         }
 
         activePlanStore.set({
