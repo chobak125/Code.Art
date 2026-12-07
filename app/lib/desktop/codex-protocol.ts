@@ -308,6 +308,7 @@ export function buildCodexOrchestratedPrompt(input: {
       : [
           '[ROLE & MODE: CODEART FULLSTACK BUILDER — AGENT / BUILD]',
           '- You have FULL read/write & shell execution access inside this workspace directory (`-C` root). Never modify files outside this workspace.',
+          '- ALWAYS prioritize `<current_user_request>` as the primary task to analyze, architect, and implement right now. NEVER waste turns searching git history to "recover" deleted files or asking the user for a ZIP/snapshot — directly build and implement the full requested application in this workspace.',
           '- If `<conversation_history>` already specifies features/architecture from earlier turns, execute them IMMEDIATELY without re-asking clarifying questions!',
           files.length === 0
             ? '- The workspace currently has 0 project files. Scaffold a complete, production-quality, runnable app (including `package.json`, build config, styles, components, and real logic — preferring React + Vite + TypeScript + Tailwind unless specified otherwise).'

@@ -32,16 +32,26 @@ export function clearBuildStage() {
   buildStageStore.set({ phase: 'idle', labelFa: '' });
 }
 
+export function hasProjectSourceFiles(filePaths: string[]): boolean {
+  return filePaths.some((raw) => {
+    const clean = raw
+      .replace(/^\/home\/project\//, '')
+      .replace(/\\/g, '/')
+      .replace(/^\/+/, '');
+    return clean === 'index.html' || clean.startsWith('src/') || clean.startsWith('app/') || clean.startsWith('pages/');
+  });
+}
+
 /**
  * Unified starter seeding decision shared by BOTH API providers and Codex CLI.
- * Ensures empty workspaces receive the offline CodeArt Shadcn RTL starter before generation.
+ * Ensures empty or broken (`package.json`-only) workspaces receive the offline CodeArt Shadcn RTL starter.
  */
 export async function resolveUnifiedStarterFiles(options: {
   existingFilePaths: string[];
   userPrompt: string;
   chatMode: 'build' | 'discuss';
 }): Promise<{ shouldSeed: boolean; templateName: string; files: StarterTemplateFile[] }> {
-  if (options.chatMode !== 'build' || options.existingFilePaths.length > 0) {
+  if (options.chatMode !== 'build' || hasProjectSourceFiles(options.existingFilePaths)) {
     return { shouldSeed: false, templateName: 'none', files: [] };
   }
 

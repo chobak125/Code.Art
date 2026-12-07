@@ -1,13 +1,19 @@
 import type { ActionFunctionArgs } from 'react-router';
 import { z } from 'zod';
 import { readJsonBody } from '~/lib/.server/api/read-body';
-import { createWebCodexStream, getServerCodexStatus } from '~/lib/.server/codex/server-codex';
+import {
+  createWebCodexStream,
+  getServerCodexStatus,
+  readWorkspaceFilesSnapshot,
+} from '~/lib/.server/codex/server-codex';
 import type { RuntimeEnv } from '~/lib/.server/db/client';
 import { runPreBuildWebContext } from '~/lib/.server/llm/unified-web-research';
 import { listRulesAndSkills } from '~/lib/.server/rules-skills/store';
 import { resolveWorkspaceOwner } from '~/lib/.server/runtime/workspace-auth';
+import { getWorkspaceHostDir } from '~/lib/.server/runtime/workspace-paths';
 import { buildCodexOrchestratedPrompt } from '~/lib/desktop/codex-protocol';
 import { AUTO_MODEL_ID, inferTaskKindFromPrompt, routeTaskToModel } from '~/lib/modules/llm/model-router';
+import { resolveUnifiedStarterFiles } from '~/lib/orchestrator/unified-build-pipeline';
 import { compileRulesAndSkillsPrompt, type RuleSkillItem } from '~/lib/rules-skills/types';
 
 const codexChatSchema = z.object({
@@ -90,6 +96,42 @@ export async function action({ request, context }: ActionFunctionArgs) {
     userMessage: parsedBody.prompt,
   });
 
+  // Atomic server-side starter seeding (eliminates browser navigation / workbenchStore.reset() races)
+  const workspaceDir = getWorkspaceHostDir(owner.ownerKey, parsedBody.workspaceId, env);
+  const diskSnapshot = await readWorkspaceFilesSnapshot(workspaceDir).catch(() => []);
+
+  const combinedExistingPaths = [
+    ...new Set([
+      ...(parsedBody.filesSnapshot?.map((f) => f.relativePath) ?? []),
+      ...diskSnapshot.map((f) => f.relativePath),
+    ]),
+  ];
+
+  const effectiveFilesSnapshot = parsedBody.filesSnapshot ? [...parsedBody.filesSnapshot] : [];
+
+  const starterPlan = await resolveUnifiedStarterFiles({
+    existingFilePaths: combinedExistingPaths,
+    userPrompt: parsedBody.prompt,
+    chatMode: parsedBody.chatMode,
+  });
+
+  if (starterPlan.shouldSeed && starterPlan.files.length > 0) {
+    const existingSet = new Set(combinedExistingPaths.map((p) => p.replace(/\\/g, '/').replace(/^\/+/, '')));
+
+    for (const starterFile of starterPlan.files) {
+      if (!existingSet.has(starterFile.path)) {
+        effectiveFilesSnapshot.push({
+          relativePath: starterFile.path,
+          content: starterFile.content,
+        });
+      }
+    }
+  }
+
+  const effectiveFilePaths = [
+    ...new Set([...combinedExistingPaths, ...effectiveFilesSnapshot.map((f) => f.relativePath)]),
+  ];
+
   const webResearchContext =
     parsedBody.chatMode === 'build' && parsedBody.webSearchEnabled !== false
       ? await runPreBuildWebContext(parsedBody.prompt, env as Record<string, string | undefined> | undefined)
@@ -100,7 +142,7 @@ export async function action({ request, context }: ActionFunctionArgs) {
     userPrompt: parsedBody.prompt,
     conversationTurns: parsedBody.conversationHistory,
     rulesAndSkillsPrompt: compiledRulesPrompt,
-    existingFilePaths: parsedBody.filesSnapshot?.map((f) => f.relativePath),
+    existingFilePaths: effectiveFilePaths,
     internalDbActive: parsedBody.internalDbActive ?? false,
     webResearchContext,
     hasCliWebBridge: true,
@@ -112,7 +154,7 @@ export async function action({ request, context }: ActionFunctionArgs) {
   const taskKind = inferTaskKindFromPrompt({
     prompt: parsedBody.prompt,
     chatMode: parsedBody.chatMode,
-    existingFileCount: parsedBody.filesSnapshot?.length ?? 0,
+    existingFileCount: combinedExistingPaths.length,
     isAutoHeal: Boolean(autoHealAttempt),
   });
   const routedModel = routeTaskToModel({
@@ -128,7 +170,7 @@ export async function action({ request, context }: ActionFunctionArgs) {
     prompt: fullPrompt,
     model: routedModel.model,
     chatMode: parsedBody.chatMode,
-    filesSnapshot: parsedBody.filesSnapshot,
+    filesSnapshot: effectiveFilesSnapshot.length > 0 ? effectiveFilesSnapshot : undefined,
     env,
     signal: request.signal,
   });

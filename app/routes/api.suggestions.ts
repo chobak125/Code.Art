@@ -192,7 +192,7 @@ async function suggestionsAction({ request, context }: ActionFunctionArgs) {
             prompt: codexPrompt,
             model: routed.model,
             env,
-            timeoutMs: 12_000,
+            timeoutMs: 7_000,
           });
 
           const parsedSuggestions = text ? parseJsonSuggestions(text) : [];

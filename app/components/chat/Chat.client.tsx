@@ -984,34 +984,15 @@ export const ChatImpl = memo(
               autoHealStateRef.current = createAutoHealState();
             }
 
-            // Unified Starter Seeding (identical to API mode — eliminates 0-file cold starts in Codex CLI)
-            const existingPaths = Object.keys(workbenchStore.files.get());
-
-            const starterPlan = await resolveUnifiedStarterFiles({
-              existingFilePaths: existingPaths,
-              userPrompt: enrichedMessageContent,
-              chatMode,
-            });
-
-            if (starterPlan.shouldSeed && starterPlan.files.length > 0) {
-              setBuildStage({
-                phase: 'seeding-starter',
-                labelFa: 'در حال آماده‌سازی قالب استاندارد رابط کاربری (Tailwind + shadcn/ui + RTL)...',
-              });
-
-              for (const starterFile of starterPlan.files) {
-                const fullPath = starterFile.path.startsWith('/home/project/')
-                  ? starterFile.path
-                  : `/home/project/${starterFile.path.replace(/^\/+/, '')}`;
-                await workbenchStore.createFile(fullPath, starterFile.content);
-              }
-            }
-
+            /*
+             * Starter seeding for Web Codex CLI now runs atomically on the server in `/api/codex/chat`
+             * (zero race condition with chat navigation or workbenchStore.reset()).
+             */
             setBuildStage({
               phase: 'building',
               labelFa: isAutoHealTurn
                 ? 'در حال رفع خودکار خطاها با هوش مصنوعی...'
-                : 'در حال معماری و پیاده‌سازی پروژه...',
+                : 'در حال آماده‌سازی قالب، تحلیل درخواست و پیاده‌سازی پروژه...',
             });
 
             const conversationHistory = messages
