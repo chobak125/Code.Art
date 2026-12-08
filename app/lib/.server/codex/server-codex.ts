@@ -968,6 +968,7 @@ export async function runServerCodexQuickCompletion(input: {
     kind: 'thinking' | 'command' | 'info';
     status: 'in-progress' | 'complete';
     message: string;
+    detail?: string;
   }) => void;
 }): Promise<string | null> {
   const maxRetries = Math.max(0, input.retries ?? 1);
@@ -998,6 +999,7 @@ async function runServerCodexQuickCompletionOnce(input: {
     kind: 'thinking' | 'command' | 'info';
     status: 'in-progress' | 'complete';
     message: string;
+    detail?: string;
   }) => void;
 }): Promise<string | null> {
   const codexHome = getUserCodexHomeDir(input.ownerKey, input.env);
@@ -1067,6 +1069,7 @@ async function runServerCodexQuickCompletionOnce(input: {
             kind: progressEvt.kind === 'command' ? 'command' : progressEvt.kind === 'thinking' ? 'thinking' : 'info',
             status: progressEvt.status,
             message: progressEvt.message,
+            detail: progressEvt.detail,
           });
         }
 

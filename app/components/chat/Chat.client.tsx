@@ -1165,6 +1165,7 @@ export const ChatImpl = memo(
                     kind?: 'thinking' | 'command' | 'info';
                     status?: 'in-progress' | 'complete';
                     message?: string;
+                    detail?: string;
                     plan?: StructuredPlan;
                     error?: string;
                   };
@@ -1177,6 +1178,7 @@ export const ChatImpl = memo(
                       kind: timelineKind,
                       status: evt.status === 'complete' ? 'complete' : 'in-progress',
                       title: evt.message,
+                      detail: evt.detail,
                     });
                     setProgressAnnotations((prev) => {
                       const nextItem: ProgressAnnotation = {
