@@ -5,6 +5,7 @@ import { runPhase4Migrations } from './migrations/002_phase4_project_databases';
 import { runPhase6ServerKeysMigration } from './migrations/003_phase6_server_provider_keys';
 import { runPhase7RulesSkillsMigration } from './migrations/004_phase7_rules_skills';
 import { runPhase8ChatSnapshotsMigration } from './migrations/005_phase8_chat_snapshots';
+import { runPhase9PublishedDeploymentsMigration } from './migrations/006_phase9_published_deployments';
 import type { DbBackend, DbExecutor, DbQueryResult } from './types';
 import { hashPassword } from '~/lib/.server/auth/password';
 import { createScopedLogger } from '~/utils/logger';
@@ -179,6 +180,7 @@ export async function ensureDatabaseReady(env?: RuntimeEnv): Promise<DbBackend> 
         await runPhase6ServerKeysMigration(backend);
         await runPhase7RulesSkillsMigration(backend);
         await runPhase8ChatSnapshotsMigration(backend);
+        await runPhase9PublishedDeploymentsMigration(backend);
         await seedBootstrapAdmin(backend, env);
       } else {
         // Serialize concurrent process/worker startups on fresh PostgreSQL schemas
@@ -189,6 +191,7 @@ export async function ensureDatabaseReady(env?: RuntimeEnv): Promise<DbBackend> 
           await runPhase6ServerKeysMigration(tx);
           await runPhase7RulesSkillsMigration(tx);
           await runPhase8ChatSnapshotsMigration(tx);
+          await runPhase9PublishedDeploymentsMigration(tx);
           await seedBootstrapAdmin(tx, env);
         });
       }

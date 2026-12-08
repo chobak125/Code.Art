@@ -1,7 +1,9 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { createReadStream, promises as fs } from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
+import path from 'node:path';
 import { WebSocketServer } from 'ws';
 
 const SESSION_COOKIE_NAME = 'codeart_session';
@@ -890,6 +892,158 @@ export function attachRuntimeWebSocketGateway(httpServer, env = process.env) {
   });
 
   return wss;
+}
+
+const PUBLISHED_MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.ico': 'image/x-icon',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.ttf': 'font/ttf',
+  '.txt': 'text/plain; charset=utf-8',
+};
+
+/**
+ * Publicly serves published CodeArt Cloud apps via:
+ * 1. Subdomain: `https://<slug>.<CODEART_PUBLISH_DOMAIN>/...`
+ * 2. Verified Custom Domain: `https://<custom-domain>/...` (via `_domains.json`)
+ * 3. Path fallback: `/app/<slug>/...` (works on localhost & raw VPS IPs without wildcard DNS)
+ */
+export async function handlePublishedAppRequest(req, res, env = process.env) {
+  if (!req.url || (req.method !== 'GET' && req.method !== 'HEAD')) {
+    return false;
+  }
+
+  const publishRoot = env.CODEART_PUBLISH_ROOT
+    ? path.resolve(env.CODEART_PUBLISH_ROOT)
+    : path.resolve(process.cwd(), '.codeart-published');
+
+  const parsedUrl = new URL(req.url, 'http://localhost');
+  const hostHeader = String(req.headers.host || '')
+    .toLowerCase()
+    .replace(/:\d+$/, '');
+  const baseDomain = String(env.CODEART_PUBLISH_DOMAIN || '')
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, '')
+    .replace(/\/.*$/, '');
+
+  let slug = null;
+  let subPath = parsedUrl.pathname || '/';
+
+  // 1. Subdomain match: <slug>.<baseDomain>
+  if (baseDomain && hostHeader.endsWith(`.${baseDomain}`)) {
+    const candidate = hostHeader.slice(0, -(baseDomain.length + 1));
+
+    if (candidate && /^[a-z0-9-]+$/.test(candidate)) {
+      slug = candidate;
+    }
+  }
+
+  // 2. Verified custom domain match via `_domains.json`
+  if (!slug && hostHeader && hostHeader !== 'localhost' && hostHeader !== '127.0.0.1') {
+    try {
+      const rawMap = await fs.readFile(path.join(publishRoot, '_domains.json'), 'utf8');
+      const map = JSON.parse(rawMap);
+
+      if (typeof map?.[hostHeader] === 'string' && map[hostHeader]) {
+        slug = map[hostHeader];
+      }
+    } catch {
+      /* no custom domains file yet */
+    }
+  }
+
+  // 3. Path fallback: /app/<slug>/...
+  if (!slug) {
+    const pathMatch = /^\/app\/([a-z0-9-]+)(\/.*)?$/i.exec(parsedUrl.pathname);
+
+    if (pathMatch) {
+      slug = pathMatch[1].toLowerCase();
+      subPath = pathMatch[2] || '/';
+    }
+  }
+
+  if (!slug) {
+    return false;
+  }
+
+  const appDir = path.resolve(publishRoot, slug);
+
+  if (!appDir.startsWith(publishRoot + path.sep)) {
+    return false;
+  }
+
+  try {
+    const appStat = await fs.stat(appDir);
+
+    if (!appStat.isDirectory()) {
+      return false;
+    }
+  } catch {
+    return false;
+  }
+
+  let rel = '/';
+
+  try {
+    rel = decodeURIComponent(subPath);
+  } catch {
+    rel = '/';
+  }
+
+  const cleanRel = rel.replace(/^\/+/, '');
+  let targetFile = path.resolve(appDir, cleanRel || 'index.html');
+
+  if (!targetFile.startsWith(appDir + path.sep) && targetFile !== path.join(appDir, 'index.html')) {
+    return false;
+  }
+
+  let stat = null;
+
+  try {
+    stat = await fs.stat(targetFile);
+  } catch {
+    stat = null;
+  }
+
+  // SPA fallback to index.html for client-side routes
+  if (!stat || !stat.isFile()) {
+    targetFile = path.join(appDir, 'index.html');
+
+    try {
+      stat = await fs.stat(targetFile);
+    } catch {
+      return false;
+    }
+  }
+
+  const ext = path.extname(targetFile).toLowerCase();
+  const contentType = PUBLISHED_MIME_TYPES[ext] || 'application/octet-stream';
+
+  res.statusCode = 200;
+  res.setHeader('Content-Type', contentType);
+  res.setHeader('Content-Length', stat.size);
+  res.setHeader('Cache-Control', ext === '.html' ? 'no-cache' : 'public, max-age=3600');
+
+  if (req.method === 'HEAD') {
+    res.end();
+    return true;
+  }
+
+  createReadStream(targetFile).pipe(res);
+
+  return true;
 }
 
 export async function closeRuntimeGateway() {

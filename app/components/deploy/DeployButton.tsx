@@ -8,6 +8,7 @@ import { GitHubDeploymentDialog } from '~/components/deploy/GitHubDeploymentDial
 import { useGitLabDeploy } from '~/components/deploy/GitLabDeploy.client';
 import { GitLabDeploymentDialog } from '~/components/deploy/GitLabDeploymentDialog';
 import { useNetlifyDeploy } from '~/components/deploy/NetlifyDeploy.client';
+import { PublishDialog } from '~/components/deploy/PublishDialog';
 import { useVercelDeploy } from '~/components/deploy/VercelDeploy.client';
 import { PLATFORM_CONFIG } from '~/config/platform';
 import { isGitLabConnected } from '~/lib/stores/gitlabConnection';
@@ -43,6 +44,7 @@ export const DeployButton = ({
   const { handleNetlifyDeploy } = useNetlifyDeploy();
   const { handleGitHubDeploy } = useGitHubDeploy();
   const { handleGitLabDeploy } = useGitLabDeploy();
+  const [showPublishDialog, setShowPublishDialog] = useState(false);
   const [showGitHubDeploymentDialog, setShowGitHubDeploymentDialog] = useState(false);
   const [showGitLabDeploymentDialog, setShowGitLabDeploymentDialog] = useState(false);
   const [githubDeploymentFiles, setGithubDeploymentFiles] = useState<Record<string, string> | null>(null);
@@ -149,6 +151,14 @@ export const DeployButton = ({
             sideOffset={5}
             align="end"
           >
+            <DropdownMenu.Item
+              className="cursor-pointer flex items-center w-full px-4 py-2 text-sm font-medium text-emerald-400 hover:bg-emerald-500/15 gap-2 rounded-md"
+              onClick={() => setShowPublishDialog(true)}
+            >
+              <span className="i-ph:cloud-arrow-up-duotone text-lg" />
+              <span className="mx-auto">انتشار روی سرور ابری CodeArt</span>
+            </DropdownMenu.Item>
+            <DropdownMenu.Separator className="my-1 h-px bg-bolt-elements-borderColor" />
             {PLATFORM_CONFIG.features.externalDeployments.netlify && (
               <DropdownMenu.Item
                 className={classNames(
@@ -246,6 +256,9 @@ export const DeployButton = ({
           </DropdownMenu.Content>
         </DropdownMenu.Root>
       </div>
+
+      {/* CodeArt Cloud 1-Click Publish + Custom Domain + SSL Dialog */}
+      <PublishDialog isOpen={showPublishDialog} onClose={() => setShowPublishDialog(false)} />
 
       {/* GitHub Deployment Dialog */}
       {showGitHubDeploymentDialog && githubDeploymentFiles && (

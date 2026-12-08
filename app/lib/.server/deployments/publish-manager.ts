@@ -1,0 +1,652 @@
+import { spawn } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
+import dns from 'node:dns/promises';
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+import { ensureDatabaseReady, isDatabaseConfigured, resolveEnvVar, type RuntimeEnv } from '~/lib/.server/db/client';
+import { getWorkspaceHostDir } from '~/lib/.server/runtime/workspace-paths';
+
+export type DomainStatus = 'none' | 'pending_dns' | 'verified' | 'ssl_active' | 'error';
+
+export interface PublishedDeploymentRecord {
+  id: string;
+  ownerKey: string;
+  userId?: string | null;
+  workspaceId: string;
+  slug: string;
+  customDomain: string | null;
+  domainVerificationToken: string | null;
+  domainStatus: DomainStatus;
+  deployMode: 'static' | 'fullstack';
+  buildDir: string;
+  status: 'building' | 'live' | 'failed' | 'stopped';
+  version: number;
+  lastBuildLog: string;
+  publicUrl: string;
+  publishedAt: string;
+  updatedAt: string;
+}
+
+export function getPublishRootDir(env?: RuntimeEnv): string {
+  const configured = resolveEnvVar('CODEART_PUBLISH_ROOT', env)?.trim();
+
+  if (configured) {
+    return path.resolve(configured);
+  }
+
+  return path.resolve(process.cwd(), '.codeart-published');
+}
+
+export function getPublishBaseDomain(env?: RuntimeEnv): string | null {
+  const raw = resolveEnvVar('CODEART_PUBLISH_DOMAIN', env)?.trim().toLowerCase();
+
+  if (!raw) {
+    return null;
+  }
+
+  return raw.replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+}
+
+export function normalizeDeploySlug(raw: string, fallbackWorkspaceId = 'app'): string {
+  const cleaned = String(raw || '')
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .replace(/-{2,}/g, '-')
+    .slice(0, 42);
+
+  if (cleaned.length >= 3) {
+    return cleaned;
+  }
+
+  const hash = createHash('sha256').update(`${fallbackWorkspaceId}:${Date.now()}`).digest('hex').slice(0, 8);
+
+  return `app-${hash}`;
+}
+
+export function normalizeCustomDomain(raw: string): string | null {
+  const cleaned = String(raw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, '')
+    .replace(/\/.*$/, '')
+    .replace(/:\d+$/, '');
+
+  if (
+    !cleaned ||
+    cleaned.length > 253 ||
+    !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/.test(cleaned)
+  ) {
+    return null;
+  }
+
+  return cleaned;
+}
+
+export function buildPublicDeployUrl(input: {
+  slug: string;
+  customDomain?: string | null;
+  domainStatus?: DomainStatus;
+  requestOrigin?: string;
+  publishBaseDomain?: string | null;
+}): string {
+  if (input.customDomain && (input.domainStatus === 'verified' || input.domainStatus === 'ssl_active')) {
+    return `https://${input.customDomain}`;
+  }
+
+  if (input.publishBaseDomain) {
+    return `https://${input.slug}.${input.publishBaseDomain}`;
+  }
+
+  const origin = (input.requestOrigin || 'http://localhost:5173').replace(/\/+$/, '');
+
+  return `${origin}/app/${encodeURIComponent(input.slug)}/`;
+}
+
+function getRegistryPath(env?: RuntimeEnv): string {
+  return path.join(getPublishRootDir(env), '_registry.json');
+}
+
+function getDomainsMapPath(env?: RuntimeEnv): string {
+  return path.join(getPublishRootDir(env), '_domains.json');
+}
+
+async function readFileRegistry(env?: RuntimeEnv): Promise<Record<string, PublishedDeploymentRecord>> {
+  try {
+    const raw = await fs.readFile(getRegistryPath(env), 'utf8');
+    return JSON.parse(raw) as Record<string, PublishedDeploymentRecord>;
+  } catch {
+    return {};
+  }
+}
+
+async function writeFileRegistry(records: Record<string, PublishedDeploymentRecord>, env?: RuntimeEnv): Promise<void> {
+  const root = getPublishRootDir(env);
+  await fs.mkdir(root, { recursive: true });
+  await fs.writeFile(getRegistryPath(env), JSON.stringify(records, null, 2), 'utf8');
+
+  // Also maintain fast domain -> slug index for server/runtime-gateway.mjs
+  const domainsMap: Record<string, string> = {};
+
+  for (const rec of Object.values(records)) {
+    if (
+      rec.status === 'live' &&
+      rec.customDomain &&
+      (rec.domainStatus === 'verified' || rec.domainStatus === 'ssl_active')
+    ) {
+      domainsMap[rec.customDomain.toLowerCase()] = rec.slug;
+    }
+  }
+
+  await fs.writeFile(getDomainsMapPath(env), JSON.stringify(domainsMap, null, 2), 'utf8');
+}
+
+async function runBuildCommand(
+  cwd: string,
+  command: string,
+  timeoutMs = 120_000,
+): Promise<{ exitCode: number; log: string }> {
+  return new Promise((resolve) => {
+    const child = spawn(command, {
+      cwd,
+      shell: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+      env: { ...process.env, CI: 'true' },
+    });
+
+    let out = '';
+
+    const append = (chunk: Buffer | string) => {
+      out += chunk.toString();
+
+      if (out.length > 24_000) {
+        out = out.slice(-24_000);
+      }
+    };
+
+    child.stdout?.on('data', append);
+    child.stderr?.on('data', append);
+
+    const timer = setTimeout(() => {
+      try {
+        child.kill('SIGTERM');
+      } catch {
+        /* ignore */
+      }
+
+      resolve({ exitCode: 124, log: `${out}\n[Timeout after ${Math.round(timeoutMs / 1000)}s]` });
+    }, timeoutMs);
+
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      resolve({ exitCode: code ?? 1, log: out });
+    });
+
+    child.on('error', (err) => {
+      clearTimeout(timer);
+      resolve({ exitCode: 1, log: `${out}\n${err.message}` });
+    });
+  });
+}
+
+async function copyDirectoryRecursive(src: string, dest: string): Promise<void> {
+  await fs.mkdir(dest, { recursive: true });
+
+  const entries = await fs.readdir(src, { withFileTypes: true });
+
+  for (const entry of entries) {
+    if (entry.name === 'node_modules' || entry.name === '.git' || entry.name === '.codeart') {
+      continue;
+    }
+
+    const srcPath = path.join(src, entry.name);
+    const destPath = path.join(dest, entry.name);
+
+    if (entry.isDirectory()) {
+      await copyDirectoryRecursive(srcPath, destPath);
+    } else if (entry.isFile()) {
+      await fs.copyFile(srcPath, destPath);
+    }
+  }
+}
+
+async function pathExists(target: string): Promise<boolean> {
+  try {
+    await fs.access(target);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function getWorkspaceDeployment(input: {
+  ownerKey: string;
+  workspaceId: string;
+  requestOrigin?: string;
+  env?: RuntimeEnv;
+}): Promise<PublishedDeploymentRecord | null> {
+  const publishBaseDomain = getPublishBaseDomain(input.env);
+
+  if (isDatabaseConfigured(input.env)) {
+    const db = await ensureDatabaseReady(input.env);
+
+    const res = await db.query<{
+      id: string;
+      owner_key: string;
+      user_id: string | null;
+      workspace_id: string;
+      slug: string;
+      custom_domain: string | null;
+      domain_verification_token: string | null;
+      domain_status: DomainStatus;
+      deploy_mode: 'static' | 'fullstack';
+      build_dir: string;
+      status: 'building' | 'live' | 'failed' | 'stopped';
+      version: number;
+      last_build_log: string | null;
+      published_at: string;
+      updated_at: string;
+    }>(`SELECT * FROM published_deployments WHERE owner_key = $1 AND workspace_id = $2 LIMIT 1`, [
+      input.ownerKey,
+      input.workspaceId,
+    ]);
+
+    const row = res.rows[0];
+
+    if (row) {
+      return {
+        id: row.id,
+        ownerKey: row.owner_key,
+        userId: row.user_id,
+        workspaceId: row.workspace_id,
+        slug: row.slug,
+        customDomain: row.custom_domain,
+        domainVerificationToken: row.domain_verification_token,
+        domainStatus: row.domain_status,
+        deployMode: row.deploy_mode,
+        buildDir: row.build_dir,
+        status: row.status,
+        version: row.version,
+        lastBuildLog: row.last_build_log || '',
+        publicUrl: buildPublicDeployUrl({
+          slug: row.slug,
+          customDomain: row.custom_domain,
+          domainStatus: row.domain_status,
+          requestOrigin: input.requestOrigin,
+          publishBaseDomain,
+        }),
+        publishedAt: String(row.published_at),
+        updatedAt: String(row.updated_at),
+      };
+    }
+  }
+
+  const registry = await readFileRegistry(input.env);
+
+  const found = Object.values(registry).find(
+    (r) => r.ownerKey === input.ownerKey && r.workspaceId === input.workspaceId,
+  );
+
+  if (!found) {
+    return null;
+  }
+
+  return {
+    ...found,
+    publicUrl: buildPublicDeployUrl({
+      slug: found.slug,
+      customDomain: found.customDomain,
+      domainStatus: found.domainStatus,
+      requestOrigin: input.requestOrigin,
+      publishBaseDomain,
+    }),
+  };
+}
+
+export async function publishWorkspaceApp(input: {
+  ownerKey: string;
+  userId?: string | null;
+  workspaceId: string;
+  requestedSlug?: string;
+  filesSnapshot?: Array<{ relativePath: string; content: string }>;
+  requestOrigin?: string;
+  env?: RuntimeEnv;
+}): Promise<PublishedDeploymentRecord> {
+  const existing = await getWorkspaceDeployment({
+    ownerKey: input.ownerKey,
+    workspaceId: input.workspaceId,
+    requestOrigin: input.requestOrigin,
+    env: input.env,
+  });
+
+  const slug = existing?.slug || normalizeDeploySlug(input.requestedSlug || input.workspaceId, input.workspaceId);
+  const workspaceDir = getWorkspaceHostDir(input.ownerKey, input.workspaceId, input.env);
+  await fs.mkdir(workspaceDir, { recursive: true });
+
+  // Sync client files snapshot if provided (ensures WebContainer projects publish seamlessly too!)
+  if (Array.isArray(input.filesSnapshot) && input.filesSnapshot.length > 0) {
+    const resolvedRoot = path.resolve(workspaceDir);
+
+    for (const file of input.filesSnapshot) {
+      const cleanRel = file.relativePath.replace(/\\/g, '/').replace(/^\/+/, '');
+
+      if (!cleanRel || cleanRel.includes('..') || cleanRel.startsWith('node_modules/')) {
+        continue;
+      }
+
+      const full = path.resolve(resolvedRoot, cleanRel);
+
+      if (!full.startsWith(resolvedRoot + path.sep)) {
+        continue;
+      }
+
+      await fs.mkdir(path.dirname(full), { recursive: true });
+      await fs.writeFile(full, file.content, 'utf8');
+    }
+  }
+
+  let buildLog = '';
+  let sourceOutputDir = workspaceDir;
+
+  const pkgPath = path.join(workspaceDir, 'package.json');
+
+  if (await pathExists(pkgPath)) {
+    const pkgRaw = await fs.readFile(pkgPath, 'utf8').catch(() => '{}');
+    const pkg = JSON.parse(pkgRaw) as { scripts?: Record<string, string> };
+
+    if (!(await pathExists(path.join(workspaceDir, 'node_modules')))) {
+      const installRes = await runBuildCommand(workspaceDir, 'npm install --no-audit --no-fund', 120_000);
+      buildLog += `$ npm install\n${installRes.log}\n`;
+
+      if (installRes.exitCode !== 0) {
+        throw new Error(`نصب وابستگی‌ها ناموفق بود:\n${installRes.log.slice(-800)}`);
+      }
+    }
+
+    if (pkg.scripts?.build) {
+      const buildRes = await runBuildCommand(workspaceDir, 'npm run build', 120_000);
+      buildLog += `$ npm run build\n${buildRes.log}\n`;
+
+      if (buildRes.exitCode !== 0) {
+        throw new Error(`بیلد پروژه برای انتشار ناموفق بود:\n${buildRes.log.slice(-1000)}`);
+      }
+    }
+
+    const candidates = [
+      path.join(workspaceDir, 'dist'),
+      path.join(workspaceDir, 'build', 'client'),
+      path.join(workspaceDir, 'build'),
+      path.join(workspaceDir, 'out'),
+    ];
+
+    for (const candidate of candidates) {
+      if (await pathExists(path.join(candidate, 'index.html'))) {
+        sourceOutputDir = candidate;
+        break;
+      }
+    }
+  }
+
+  const publishRoot = getPublishRootDir(input.env);
+  const targetDir = path.join(publishRoot, slug);
+  const stagingDir = `${targetDir}.staging-${Date.now()}`;
+
+  await fs.mkdir(publishRoot, { recursive: true });
+  await copyDirectoryRecursive(sourceOutputDir, stagingDir);
+
+  await fs.rm(targetDir, { recursive: true, force: true });
+  await fs.rename(stagingDir, targetDir);
+
+  const nowIso = new Date().toISOString();
+  const nextVersion = (existing?.version ?? 0) + 1;
+  const publishBaseDomain = getPublishBaseDomain(input.env);
+
+  const record: PublishedDeploymentRecord = {
+    id: existing?.id || randomUUID(),
+    ownerKey: input.ownerKey,
+    userId: input.userId ?? existing?.userId ?? null,
+    workspaceId: input.workspaceId,
+    slug,
+    customDomain: existing?.customDomain ?? null,
+    domainVerificationToken: existing?.domainVerificationToken ?? null,
+    domainStatus: existing?.domainStatus ?? 'none',
+    deployMode: 'static',
+    buildDir: targetDir,
+    status: 'live',
+    version: nextVersion,
+    lastBuildLog: buildLog.trim() || 'انتشار فایل‌های استاتیک با موفقیت انجام شد.',
+    publicUrl: buildPublicDeployUrl({
+      slug,
+      customDomain: existing?.customDomain,
+      domainStatus: existing?.domainStatus,
+      requestOrigin: input.requestOrigin,
+      publishBaseDomain,
+    }),
+    publishedAt: nowIso,
+    updatedAt: nowIso,
+  };
+
+  const registry = await readFileRegistry(input.env);
+  registry[slug] = record;
+  await writeFileRegistry(registry, input.env);
+
+  if (isDatabaseConfigured(input.env)) {
+    const db = await ensureDatabaseReady(input.env);
+    await db.query(
+      `INSERT INTO published_deployments (
+         id, owner_key, user_id, workspace_id, slug, custom_domain, domain_verification_token,
+         domain_status, deploy_mode, build_dir, status, version, last_build_log, published_at, updated_at
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,NOW(),NOW())
+       ON CONFLICT (owner_key, workspace_id) DO UPDATE SET
+         slug = EXCLUDED.slug,
+         build_dir = EXCLUDED.build_dir,
+         status = 'live',
+         version = EXCLUDED.version,
+         last_build_log = EXCLUDED.last_build_log,
+         published_at = NOW(),
+         updated_at = NOW()`,
+      [
+        record.id,
+        record.ownerKey,
+        record.userId,
+        record.workspaceId,
+        record.slug,
+        record.customDomain,
+        record.domainVerificationToken,
+        record.domainStatus,
+        record.deployMode,
+        record.buildDir,
+        record.status,
+        record.version,
+        record.lastBuildLog,
+      ],
+    );
+  }
+
+  return record;
+}
+
+export async function attachAndVerifyCustomDomain(input: {
+  ownerKey: string;
+  workspaceId: string;
+  customDomain: string;
+  verifyNow?: boolean;
+  requestOrigin?: string;
+  env?: RuntimeEnv;
+}): Promise<{ deployment: PublishedDeploymentRecord; verified: boolean; dnsMessageFa: string }> {
+  const normalized = normalizeCustomDomain(input.customDomain);
+
+  if (!normalized) {
+    throw new Error('فرمت دامنه اختصاصی نامعتبر است (مثال: app.example.com).');
+  }
+
+  const existing = await getWorkspaceDeployment({
+    ownerKey: input.ownerKey,
+    workspaceId: input.workspaceId,
+    requestOrigin: input.requestOrigin,
+    env: input.env,
+  });
+
+  if (!existing) {
+    throw new Error('ابتدا پروژه را منتشر کنید، سپس دامنه اختصاصی متصل کنید.');
+  }
+
+  const token =
+    existing.customDomain === normalized && existing.domainVerificationToken
+      ? existing.domainVerificationToken
+      : `codeart-verify=${createHash('sha256').update(`${existing.slug}:${normalized}:${existing.id}`).digest('hex').slice(0, 24)}`;
+
+  let domainStatus: DomainStatus = 'pending_dns';
+  let verified = false;
+  let dnsMessageFa = `رکورد TXT را برای _codeart-verify.${normalized} و رکورد CNAME را ثبت کرده و سپس دکمه بررسی DNS را بزنید.`;
+
+  if (input.verifyNow) {
+    const baseDomain = getPublishBaseDomain(input.env);
+
+    let txtMatched = false;
+    let cnameMatched = false;
+
+    try {
+      const txtRecords = await dns.resolveTxt(`_codeart-verify.${normalized}`);
+      txtMatched = txtRecords.some((chunks) => chunks.join('').includes(token));
+    } catch {
+      txtMatched = false;
+    }
+
+    if (baseDomain) {
+      try {
+        const cnames = await dns.resolveCname(normalized);
+        cnameMatched = cnames.some((c) => c.toLowerCase().replace(/\.$/, '').endsWith(baseDomain));
+      } catch {
+        cnameMatched = false;
+      }
+    }
+
+    if (txtMatched || cnameMatched) {
+      verified = true;
+      domainStatus = 'ssl_active';
+      dnsMessageFa = `دامنه ${normalized} با موفقیت تأیید شد و برای صدور خودکار گواهی SSL آماده است.`;
+    } else {
+      domainStatus = 'pending_dns';
+      dnsMessageFa = `هنوز رکوردهای DNS برای ${normalized} منتشر نشده‌اند. پس از ثبت CNAME و TXT چند دقیقه صبر کرده و دوباره بررسی کنید.`;
+    }
+  }
+
+  const publishBaseDomain = getPublishBaseDomain(input.env);
+
+  const updated: PublishedDeploymentRecord = {
+    ...existing,
+    customDomain: normalized,
+    domainVerificationToken: token,
+    domainStatus,
+    publicUrl: buildPublicDeployUrl({
+      slug: existing.slug,
+      customDomain: normalized,
+      domainStatus,
+      requestOrigin: input.requestOrigin,
+      publishBaseDomain,
+    }),
+    updatedAt: new Date().toISOString(),
+  };
+
+  const registry = await readFileRegistry(input.env);
+  registry[updated.slug] = updated;
+  await writeFileRegistry(registry, input.env);
+
+  if (isDatabaseConfigured(input.env)) {
+    const db = await ensureDatabaseReady(input.env);
+    await db.query(
+      `UPDATE published_deployments
+       SET custom_domain = $3, domain_verification_token = $4, domain_status = $5, updated_at = NOW()
+       WHERE owner_key = $1 AND workspace_id = $2`,
+      [input.ownerKey, input.workspaceId, normalized, token, domainStatus],
+    );
+  }
+
+  return { deployment: updated, verified, dnsMessageFa };
+}
+
+export async function unpublishWorkspaceApp(input: {
+  ownerKey: string;
+  workspaceId: string;
+  env?: RuntimeEnv;
+}): Promise<boolean> {
+  const existing = await getWorkspaceDeployment({
+    ownerKey: input.ownerKey,
+    workspaceId: input.workspaceId,
+    env: input.env,
+  });
+
+  if (!existing) {
+    return false;
+  }
+
+  await fs.rm(existing.buildDir, { recursive: true, force: true }).catch(() => undefined);
+
+  const registry = await readFileRegistry(input.env);
+  delete registry[existing.slug];
+  await writeFileRegistry(registry, input.env);
+
+  if (isDatabaseConfigured(input.env)) {
+    const db = await ensureDatabaseReady(input.env);
+    await db.query(`DELETE FROM published_deployments WHERE owner_key = $1 AND workspace_id = $2`, [
+      input.ownerKey,
+      input.workspaceId,
+    ]);
+  }
+
+  return true;
+}
+
+/**
+ * Standard Caddy / ACME On-Demand TLS verification endpoint logic.
+ * Returns true ONLY for valid published subdomains or verified custom domains.
+ */
+export async function checkDomainForOnDemandTls(rawDomain: string, env?: RuntimeEnv): Promise<boolean> {
+  const domain = normalizeCustomDomain(rawDomain);
+
+  if (!domain) {
+    return false;
+  }
+
+  const baseDomain = getPublishBaseDomain(env);
+  const registry = await readFileRegistry(env);
+
+  if (baseDomain && domain.endsWith(`.${baseDomain}`)) {
+    const slug = domain.slice(0, -(baseDomain.length + 1));
+
+    if (slug && registry[slug]?.status === 'live') {
+      return true;
+    }
+  }
+
+  if (
+    Object.values(registry).some(
+      (r) =>
+        r.status === 'live' &&
+        r.customDomain?.toLowerCase() === domain &&
+        (r.domainStatus === 'verified' || r.domainStatus === 'ssl_active'),
+    )
+  ) {
+    return true;
+  }
+
+  if (isDatabaseConfigured(env)) {
+    const db = await ensureDatabaseReady(env);
+
+    const res = await db.query<{ id: string }>(
+      `SELECT id FROM published_deployments
+       WHERE status = 'live' AND (
+         (custom_domain = $1 AND domain_status IN ('verified', 'ssl_active'))
+         OR ($2::text IS NOT NULL AND slug = $2)
+       ) LIMIT 1`,
+      [domain, baseDomain && domain.endsWith(`.${baseDomain}`) ? domain.slice(0, -(baseDomain.length + 1)) : null],
+    );
+
+    return res.rows.length > 0;
+  }
+
+  return false;
+}

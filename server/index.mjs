@@ -6,7 +6,12 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { RouterContextProvider } from 'react-router';
-import { attachRuntimeWebSocketGateway, closeRuntimeGateway, handlePreviewHttpRequest } from './runtime-gateway.mjs';
+import {
+  attachRuntimeWebSocketGateway,
+  closeRuntimeGateway,
+  handlePreviewHttpRequest,
+  handlePublishedAppRequest,
+} from './runtime-gateway.mjs';
 
 dotenv.config({ path: ['.env.local', '.env'], quiet: true });
 
@@ -144,6 +149,12 @@ async function startServer() {
       applySecurityHeaders(req, res);
 
       if (handleDesktopCors(req, res)) {
+        return;
+      }
+
+      const publishedServed = await handlePublishedAppRequest(req, res, process.env);
+
+      if (publishedServed) {
         return;
       }
 
