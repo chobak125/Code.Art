@@ -6,7 +6,7 @@ import { getServerCodexStatus, runServerCodexQuickCompletion } from '~/lib/.serv
 import type { RuntimeEnv } from '~/lib/.server/db/client';
 import { resolveProviderModelsForRouting } from '~/lib/.server/llm/resolve-routing-models';
 import { streamText } from '~/lib/.server/llm/stream-text';
-import { runPreBuildWebContext } from '~/lib/.server/llm/unified-web-research';
+import { runAiDrivenWebResearch } from '~/lib/.server/llm/unified-web-research';
 import { resolveWorkspaceOwner } from '~/lib/.server/runtime/workspace-auth';
 import { LLMManager } from '~/lib/modules/llm/manager';
 import { AUTO_MODEL_ID, routeTaskToModel } from '~/lib/modules/llm/model-router';
@@ -74,23 +74,28 @@ async function planAction({ request, context }: ActionFunctionArgs) {
   ): Promise<
     { ok: true; plan: StructuredPlan; source: string; modelUsed: string } | { ok: false; status: number; error: string }
   > => {
-    const buildLlmPromptWithResearch = async () => {
+    const buildLlmPromptWithResearch = async (
+      decideSearchWithAi?: (decisionPrompt: string) => Promise<string | null>,
+      decisionTimeoutMs?: number,
+    ) => {
       let webResearchContext: string | undefined;
 
-      if (!isRevision && body.webSearchEnabled !== false) {
-        webResearchContext = await runPreBuildWebContext(
-          body.prompt,
-          env as Record<string, string | undefined> | undefined,
-        );
-
-        if (webResearchContext) {
-          emitProgress?.({
-            label: 'web-research',
-            kind: 'info',
-            status: 'complete',
-            message: 'منابع زنده وب برای این درخواست بررسی شد',
-          });
-        }
+      if (!isRevision && body.webSearchEnabled !== false && decideSearchWithAi) {
+        webResearchContext = await runAiDrivenWebResearch({
+          userPrompt: body.prompt,
+          conversationSummary: body.conversationSummary,
+          decideWithAi: decideSearchWithAi,
+          decisionTimeoutMs,
+          env: env as Record<string, string | undefined> | undefined,
+          onSearchQuery: (query) => {
+            emitProgress?.({
+              label: `web-search-${query.slice(0, 24)}`,
+              kind: 'info',
+              status: 'complete',
+              message: `جستجوی وب: ${query}`,
+            });
+          },
+        });
       }
 
       const basePrompt = isRevision
@@ -121,7 +126,23 @@ async function planAction({ request, context }: ActionFunctionArgs) {
         return { ok: false, status: 401, error: status.hintFa || 'اکانت Codex CLI متصل نیست.' };
       }
 
-      const llmPrompt = await buildLlmPromptWithResearch();
+      const lightRouted = routeTaskToModel({
+        requestedModel: AUTO_MODEL_ID,
+        availableModels: status.models ?? [],
+        taskKind: 'suggestions',
+      });
+      const llmPrompt = await buildLlmPromptWithResearch(
+        (decisionPrompt) =>
+          runServerCodexQuickCompletion({
+            ownerKey: owner.ownerKey,
+            prompt: decisionPrompt,
+            model: lightRouted.model,
+            env,
+            timeoutMs: 7_500,
+            retries: 0,
+          }),
+        8_000,
+      );
 
       const routed = routeTaskToModel({
         requestedModel: body.model === AUTO_MODEL_ID || !body.model ? 'codex-auto' : body.model,
@@ -181,7 +202,32 @@ async function planAction({ request, context }: ActionFunctionArgs) {
       }
 
       try {
-        const llmPrompt = await buildLlmPromptWithResearch();
+        const lightRouted = routeTaskToModel({
+          requestedModel: AUTO_MODEL_ID,
+          availableModels: providerModels,
+          taskKind: 'suggestions',
+        });
+        const llmPrompt = await buildLlmPromptWithResearch(async (decisionPrompt) => {
+          const decisionRes = await streamText({
+            messages: [
+              {
+                role: 'user',
+                parts: [
+                  {
+                    type: 'text',
+                    text: `[Model: ${lightRouted.model}]\n\n[Provider: ${body.provider}]\n\n${decisionPrompt}`,
+                  },
+                ],
+              },
+            ],
+            env: guard.serverEnv as any,
+            apiKeys: guard.apiKeys,
+            providerSettings: guard.providerSettings,
+            options: { maxOutputTokens: 120 },
+          });
+
+          return await decisionRes.text;
+        });
 
         const result = await streamText({
           messages: [
@@ -204,21 +250,27 @@ async function planAction({ request, context }: ActionFunctionArgs) {
         let text = '';
         let reasoningBuf = '';
         let lastEmittedHeading = '';
+        let lastReasoningEmitAt = 0;
 
         for await (const part of result.fullStream) {
           if (part.type === 'reasoning-delta' && typeof (part as any).text === 'string') {
             reasoningBuf += (part as any).text;
 
-            const snippet = reasoningBuf.replace(/\s+/g, ' ').trim();
+            const now = Date.now();
 
-            if (snippet.length > 0) {
-              emitProgress?.({
-                label: 'llm-reasoning',
-                kind: 'thinking',
-                status: 'in-progress',
-                message: snippet.length > 140 ? `${snippet.slice(0, 137)}...` : snippet,
-                detail: snippet,
-              });
+            if (now - lastReasoningEmitAt >= 200) {
+              const snippet = reasoningBuf.replace(/\s+/g, ' ').trim();
+
+              if (snippet.length > 0) {
+                lastReasoningEmitAt = now;
+                emitProgress?.({
+                  label: 'llm-reasoning',
+                  kind: 'thinking',
+                  status: 'in-progress',
+                  message: snippet.length > 140 ? `${snippet.slice(0, 137)}...` : snippet,
+                  detail: snippet,
+                });
+              }
             }
           } else if (part.type === 'text-delta' && typeof (part as any).text === 'string') {
             text += (part as any).text;

@@ -17,6 +17,7 @@ import { createAgentStreamRecovery } from '~/lib/.server/llm/agent-stream';
 import { MAX_RESPONSE_SEGMENTS, MAX_TOKENS, type FileMap } from '~/lib/.server/llm/constants';
 import { shouldOptimizeRequestContext, getRecentChatStart } from '~/lib/.server/llm/context-optimization';
 import { createSummary } from '~/lib/.server/llm/create-summary';
+import { parseNanoClassifierVerdict, routeTaskHybrid } from '~/lib/.server/llm/hybrid-model-router';
 import { repairBuildToolCall } from '~/lib/.server/llm/project-tool-input';
 import { getWebResearchInstructions } from '~/lib/.server/llm/prompt-web-tools';
 import { resolveProviderModelsForRouting } from '~/lib/.server/llm/resolve-routing-models';
@@ -29,7 +30,7 @@ import { getAgentLoopInstructions, getAgentLoopProgress } from '~/lib/common/age
 import { CONTINUE_PROMPT } from '~/lib/common/prompts/prompts';
 import { getStarterBuildProgress } from '~/lib/common/starterBuild';
 import { LLMManager } from '~/lib/modules/llm/manager';
-import { AUTO_MODEL_ID, inferTaskKindFromPrompt, routeTaskToModel } from '~/lib/modules/llm/model-router';
+import { AUTO_MODEL_ID, routeTaskToModel } from '~/lib/modules/llm/model-router';
 import { createMessage, getMessageText } from '~/lib/persistence/messageMigration';
 import { getPluginToolDescriptions, getPluginTools } from '~/lib/plugins/adapters';
 import { compileRulesAndSkillsPrompt, type RuleSkillItem } from '~/lib/rules-skills/types';
@@ -92,27 +93,80 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
   let resolvedModel = rawModelProps.model;
   let auxiliaryLightModel: string | undefined;
 
+  const estimatedPromptChars = messages.reduce((acc, m) => acc + getMessageText(m).length, 0);
+
+  const guard = await prepareGuardedLlmExecution({
+    request,
+    env: context.cloudflare?.env as any,
+    provider: rawModelProps.provider,
+    model: resolvedModel,
+    estimatedPromptChars,
+    maxSteps: agentLoopEnabled ? Math.min(maxLLMSteps ?? 12, 12) : (maxLLMSteps ?? 1),
+  });
+
+  if (guard instanceof Response) {
+    return guard;
+  }
+
+  const { apiKeys, serverEnv } = guard;
+  const providerSettings: Record<string, IProviderSetting> = guard.providerSettings;
+
+  const cumulativeUsage = {
+    completionTokens: 0,
+    promptTokens: 0,
+    totalTokens: 0,
+  };
+
   if (rawModelProps.model === AUTO_MODEL_ID && lastUserMessage) {
-    const manager = LLMManager.getInstance(context.cloudflare?.env as any);
+    const manager = LLMManager.getInstance(serverEnv as any);
 
     const providerModels = await resolveProviderModelsForRouting(manager, rawModelProps.provider, {
-      serverEnv: context.cloudflare?.env as any,
+      apiKeys,
+      providerSettings,
+      serverEnv: serverEnv as any,
     });
 
     const lastText = getMessageText(lastUserMessage);
     const healMatch = lastText.match(/ATTEMPT\s+(\d+)\//i);
 
-    const taskKind = inferTaskKindFromPrompt({
+    const routed = await routeTaskHybrid({
+      requestedModel: AUTO_MODEL_ID,
+      availableModels: providerModels,
       prompt: lastText,
       chatMode: chatMode === 'discuss' ? 'discuss' : 'build',
       existingFileCount: Object.keys(files ?? {}).length,
       isAutoHeal: Boolean(healMatch),
-    });
-    const routed = routeTaskToModel({
-      requestedModel: AUTO_MODEL_ID,
-      availableModels: providerModels,
-      taskKind,
       autoHealAttempt: healMatch ? Number(healMatch[1]) : undefined,
+      nanoClassifier: async (classifierPrompt, lightModel) => {
+        const res = await streamText({
+          messages: [
+            {
+              role: 'user',
+              parts: [
+                {
+                  type: 'text',
+                  text: `[Model: ${lightModel}]\n\n[Provider: ${rawModelProps.provider}]\n\n${classifierPrompt}`,
+                },
+              ],
+            },
+          ],
+          env: serverEnv as any,
+          apiKeys,
+          providerSettings,
+          options: { maxOutputTokens: 12 },
+        });
+
+        const text = await res.text;
+        const usage = await Promise.resolve(res.usage).catch(() => undefined);
+
+        if (usage) {
+          cumulativeUsage.promptTokens += usage.inputTokens ?? 0;
+          cumulativeUsage.completionTokens += usage.outputTokens ?? 0;
+          cumulativeUsage.totalTokens += usage.totalTokens ?? 0;
+        }
+
+        return parseNanoClassifierVerdict(text);
+      },
     });
     resolvedModel = routed.model;
     auxiliaryLightModel = routeTaskToModel({
@@ -139,36 +193,6 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
   }
 
   const initialModelProps = { ...rawModelProps, model: resolvedModel };
-
-  const estimatedPromptChars = messages.reduce((acc, m) => acc + getMessageText(m).length, 0);
-
-  const guard = await prepareGuardedLlmExecution({
-    request,
-    env: context.cloudflare?.env as any,
-    provider: initialModelProps.provider,
-    model: initialModelProps.model,
-    estimatedPromptChars,
-    maxSteps: agentLoopEnabled ? Math.min(maxLLMSteps ?? 12, 12) : (maxLLMSteps ?? 1),
-  });
-
-  if (guard instanceof Response) {
-    return guard;
-  }
-
-  const { apiKeys, serverEnv } = guard;
-  const providerSettings: Record<string, IProviderSetting> = guard.providerSettings;
-
-  /*
-   * SwitchableStream is no longer used: its .switches counter was the only
-   * thing read and it never advanced, which left the MAX_RESPONSE_SEGMENTS guard
-   * dead. Continuation segments are now counted explicitly below.
-   */
-
-  const cumulativeUsage = {
-    completionTokens: 0,
-    promptTokens: 0,
-    totalTokens: 0,
-  };
 
   try {
     const mcpService = MCPService.getInstance();

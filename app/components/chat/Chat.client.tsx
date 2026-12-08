@@ -1694,7 +1694,7 @@ export const ChatImpl = memo(
             rulesAndSkillsPrompt: desktopRules,
             existingFilePaths: Object.keys(workbenchStore.files.get()),
             internalDbActive: projectDbStore.get().database?.status === 'active',
-            hasCliWebBridge: true,
+            hasCliWebBridge: mcpSettings.webSearchEnabled,
           });
 
           const desktopTaskKind = inferTaskKindFromPrompt({

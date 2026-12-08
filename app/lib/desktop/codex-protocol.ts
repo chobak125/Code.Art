@@ -353,6 +353,7 @@ export function parseCodexDeviceAuthOutput(rawOutput: string): {
 }
 
 import { getProductArchitectMandate } from '~/lib/common/prompts/product-architect';
+import { getUnifiedExecutionContractDirective } from '~/lib/orchestrator/execution-contract';
 import { detectIsPersianPrompt } from '~/lib/templates/codeart-shadcn-starter';
 
 export interface CodexConversationTurn {
@@ -438,31 +439,41 @@ export function buildCodexOrchestratedPrompt(input: {
         })
       : '';
 
+  const isLinuxHost = typeof process !== 'undefined' && process.platform === 'linux';
+
+  const executionContract =
+    input.chatMode === 'build'
+      ? getUnifiedExecutionContractDirective({
+          isCodexCli: true,
+          isLinuxHost,
+          hasWebSearchTool: input.hasCliWebBridge ?? true,
+        })
+      : '';
+
   const modeDirective =
     input.chatMode === 'discuss'
       ? [
           '[ROLE & MODE: CODEART ARCHITECT — DISCUSS ONLY]',
-          '- Answer thoughtfully and concretely in natural Persian (unless English is requested).',
+          '- Answer thoughtfully and concretely in the user’s language (natural Persian if Persian, English if English).',
           '- Do NOT modify workspace files.',
-          '- INFRASTRUCTURE IDENTITY: Every project runs on **سرور ابری CodeArt (CodeArt Cloud)** which provides an isolated Linux container (Node.js/TypeScript backend such as Fastify/Express/Hono) AND built-in **دیتابیس داخلی PostgreSQL سرور ابری CodeArt**. NEVER recommend external `supabase.com` cloud or Firebase as the default — always recommend **سرور ابری CodeArt و دیتابیس داخلی PostgreSQL آن** cleanly.',
+          '- INFRASTRUCTURE IDENTITY: Every project runs on **سرور ابری CodeArt (CodeArt Cloud)** which provides an isolated Linux container (Node.js/TypeScript backend) AND built-in **دیتابیس داخلی PostgreSQL سرور ابری CodeArt**. Prefer CodeArt Cloud over external Supabase/Firebase unless the user explicitly asks for another provider.',
           '- Reference the prior conversation context below seamlessly.',
         ].join('\n')
       : [
           '[ROLE & MODE: CODEART FULLSTACK BUILDER — AGENT / BUILD]',
           '- You have FULL read/write & shell execution access inside this workspace directory (`-C` root). Never modify files outside this workspace.',
-          '- ALWAYS prioritize `<current_user_request>` as the primary task to analyze, architect, and implement right now. NEVER waste turns searching git history to "recover" deleted files or asking the user for a ZIP/snapshot — directly build and implement the full requested application in this workspace.',
-          '- If `<conversation_history>` already specifies features/architecture from earlier turns, execute them IMMEDIATELY without re-asking clarifying questions!',
+          '- ALWAYS prioritize `<current_user_request>` as the primary task to analyze, architect, and implement right now. NEVER waste turns searching git history to "recover" deleted files or asking for a ZIP/snapshot.',
+          '- If `<conversation_history>` already specifies features/architecture from earlier turns, execute them IMMEDIATELY without re-asking clarifying questions.',
           files.length === 0
-            ? '- The workspace currently has 0 project files. Scaffold a complete, production-quality, runnable app (including `package.json`, build config, styles, components, and real logic — preferring React + Vite + TypeScript + Tailwind unless specified otherwise).'
+            ? '- The workspace currently has 0 project files. Scaffold a complete, production-quality, runnable app tailored to the user’s request.'
             : `- Existing workspace files (${files.length}): ${files.slice(0, 60).join(', ')}${files.length > 60 ? ' ...' : ''}`,
-          '- NEVER launch persistent dev/watch servers (such as `npm run dev`, `vite`, `vite preview`, or `--watch` commands) inside your shell calls because they hang non-interactive execution; only run bounded checks that terminate cleanly (e.g. `npx tsc --noEmit`, `npm run build`).',
-          '- IMPORTANT: Passing `npm run build` on Windows host does NOT prove container dependencies are installed (Node can resolve parent workspace packages on Windows), and NEVER run `npm install` on Windows creating a win32 `package-lock.json`. Linux `/home/project` installs dependencies cleanly inside the preview container — focus on ensuring `package.json`, `vite.config.ts`, TypeScript types, and source files are complete and valid.',
-          '- NEVER include local Windows filesystem paths (`D:\\...`, `C:\\...`), `cd "..."` shell snippets, or `<boltArtifact>`/`<boltAction>` XML tags in your text summary — CodeArt auto-syncs your workspace files and runs the preview automatically.',
-          '- Work cleanly end-to-end inside this workspace and finish with a clear Persian summary of implemented files and how to preview/use the app.',
+          '- NEVER launch persistent dev/watch servers (`npm run dev`, `vite`, `vite preview`, `--watch`) inside shell calls; only run bounded checks that terminate cleanly.',
+          '- NEVER include local host filesystem paths (`D:\\...`, `C:\\...`), `cd "..."` snippets, or `<boltArtifact>`/`<boltAction>` XML tags in your text summary — CodeArt auto-syncs your workspace files and runs the preview automatically.',
         ].join('\n');
 
   return [
     modeDirective,
+    executionContract,
     architectMandate,
     input.rulesAndSkillsPrompt || '',
     historyText ? `<conversation_history>\n${historyText}\n</conversation_history>` : '',

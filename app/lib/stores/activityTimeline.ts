@@ -144,7 +144,19 @@ function loadInitialTimelineState(): ActivityTimelineState {
     const parsed = JSON.parse(raw) as ActivityTimelineState;
 
     if (parsed && Array.isArray(parsed.entries)) {
-      return parsed;
+      // Never resume a stale ticking clock across a full page reload/crash
+      const lastCompleted = parsed.entries.reduce(
+        (max, e) => Math.max(max, e.completedAt ?? e.startedAt ?? 0),
+        parsed.turnStartedAt ?? 0,
+      );
+
+      return {
+        ...parsed,
+        turnFinishedAt:
+          parsed.turnStartedAt && !parsed.turnFinishedAt
+            ? Math.max(parsed.turnStartedAt + 1000, lastCompleted)
+            : parsed.turnFinishedAt,
+      };
     }
   } catch {
     /* ignore storage errors */

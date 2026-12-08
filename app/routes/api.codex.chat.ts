@@ -7,12 +7,12 @@ import {
   readWorkspaceFilesSnapshot,
 } from '~/lib/.server/codex/server-codex';
 import type { RuntimeEnv } from '~/lib/.server/db/client';
-import { runPreBuildWebContext } from '~/lib/.server/llm/unified-web-research';
+import { routeTaskHybrid } from '~/lib/.server/llm/hybrid-model-router';
 import { listRulesAndSkills } from '~/lib/.server/rules-skills/store';
 import { resolveWorkspaceOwner } from '~/lib/.server/runtime/workspace-auth';
 import { getWorkspaceHostDir } from '~/lib/.server/runtime/workspace-paths';
 import { buildCodexOrchestratedPrompt } from '~/lib/desktop/codex-protocol';
-import { AUTO_MODEL_ID, inferTaskKindFromPrompt, routeTaskToModel } from '~/lib/modules/llm/model-router';
+import { AUTO_MODEL_ID } from '~/lib/modules/llm/model-router';
 import { resolveUnifiedStarterFiles } from '~/lib/orchestrator/unified-build-pipeline';
 import { compileRulesAndSkillsPrompt, type RuleSkillItem } from '~/lib/rules-skills/types';
 
@@ -141,11 +141,6 @@ export async function action({ request, context }: ActionFunctionArgs) {
     ...new Set([...combinedExistingPaths, ...effectiveFilesSnapshot.map((f) => f.relativePath)]),
   ];
 
-  const webResearchContext =
-    parsedBody.chatMode === 'build' && parsedBody.webSearchEnabled !== false
-      ? await runPreBuildWebContext(parsedBody.prompt, env as Record<string, string | undefined> | undefined)
-      : undefined;
-
   const fullPrompt = buildCodexOrchestratedPrompt({
     chatMode: parsedBody.chatMode,
     userPrompt: parsedBody.prompt,
@@ -153,23 +148,19 @@ export async function action({ request, context }: ActionFunctionArgs) {
     rulesAndSkillsPrompt: compiledRulesPrompt,
     existingFilePaths: effectiveFilePaths,
     internalDbActive: parsedBody.internalDbActive ?? false,
-    webResearchContext,
-    hasCliWebBridge: true,
+    hasCliWebBridge: parsedBody.webSearchEnabled !== false,
   });
 
   const autoHealMatch = parsedBody.prompt.match(/ATTEMPT\s+(\d+)\//i);
   const autoHealAttempt = autoHealMatch ? Number(autoHealMatch[1]) : undefined;
 
-  const taskKind = inferTaskKindFromPrompt({
+  const routedModel = await routeTaskHybrid({
+    requestedModel: parsedBody.model === AUTO_MODEL_ID ? 'codex-auto' : parsedBody.model,
+    availableModels: status.models ?? [],
     prompt: parsedBody.prompt,
     chatMode: parsedBody.chatMode,
     existingFileCount: combinedExistingPaths.length,
     isAutoHeal: Boolean(autoHealAttempt),
-  });
-  const routedModel = routeTaskToModel({
-    requestedModel: parsedBody.model === AUTO_MODEL_ID ? 'codex-auto' : parsedBody.model,
-    availableModels: status.models ?? [],
-    taskKind,
     autoHealAttempt,
   });
 
