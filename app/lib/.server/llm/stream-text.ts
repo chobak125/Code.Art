@@ -10,6 +10,7 @@ import { discussPrompt } from '~/lib/common/prompts/discuss-prompt';
 import { getSystemPrompt } from '~/lib/common/prompts/prompts';
 import { LLMManager } from '~/lib/modules/llm/manager';
 import { DEFAULT_PROVIDER_NAME } from '~/lib/modules/llm/provider-metadata';
+import { getUnifiedExecutionContractDirective } from '~/lib/orchestrator/execution-contract';
 import { createMessage, getMessageText } from '~/lib/persistence/messageMigration';
 import type { DesignScheme } from '~/types/design-scheme';
 import type { IProviderSetting } from '~/types/model';
@@ -224,9 +225,16 @@ export async function streamText(props: {
       },
     }) ?? getSystemPrompt();
 
-  // Inject workstyle commentary guidance for build mode
+  // Inject unified execution contract & workstyle commentary guidance for ALL build turns (Agent & non-Agent)
   if (chatMode === 'build') {
     systemPrompt = withDevelopmentCommentaryWorkstyle(systemPrompt);
+
+    if (!agentMode) {
+      systemPrompt = `${systemPrompt}\n\n${getUnifiedExecutionContractDirective({
+        isCodexCli: false,
+        hasWebSearchTool: Boolean(options?.tools?.web_search),
+      })}`;
+    }
   }
 
   if (chatMode === 'build' && agentMode && !options?.prepareStep) {

@@ -5,9 +5,10 @@ import {
   createWebCodexStream,
   getServerCodexStatus,
   readWorkspaceFilesSnapshot,
+  runServerCodexQuickCompletion,
 } from '~/lib/.server/codex/server-codex';
 import type { RuntimeEnv } from '~/lib/.server/db/client';
-import { routeTaskHybrid } from '~/lib/.server/llm/hybrid-model-router';
+import { parseNanoClassifierVerdict, routeTaskHybrid } from '~/lib/.server/llm/hybrid-model-router';
 import { listRulesAndSkills } from '~/lib/.server/rules-skills/store';
 import { resolveWorkspaceOwner } from '~/lib/.server/runtime/workspace-auth';
 import { getWorkspaceHostDir } from '~/lib/.server/runtime/workspace-paths';
@@ -162,6 +163,19 @@ export async function action({ request, context }: ActionFunctionArgs) {
     existingFileCount: combinedExistingPaths.length,
     isAutoHeal: Boolean(autoHealAttempt),
     autoHealAttempt,
+    classifierTimeoutMs: 3_500,
+    nanoClassifier: async (classifierPrompt, lightModel) => {
+      const raw = await runServerCodexQuickCompletion({
+        ownerKey: owner.ownerKey,
+        prompt: classifierPrompt,
+        model: lightModel,
+        env,
+        timeoutMs: 3_200,
+        retries: 0,
+      });
+
+      return raw ? parseNanoClassifierVerdict(raw) : null;
+    },
   });
 
   const stream = await createWebCodexStream({
