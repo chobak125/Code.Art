@@ -212,6 +212,31 @@ async function copyDirectoryRecursive(src: string, dest: string): Promise<void> 
   }
 }
 
+async function safeReplaceDir(src: string, dest: string): Promise<void> {
+  await fs.rm(dest, { recursive: true, force: true }).catch(() => undefined);
+
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      await fs.rename(src, dest);
+      return;
+    } catch (err: any) {
+      if (attempt < 2 && (err?.code === 'EPERM' || err?.code === 'EBUSY')) {
+        await new Promise((r) => setTimeout(r, 40 * (attempt + 1)));
+        continue;
+      }
+
+      if (err?.code === 'EPERM' || err?.code === 'EBUSY' || err?.code === 'EXDEV') {
+        await copyDirectoryRecursive(src, dest);
+        await fs.rm(src, { recursive: true, force: true }).catch(() => undefined);
+
+        return;
+      }
+
+      throw err;
+    }
+  }
+}
+
 async function pathExists(target: string): Promise<boolean> {
   try {
     await fs.access(target);
@@ -421,11 +446,10 @@ export async function publishWorkspaceApp(input: {
 
   // Preserve previous live release in `.prev` for safe rollback before atomic swap
   if (await pathExists(targetDir)) {
-    await fs.rm(prevBackupDir, { recursive: true, force: true }).catch(() => undefined);
-    await fs.rename(targetDir, prevBackupDir).catch(() => undefined);
+    await safeReplaceDir(targetDir, prevBackupDir).catch(() => undefined);
   }
 
-  await fs.rename(stagingDir, targetDir);
+  await safeReplaceDir(stagingDir, targetDir);
 
   const nowIso = new Date().toISOString();
   const nextVersion = (existing?.version ?? 0) + 1;
@@ -646,9 +670,9 @@ export async function rollbackWorkspaceApp(input: {
   }
 
   const swapTmp = `${existing.buildDir}.swap-${Date.now()}`;
-  await fs.rename(existing.buildDir, swapTmp);
-  await fs.rename(prevBackupDir, existing.buildDir);
-  await fs.rename(swapTmp, prevBackupDir).catch(() => undefined);
+  await safeReplaceDir(existing.buildDir, swapTmp);
+  await safeReplaceDir(prevBackupDir, existing.buildDir);
+  await safeReplaceDir(swapTmp, prevBackupDir).catch(() => undefined);
 
   const nextVersion = Math.max(1, existing.version - 1);
 

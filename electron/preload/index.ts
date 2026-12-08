@@ -47,6 +47,7 @@ const codeartDesktop = {
       model?: string;
       fullAuto?: boolean;
       chatMode?: 'build' | 'discuss';
+      images?: Array<{ label: string; dataUrl: string }>;
     }): Promise<{ started: boolean; error?: string }> => ipcRenderer.invoke('codeart:codex:run', payload),
     abort: (requestId: string): Promise<boolean> => ipcRenderer.invoke('codeart:codex:abort', requestId),
     onEvent: (

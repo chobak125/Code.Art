@@ -353,6 +353,20 @@ class InMemoryPgBackend implements DbBackend {
       return { rows: [chat] as T[], rowCount: 1 };
     }
 
+    if (sql.startsWith('SELECT id FROM chats WHERE user_id = $1 AND (id = $2 OR url_id = $2)')) {
+      const [userId, mixedId] = params as [string, string];
+      const chat = this.chats.find((c) => c.user_id === userId && (c.id === mixedId || c.url_id === mixedId));
+      return { rows: (chat ? [{ id: chat.id }] : []) as T[], rowCount: chat ? 1 : 0 };
+    }
+
+    if (sql.startsWith('INSERT INTO chat_snapshots')) {
+      return { rows: [], rowCount: 1 };
+    }
+
+    if (sql.startsWith('SELECT message_id, snapshot_json FROM chat_snapshots')) {
+      return { rows: [], rowCount: 0 };
+    }
+
     if (sql.startsWith('DELETE FROM messages WHERE chat_id = $1')) {
       this.messages = this.messages.filter((m) => m.chat_id !== params[0]);
       return { rows: [], rowCount: 1 };

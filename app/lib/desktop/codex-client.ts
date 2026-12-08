@@ -106,6 +106,7 @@ export interface CodeArtDesktopBridge {
       model?: string;
       fullAuto?: boolean;
       chatMode?: 'build' | 'discuss';
+      images?: Array<{ label: string; dataUrl: string }>;
     }) => Promise<{ started: boolean; error?: string }>;
     abort: (requestId: string) => Promise<boolean>;
     onEvent: (callback: (event: CodexEvent) => void) => () => void;
@@ -567,6 +568,7 @@ export async function executeCodexPromptStreaming(input: {
   model?: string;
   workspaceDir: string;
   chatMode?: 'build' | 'discuss';
+  images?: Array<{ label: string; dataUrl: string }>;
   onChunk: (fullText: string) => void;
   onLog?: (line: string) => void;
   onProgress?: (progress: CodexProgressInfo) => void;
@@ -655,6 +657,7 @@ export async function executeCodexPromptStreaming(input: {
           model: input.model,
           fullAuto: input.chatMode !== 'discuss',
           chatMode: input.chatMode || 'build',
+          images: input.images,
         })
         .then((res) => {
           if (!res.started && !settled) {

@@ -206,6 +206,7 @@ export async function action({ request, context }: ActionFunctionArgs) {
 
     return Response.json({ ok: true, draft: extractGeneratedJson(fullText, kind, goal) });
   } catch (error) {
+    await guard.settle({ promptTokens: 0, completionTokens: 0, totalTokens: 0, failed: true });
     return toApiErrorResponse(error);
   }
 }

@@ -1580,6 +1580,7 @@ export const ChatImpl = memo(
             rulesAndSkillsPrompt: desktopRules,
             existingFilePaths: Object.keys(workbenchStore.files.get()),
             internalDbActive: projectDbStore.get().database?.status === 'active',
+            hasCliWebBridge: true,
           });
 
           const desktopTaskKind = inferTaskKindFromPrompt({
@@ -1600,6 +1601,7 @@ export const ChatImpl = memo(
             model: desktopRouted.model,
             workspaceDir: targetDir,
             chatMode: effectiveWireMode,
+            images: options?.visionImages?.map((img) => ({ label: img.label, dataUrl: img.dataUrl })),
             signal: abortController.signal,
             onProgress: pushCodexProgress,
             onChunk: (fullText) => {

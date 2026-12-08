@@ -173,7 +173,7 @@ function registerDesktopIpcHandlers(getMainWindow: () => BrowserWindow | null) {
 
   ipcMain.handle(
     'codeart:codex:run',
-    (
+    async (
       _event,
       payload: {
         requestId: string;
@@ -182,10 +182,33 @@ function registerDesktopIpcHandlers(getMainWindow: () => BrowserWindow | null) {
         model?: string;
         fullAuto?: boolean;
         chatMode?: 'build' | 'discuss';
+        images?: Array<{ label: string; dataUrl: string }>;
       },
     ) => {
       if (!payload?.workspaceDir || !payload?.prompt) {
         return { started: false, error: 'مسیر پروژه محلی یا متن دستور نامعتبر است.' };
+      }
+
+      const savedImagePaths: string[] = [];
+
+      if (Array.isArray(payload.images) && payload.images.length > 0) {
+        const auditDir = path.join(path.resolve(payload.workspaceDir), '.codeart', 'audit');
+        await fs.mkdir(auditDir, { recursive: true }).catch(() => undefined);
+
+        for (let i = 0; i < Math.min(payload.images.length, 4); i++) {
+          const img = payload.images[i];
+          const match = /^data:image\/(jpeg|jpg|png|webp);base64,(.+)$/i.exec(img.dataUrl || '');
+
+          if (!match) {
+            continue;
+          }
+
+          const ext = match[1].toLowerCase() === 'jpeg' ? 'jpg' : match[1].toLowerCase();
+          const safeLabel = (img.label || `screenshot-${i + 1}.${ext}`).replace(/[^a-zA-Z0-9._-]/g, '_');
+          const targetImgPath = path.join(auditDir, safeLabel.endsWith(`.${ext}`) ? safeLabel : `${safeLabel}.${ext}`);
+          await fs.writeFile(targetImgPath, Buffer.from(match[2], 'base64')).catch(() => undefined);
+          savedImagePaths.push(targetImgPath);
+        }
       }
 
       spawnCodexExec({
@@ -195,6 +218,7 @@ function registerDesktopIpcHandlers(getMainWindow: () => BrowserWindow | null) {
         model: payload.model,
         fullAuto: payload.fullAuto,
         chatMode: payload.chatMode,
+        imagePaths: savedImagePaths.length > 0 ? savedImagePaths : undefined,
         onEvent: (evt) => {
           const win = getMainWindow();
 

@@ -20,7 +20,7 @@ export const PROVIDER_COMPLETION_LIMITS: Record<string, number> = {
   HuggingFace: 8192,
   Mistral: 8192,
   Ollama: 8192,
-  OpenRouter: 16384,
+  OpenRouter: 4096, // Pinned deliberately to stay within affordable limited-balance OpenRouter budgets
   Perplexity: 8192,
   Together: 8192,
   xAI: 16384,
