@@ -851,6 +851,7 @@ export async function executeWebCodexPromptStreaming(input: {
   rulesSkills?: unknown[];
   internalDbActive?: boolean;
   webSearchEnabled?: boolean;
+  images?: Array<{ label: string; dataUrl: string }>;
   onChunk: (fullText: string) => void;
   onProgress?: (progress: CodexProgressInfo) => void;
   onUsage?: (usage: CodexUsagePayload) => void;
@@ -901,6 +902,7 @@ export async function executeWebCodexPromptStreaming(input: {
         rulesSkills: input.rulesSkills,
         internalDbActive: input.internalDbActive,
         webSearchEnabled: input.webSearchEnabled,
+        images: input.images,
         filesSnapshot: filesSnapshot.length > 0 ? filesSnapshot : undefined,
       }),
     });

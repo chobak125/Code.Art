@@ -18,6 +18,7 @@ export interface ElementInfo {
   hasChildElements?: boolean;
   selector?: string;
   elementPath?: string;
+  sourceLoc?: string;
   visualEdits?: Array<{ property: string; value: string }>;
   rect: {
     x: number;

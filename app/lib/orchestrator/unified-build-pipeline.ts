@@ -77,12 +77,19 @@ export async function resolveUnifiedStarterFiles(options: {
   };
 }
 
+export interface PreviewScreenshotArtifact {
+  viewport: 'desktop' | 'mobile';
+  label: string;
+  dataUrl: string;
+}
+
 export interface UnifiedPostBuildAuditReport {
   passed: boolean;
   staticPassed: boolean;
   browserPassed: boolean;
   diagnosticPrompt: string;
   summaryFa: string;
+  screenshots?: PreviewScreenshotArtifact[];
 }
 
 /**
@@ -135,6 +142,7 @@ export async function runUnifiedPostBuildAudit(input: {
 
   let browserPassed = true;
   let browserSummary = '';
+  let capturedScreenshots: PreviewScreenshotArtifact[] | undefined;
 
   if (input.workspaceId && input.previewPort) {
     try {
@@ -170,8 +178,10 @@ export async function runUnifiedPostBuildAudit(input: {
           browserPassed = data.audit.passed;
           browserSummary = data.audit.summary;
 
-          // Push real headless browser screenshots into the Lovable-style Details Timeline
-          if (Array.isArray(data.audit.screenshots)) {
+          // Push real headless browser screenshots into the Lovable-style Details Timeline AND return for Vision Self-Heal
+          if (Array.isArray(data.audit.screenshots) && data.audit.screenshots.length > 0) {
+            capturedScreenshots = data.audit.screenshots;
+
             for (const shot of data.audit.screenshots) {
               upsertActivityEntry({
                 id: `screenshot-${shot.viewport}-${Date.now()}`,
@@ -223,5 +233,6 @@ export async function runUnifiedPostBuildAudit(input: {
     summaryFa: passed
       ? browserSummary || 'کیفیت کد و پیش‌نمایش پروژه با موفقیت تأیید شد.'
       : browserSummary || 'ممیزی خودکار کیفیت مواردی برای اصلاح شناسایی کرد.',
+    screenshots: capturedScreenshots,
   };
 }

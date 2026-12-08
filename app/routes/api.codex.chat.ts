@@ -43,6 +43,15 @@ const codexChatSchema = z.object({
     )
     .max(120)
     .optional(),
+  images: z
+    .array(
+      z.object({
+        label: z.string().min(1).max(120),
+        dataUrl: z.string().min(30).max(2_500_000),
+      }),
+    )
+    .max(4)
+    .optional(),
 });
 
 export async function action({ request, context }: ActionFunctionArgs) {
@@ -171,6 +180,7 @@ export async function action({ request, context }: ActionFunctionArgs) {
     model: routedModel.model,
     chatMode: parsedBody.chatMode,
     filesSnapshot: effectiveFilesSnapshot.length > 0 ? effectiveFilesSnapshot : undefined,
+    images: parsedBody.images,
     env,
     signal: request.signal,
   });

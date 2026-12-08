@@ -357,11 +357,20 @@ export async function auditPreviewUrl(
           }
         }
 
+        // Visual layout & broken-media checks (Vision Loop trigger)
+        const horizontalOverflowPx = Math.max(0, document.documentElement.scrollWidth - window.innerWidth);
+        const brokenImages = Array.from(document.querySelectorAll('img'))
+          .filter((img) => img.complete && img.naturalWidth === 0 && img.getAttribute('src'))
+          .map((img) => img.getAttribute('src'))
+          .slice(0, 6);
+
         return {
           rootTextLength: rootText.length,
           rootChildCount,
           testedCount: testedControls.length,
           failedControls,
+          horizontalOverflowPx,
+          brokenImages,
         };
       })()`,
     });
@@ -381,9 +390,21 @@ export async function auditPreviewUrl(
 
     const isBlank = probe.rootChildCount === 0 || probe.rootTextLength < 10;
     const failedControls: string[] = Array.isArray(probe.failedControls) ? probe.failedControls : [];
+    const horizontalOverflowPx = Number(probe.horizontalOverflowPx ?? 0);
+    const brokenImages: string[] = Array.isArray(probe.brokenImages) ? probe.brokenImages : [];
 
     if (isBlank) {
       pageErrors.push('Rendered #root container is blank or empty (possible black/white screen crash).');
+    }
+
+    if (horizontalOverflowPx > 12) {
+      pageErrors.push(
+        `Visual Layout Defect (Mobile 390px): horizontal overflow detected (${horizontalOverflowPx}px wider than viewport). Fix responsive layout/overflow-x.`,
+      );
+    }
+
+    for (const src of brokenImages) {
+      failedAssets.push(`Broken <img> (naturalWidth=0): ${src}`);
     }
 
     const passed =

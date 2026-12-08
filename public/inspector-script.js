@@ -175,6 +175,11 @@
       selector: createReadableSelector(element),
       displayText: createElementDisplayText(element),
       elementPath: getElementPath(element),
+      sourceLoc:
+        element.getAttribute('data-ca-loc') ||
+        (element.closest && element.closest('[data-ca-loc]')
+          ? element.closest('[data-ca-loc]').getAttribute('data-ca-loc')
+          : undefined),
     };
   }
 

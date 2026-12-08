@@ -6,6 +6,7 @@ export function buildCodexExecArgs(input: {
   useStdin?: boolean;
   workspaceDir?: string;
   bypassSandbox?: boolean;
+  imagePaths?: string[];
 }): string[] {
   const args = ['exec', '--skip-git-repo-check', '--json'];
 
@@ -13,8 +14,16 @@ export function buildCodexExecArgs(input: {
     args.push('-C', input.workspaceDir);
   }
 
-  if (input.model && input.model !== 'codex-auto') {
+  if (input.model && input.model !== 'codex-auto' && input.model !== 'auto') {
     args.push('--model', input.model);
+  }
+
+  if (Array.isArray(input.imagePaths)) {
+    for (const imgPath of input.imagePaths) {
+      if (imgPath) {
+        args.push('--image', imgPath);
+      }
+    }
   }
 
   if (input.chatMode === 'discuss') {

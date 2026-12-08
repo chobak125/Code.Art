@@ -272,7 +272,19 @@ export const ChatImpl = memo(
     const terminalContexts = useStore(terminalContextAttachments);
     const [agentMode, setAgentMode] = useState(() => Cookies.get('agentMode') !== 'false');
     const autoHealStateRef = useRef(createAutoHealState());
-    const sendMessageRef = useRef<((event: React.UIEvent, messageInput?: string) => Promise<void>) | null>(null);
+
+    const sendMessageRef = useRef<
+      | ((
+          event: React.UIEvent,
+          messageInput?: string,
+          options?: {
+            skipDiscovery?: boolean;
+            forceMode?: 'build' | 'plan' | 'discuss';
+            visionImages?: Array<{ viewport: 'desktop' | 'mobile'; label: string; dataUrl: string }>;
+          },
+        ) => Promise<void>)
+      | null
+    >(null);
 
     const runPostBuildAuditAndHeal = useCallback(
       async (options?: { forceBuildMode?: boolean }) => {
@@ -334,7 +346,11 @@ export const ChatImpl = memo(
             decision.attemptNumber,
             nextState.maxAttempts,
           );
-          void sendMessageRef.current({} as React.UIEvent, healPrompt);
+          void sendMessageRef.current({} as React.UIEvent, healPrompt, {
+            skipDiscovery: true,
+            forceMode: 'build',
+            visionImages: audit.screenshots,
+          });
         } else {
           clearBuildStage();
         }
@@ -935,7 +951,11 @@ export const ChatImpl = memo(
     const sendMessage = async (
       _event: React.UIEvent,
       messageInput?: string,
-      options?: { skipDiscovery?: boolean; forceMode?: 'build' | 'plan' | 'discuss' },
+      options?: {
+        skipDiscovery?: boolean;
+        forceMode?: 'build' | 'plan' | 'discuss';
+        visionImages?: Array<{ viewport: 'desktop' | 'mobile'; label: string; dataUrl: string }>;
+      },
     ) => {
       if (enhancingPrompt) {
         return;
@@ -1307,6 +1327,7 @@ export const ChatImpl = memo(
               rulesSkills: rulesSkillsStore.get().items,
               internalDbActive: projectDbStore.get().database?.status === 'active',
               webSearchEnabled: mcpSettings.webSearchEnabled,
+              images: options?.visionImages?.map((img) => ({ label: img.label, dataUrl: img.dataUrl })),
               signal: abortController.signal,
               onProgress: pushCodexProgress,
               onChunk: (fullText) => {
@@ -1749,13 +1770,35 @@ export const ChatImpl = memo(
         const userUpdateArtifact = filesToArtifacts(modifiedFiles, `${Date.now()}`);
         const messageText = `[Model: ${model}]\n\n[Provider: ${provider.name}]\n\n${userUpdateArtifact}${finalMessageContent}`;
 
-        void sendChatMessage((await buildUserMessage(messageText)) as any);
+        if (options?.visionImages?.length) {
+          const visionUrls = options.visionImages.map((img) => img.dataUrl);
+          const fileParts = await filesToFileParts(uploadedFiles);
+          void sendChatMessage({
+            id: `${Date.now()}`,
+            role: 'user',
+            content: messageText,
+            parts: [...createMessageParts(messageText, [...imageDataList, ...visionUrls]), ...fileParts],
+          } as any);
+        } else {
+          void sendChatMessage((await buildUserMessage(messageText)) as any);
+        }
 
         workbenchStore.resetAllFileModifications();
       } else {
         const messageText = `[Model: ${model}]\n\n[Provider: ${provider.name}]\n\n${finalMessageContent}`;
 
-        void sendChatMessage((await buildUserMessage(messageText)) as any);
+        if (options?.visionImages?.length) {
+          const visionUrls = options.visionImages.map((img) => img.dataUrl);
+          const fileParts = await filesToFileParts(uploadedFiles);
+          void sendChatMessage({
+            id: `${Date.now()}`,
+            role: 'user',
+            content: messageText,
+            parts: [...createMessageParts(messageText, [...imageDataList, ...visionUrls]), ...fileParts],
+          } as any);
+        } else {
+          void sendChatMessage((await buildUserMessage(messageText)) as any);
+        }
       }
 
       setInput('');

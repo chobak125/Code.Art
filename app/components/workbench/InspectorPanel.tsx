@@ -57,6 +57,8 @@ interface InspectorPanelProps {
   selectedElement: ElementInfo | null;
   onStyleChange: (property: string, value: string) => void;
   onTextChange: (value: string) => void;
+  onApplyDirectly?: () => Promise<void>;
+  isApplyingDirect?: boolean;
   onUndo: () => void;
   onReset: () => void;
   canUndo: boolean;
@@ -67,6 +69,8 @@ export const InspectorPanel = ({
   selectedElement,
   onStyleChange,
   onTextChange,
+  onApplyDirectly,
+  isApplyingDirect = false,
   onUndo,
   onReset,
   canUndo,
@@ -182,12 +186,29 @@ export const InspectorPanel = ({
         </div>
 
         {selectedElement.visualEdits?.length ? (
-          <p className="mt-3 text-[11px] text-amber-500">
-            {selectedElement.visualEdits.length} تغییر در انتظار اعمال — برای ثبت در کد، یک پیام در چت بفرستید.
-          </p>
+          <div className="mt-3 space-y-2">
+            {onApplyDirectly && (
+              <button
+                type="button"
+                disabled={isApplyingDirect}
+                onClick={() => void onApplyDirectly()}
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-emerald-500 disabled:opacity-50"
+              >
+                <span className="i-ph:lightning-duotone text-sm" />
+                <span>
+                  {isApplyingDirect
+                    ? 'در حال ثبت روی کد...'
+                    : `اعمال مستقیم روی کد (${selectedElement.visualEdits.length} تغییر · ۰ کردیت)`}
+                </span>
+              </button>
+            )}
+            <p className="text-[11px] text-bolt-elements-textSecondary">
+              تغییرات با دکمه بالا بدون مصرف کردیت و آنی در کد ثبت می‌شوند، یا می‌توانید در چت توضیح بیشتری بدهید.
+            </p>
+          </div>
         ) : (
           <p className="mt-3 text-[11px] text-bolt-elements-textTertiary">
-            تغییرات فعلاً فقط در پیش‌نمایش دیده می‌شوند. برای ثبت در کد پروژه، پیام بفرستید.
+            متن یا استایل را تغییر دهید و بدون مصرف کردیت مستقیماً در کد پروژه ذخیره کنید.
           </p>
         )}
       </div>

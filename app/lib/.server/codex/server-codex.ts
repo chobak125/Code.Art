@@ -556,6 +556,7 @@ export async function createWebCodexStream(input: {
   model?: string;
   chatMode?: 'build' | 'discuss';
   filesSnapshot?: Array<{ relativePath: string; content: string }>;
+  images?: Array<{ label: string; dataUrl: string }>;
   env?: RuntimeEnv;
   signal?: AbortSignal;
 }): Promise<ReadableStream<Uint8Array>> {
@@ -566,6 +567,28 @@ export async function createWebCodexStream(input: {
 
   if (input.chatMode !== 'discuss' && input.filesSnapshot?.length) {
     await seedWorkspaceFilesIfPresent(workspaceDir, input.filesSnapshot);
+  }
+
+  const savedImagePaths: string[] = [];
+
+  if (Array.isArray(input.images) && input.images.length > 0) {
+    const auditDir = path.join(workspaceDir, '.codeart', 'audit');
+    await fs.mkdir(auditDir, { recursive: true });
+
+    for (let i = 0; i < Math.min(input.images.length, 4); i++) {
+      const img = input.images[i];
+      const match = /^data:image\/(jpeg|jpg|png|webp);base64,(.+)$/i.exec(img.dataUrl || '');
+
+      if (!match) {
+        continue;
+      }
+
+      const ext = match[1].toLowerCase() === 'jpeg' ? 'jpg' : match[1].toLowerCase();
+      const safeLabel = (img.label || `screenshot-${i + 1}.${ext}`).replace(/[^a-zA-Z0-9._-]/g, '_');
+      const targetImgPath = path.join(auditDir, safeLabel.endsWith(`.${ext}`) ? safeLabel : `${safeLabel}.${ext}`);
+      await fs.writeFile(targetImgPath, Buffer.from(match[2], 'base64'));
+      savedImagePaths.push(targetImgPath);
+    }
   }
 
   const runKey = `${input.ownerKey}:${input.workspaceId}:${Date.now()}`;
@@ -580,6 +603,7 @@ export async function createWebCodexStream(input: {
     useStdin: true,
     workspaceDir,
     bypassSandbox,
+    imagePaths: savedImagePaths.length > 0 ? savedImagePaths : undefined,
   });
 
   const baselineContents = new Map<string, string>();

@@ -7,8 +7,10 @@ import { PortDropdown } from './PortDropdown';
 import { ScreenshotSelector } from './ScreenshotSelector';
 import { IconButton } from '~/components/ui/IconButton';
 import { ExpoQrModal } from '~/components/workbench/ExpoQrModal';
+import { recordFileEditActivity } from '~/lib/stores/activityTimeline';
 import { expoUrlAtom } from '~/lib/stores/qrCodeStore';
 import { workbenchStore } from '~/lib/stores/workbench';
+import { applyDirectVisualEditsToFiles } from '~/lib/visual-editor/direct-visual-edit';
 import { collectRelativeProjectFiles, detectProjectCommands } from '~/utils/projectCommands';
 
 type ResizeSide = 'left' | 'right' | null;
@@ -807,6 +809,62 @@ export const Preview = memo(({ selectedElement, setSelectedElement }: PreviewPro
     setSelectedElement?.(resetElement);
   };
 
+  const [isApplyingDirectEdit, setIsApplyingDirectEdit] = useState(false);
+
+  const applyInspectorEditsDirectlyToCode = async () => {
+    if (!selectedInspectorElement?.visualEdits?.length) {
+      return;
+    }
+
+    setIsApplyingDirectEdit(true);
+
+    try {
+      const filesMap = workbenchStore.files.get();
+      const textFiles: Record<string, string> = {};
+
+      for (const [fp, entry] of Object.entries(filesMap)) {
+        if (entry?.type === 'file' && !entry.isBinary) {
+          textFiles[fp] = entry.content;
+        }
+      }
+
+      const result = applyDirectVisualEditsToFiles(
+        textFiles,
+        {
+          tagName: selectedInspectorElement.tagName,
+          className: selectedInspectorElement.className,
+          originalText: inspectorOriginalRef.current?.textContent ?? selectedInspectorElement.textContent,
+          sourceLoc: selectedInspectorElement.sourceLoc,
+        },
+        selectedInspectorElement.visualEdits,
+      );
+
+      if (!result.ok || !result.filePath || result.nextContent === undefined) {
+        toast.info(result.summaryFa);
+        return;
+      }
+
+      await workbenchStore.saveFileContent(result.filePath, result.nextContent);
+      recordFileEditActivity(result.filePath, result.previousContent, result.nextContent);
+
+      setInspectorEdits({});
+      setInspectorUndoStack([]);
+
+      const syncedElement = {
+        ...selectedInspectorElement,
+        visualEdits: [],
+      };
+      setSelectedInspectorElement(syncedElement);
+      setSelectedElement?.(syncedElement);
+
+      toast.success(result.summaryFa);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'اعمال مستقیم تغییر روی کد ناموفق بود.');
+    } finally {
+      setIsApplyingDirectEdit(false);
+    }
+  };
+
   const closeInspectorPanel = () => {
     sendInspectorEdit({ type: 'INSPECTOR_DESELECT' });
     setSelectedInspectorElement(null);
@@ -1303,6 +1361,8 @@ export const Preview = memo(({ selectedElement, setSelectedElement }: PreviewPro
         selectedElement={selectedInspectorElement}
         onStyleChange={updateInspectorEdit}
         onTextChange={(value) => updateInspectorEdit('textContent', value)}
+        onApplyDirectly={applyInspectorEditsDirectlyToCode}
+        isApplyingDirect={isApplyingDirectEdit}
         onUndo={undoInspectorEdit}
         onReset={resetInspectorEdits}
         canUndo={inspectorUndoStack.length > 0}

@@ -94,10 +94,38 @@ export function getCodeArtShadcnStarterFiles(options?: { rtl?: boolean; title?: 
       path: 'vite.config.ts',
       content: `import path from 'node:path';
 import react from '@vitejs/plugin-react';
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
+
+function codeartSourceLocPlugin(): Plugin {
+  return {
+    name: 'codeart-source-loc',
+    enforce: 'pre',
+    apply: 'serve',
+    transform(code, id) {
+      if (!/\\/src\\/.+\\.[tj]sx$/.test(id.replace(/\\\\/g, '/'))) {
+        return null;
+      }
+      const rel = path.relative(process.cwd(), id).replace(/\\\\/g, '/');
+      const lines = code.split('\\n');
+      let changed = false;
+      const out = lines.map((line, idx) => {
+        if (line.includes('data-ca-loc=')) return line;
+        return line.replace(/<([a-z][a-z0-9-]*)(\\s|>|\\/>)/g, (match, tag, tail, offset) => {
+          changed = true;
+          const loc = \`\${rel}:\${idx + 1}:\${offset + 1}\`;
+          if (tail === '>' || tail === '/>') {
+            return \`<\${tag} data-ca-loc="\${loc}"\${tail}\`;
+          }
+          return \`<\${tag} data-ca-loc="\${loc}"\${tail}\`;
+        });
+      });
+      return changed ? { code: out.join('\\n'), map: null } : null;
+    },
+  };
+}
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [codeartSourceLocPlugin(), react()],
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),
