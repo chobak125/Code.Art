@@ -15,6 +15,7 @@ import { MAX_TOKENS, PROVIDER_COMPLETION_LIMITS, isReasoningModel } from '~/lib/
 import { toLlmCallResponse } from '~/lib/.server/llm/llmcall-response';
 import { streamText } from '~/lib/.server/llm/stream-text';
 import { LLMManager } from '~/lib/modules/llm/manager';
+import { AUTO_MODEL_ID, routeTaskToModel } from '~/lib/modules/llm/model-router';
 import type { ModelInfo } from '~/lib/modules/llm/types';
 import { createMessage } from '~/lib/persistence/messageMigration';
 import { withSecurity } from '~/lib/security';
@@ -94,9 +95,26 @@ async function llmCallAction({ context, request }: ActionFunctionArgs) {
     return toApiErrorResponse(error);
   }
 
-  const { system, message, model, streamOutput } = body;
+  const { system, message, streamOutput } = body;
   const provider = asProviderInfo(body.provider);
   const { name: providerName } = provider;
+
+  let model = body.model;
+
+  if (model === AUTO_MODEL_ID) {
+    const manager = LLMManager.getInstance(context.cloudflare?.env as any);
+    const providerModels = manager.getStaticModelList().filter((m) => m.provider === providerName);
+
+    const routed = routeTaskToModel({
+      requestedModel: AUTO_MODEL_ID,
+      availableModels: providerModels,
+      taskKind: 'summary',
+    });
+
+    if (routed.model && routed.model !== AUTO_MODEL_ID) {
+      model = routed.model;
+    }
+  }
 
   const guard = await prepareGuardedLlmExecution({
     request,

@@ -469,6 +469,7 @@ export async function createProjectMcpBridge() {
           assertNotAborted(signal);
           assertProjectCurrent();
           await workbenchStore.saveFileContent(target.absolute, updated);
+          recordFileEditActivity(target.relative, content, updated);
           fileRevisionsReadByModel.delete(target.relative);
         }
 
@@ -739,6 +740,14 @@ export async function createProjectMcpBridge() {
         const launch = await queueMutation(async () => {
           assertNotAborted(extra.signal);
           assertProjectCurrent();
+
+          upsertActivityEntry({
+            id: `mcp-cmd-${Date.now()}-${command.slice(0, 24)}`,
+            kind: 'command',
+            status: 'complete',
+            title: `اجرای دستور: ${command.trim().slice(0, 70)}`,
+            command: command.trim(),
+          });
 
           if (purpose === 'run') {
             const normalizeCommand = (value: string) =>

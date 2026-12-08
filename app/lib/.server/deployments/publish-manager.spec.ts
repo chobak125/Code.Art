@@ -79,6 +79,21 @@ describe('Wave 3: 1-Click Publish, Custom Domain & On-Demand SSL', () => {
     const indexHtml = await fs.readFile(path.join(publishRoot, 'rose-salon', 'index.html'), 'utf8');
     expect(indexHtml).toContain('Rose Salon');
 
+    // Cross-tenant security check: another owner MUST NOT overwrite or delete owner-test-1's live slug
+    await expect(
+      publishWorkspaceApp({
+        ownerKey: 'owner-attacker-2',
+        workspaceId: 'ws-evil',
+        requestedSlug: 'rose-salon',
+        filesSnapshot: [{ relativePath: 'index.html', content: '<html><body>Hacked</body></html>' }],
+        requestOrigin: 'http://localhost:5173',
+        env,
+      }),
+    ).rejects.toThrow(/قبلاً توسط کاربر دیگری/);
+
+    const intactHtml = await fs.readFile(path.join(publishRoot, 'rose-salon', 'index.html'), 'utf8');
+    expect(intactHtml).toContain('Rose Salon');
+
     expect(await checkDomainForOnDemandTls('rose-salon.codeart.ir', env)).toBe(true);
     expect(await checkDomainForOnDemandTls('unknown-app.codeart.ir', env)).toBe(false);
 

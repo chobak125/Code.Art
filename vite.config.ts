@@ -5,7 +5,11 @@ import UnoCSS from 'unocss/vite';
 import { defineConfig, type ViteDevServer } from 'vite';
 import { optimizeCssModules } from 'vite-plugin-optimize-css-modules';
 import { browserPolyfills } from './scripts/vite/browser-polyfills.ts';
-import { attachRuntimeWebSocketGateway, handlePreviewHttpRequest } from './server/runtime-gateway.mjs';
+import {
+  attachRuntimeWebSocketGateway,
+  handlePreviewHttpRequest,
+  handlePublishedAppRequest,
+} from './server/runtime-gateway.mjs';
 
 // Load environment variables without duplicate loading or console noise
 dotenv.config({ path: ['.env.local', '.env'], quiet: true });
@@ -282,10 +286,16 @@ function dockerRuntimeGatewayPlugin() {
       }
 
       server.middlewares.use((req, res, next) => {
-        void handlePreviewHttpRequest(req, res, process.env).then((handled) => {
-          if (!handled) {
-            next();
+        void handlePublishedAppRequest(req, res, process.env).then((published) => {
+          if (published) {
+            return;
           }
+
+          void handlePreviewHttpRequest(req, res, process.env).then((handled) => {
+            if (!handled) {
+              next();
+            }
+          });
         });
       });
     },

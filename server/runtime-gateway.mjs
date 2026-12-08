@@ -938,8 +938,14 @@ export async function handlePublishedAppRequest(req, res, env = process.env) {
     .replace(/^https?:\/\//, '')
     .replace(/\/.*$/, '');
 
+  // Never intercept CodeArt backend APIs (allows published apps to call /api/project-db/rest)
+  if (parsedUrl.pathname.startsWith('/api/')) {
+    return false;
+  }
+
   let slug = null;
   let subPath = parsedUrl.pathname || '/';
+  let isPathMounted = false;
 
   // 1. Subdomain match: <slug>.<baseDomain>
   if (baseDomain && hostHeader.endsWith(`.${baseDomain}`)) {
@@ -969,8 +975,16 @@ export async function handlePublishedAppRequest(req, res, env = process.env) {
     const pathMatch = /^\/app\/([a-z0-9-]+)(\/.*)?$/i.exec(parsedUrl.pathname);
 
     if (pathMatch) {
+      if (!pathMatch[2]) {
+        res.statusCode = 302;
+        res.setHeader('Location', `/app/${pathMatch[1].toLowerCase()}/${parsedUrl.search || ''}`);
+        res.end();
+        return true;
+      }
+
       slug = pathMatch[1].toLowerCase();
       subPath = pathMatch[2] || '/';
+      isPathMounted = true;
     }
   }
 
@@ -1030,6 +1044,37 @@ export async function handlePublishedAppRequest(req, res, env = process.env) {
 
   const ext = path.extname(targetFile).toLowerCase();
   const contentType = PUBLISHED_MIME_TYPES[ext] || 'application/octet-stream';
+
+  // When mounted under `/app/<slug>/`, rewrite root-absolute Vite asset paths in HTML so SPAs load with zero 404s
+  if (isPathMounted && ext === '.html') {
+    const rawHtml = await fs.readFile(targetFile, 'utf8');
+    const basePrefix = `/app/${slug}`;
+    let rewritten = rawHtml.replace(
+      /\b(src|href|action|poster)=(["'])\/(?!\/|app\/|api\/)/gi,
+      `$1=$2${basePrefix}/`,
+    );
+
+    if (!/<base\b/i.test(rewritten)) {
+      const baseTag = `<base href="${basePrefix}/">`;
+      rewritten = /<head[^>]*>/i.test(rewritten)
+        ? rewritten.replace(/<head[^>]*>/i, (m) => `${m}${baseTag}`)
+        : `${baseTag}${rewritten}`;
+    }
+
+    const buf = Buffer.from(rewritten, 'utf8');
+    res.statusCode = 200;
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Content-Length', buf.length);
+    res.setHeader('Cache-Control', 'no-cache');
+
+    if (req.method === 'HEAD') {
+      res.end();
+      return true;
+    }
+
+    res.end(buf);
+    return true;
+  }
 
   res.statusCode = 200;
   res.setHeader('Content-Type', contentType);

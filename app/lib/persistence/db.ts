@@ -559,7 +559,7 @@ function archivedSnapshotKeys(chatId: string) {
 }
 
 export async function getArchivedSnapshot(
-  db: IDBDatabase,
+  db: IDBDatabase | undefined,
   chatId: string,
   messages: UIMessage[],
 ): Promise<Snapshot | undefined> {
@@ -568,6 +568,10 @@ export async function getArchivedSnapshot(
       chatId,
       messages.map((m) => m.id),
     );
+  }
+
+  if (!db) {
+    return undefined;
   }
 
   return new Promise((resolve, reject) => {

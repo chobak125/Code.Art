@@ -696,13 +696,22 @@ export const ChatImpl = memo(
             plan: restoredPlan,
             chatKey: nextChatKey,
             onApproveAndBuild: (approvedPlan) => {
+              persistActivePlan(nextChatKey, null);
+              requestSettingsRef.current = {
+                ...requestSettingsRef.current,
+                chatMode: 'build',
+                agentMode: true,
+              };
               setChatMode('build');
               setAgentMode(true);
               workbenchStore.clearUserSelectedView();
               workbenchStore.selectWorkbenchView('code', { userInitiated: false });
 
               const buildBrief = serializeApprovedPlanToBuildPrompt(approvedPlan);
-              void sendMessageRef.current?.({} as React.UIEvent, buildBrief);
+              void sendMessageRef.current?.({} as React.UIEvent, buildBrief, {
+                skipDiscovery: true,
+                forceMode: 'build',
+              });
             },
           });
         } else {
@@ -1105,7 +1114,7 @@ export const ChatImpl = memo(
           return;
         }
 
-        const planChatKey = chatId.get() || getIsolatedWorkspaceId();
+        const planChatKey = chatId.get() || 'default';
         persistActivePlan(planChatKey, generatedPlan);
 
         activePlanStore.set({
@@ -1113,6 +1122,11 @@ export const ChatImpl = memo(
           chatKey: planChatKey,
           onApproveAndBuild: (approvedPlan) => {
             persistActivePlan(planChatKey, null);
+            requestSettingsRef.current = {
+              ...requestSettingsRef.current,
+              chatMode: 'build',
+              agentMode: true,
+            };
             setChatMode('build');
             setAgentMode(true);
             workbenchStore.clearUserSelectedView();

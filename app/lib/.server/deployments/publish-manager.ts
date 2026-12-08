@@ -322,6 +322,28 @@ export async function publishWorkspaceApp(input: {
   });
 
   const slug = existing?.slug || normalizeDeploySlug(input.requestedSlug || input.workspaceId, input.workspaceId);
+
+  // Strict cross-tenant slug ownership guard BEFORE touching any disk files or registry
+  const preCheckRegistry = await readFileRegistry(input.env);
+  const existingBySlug = preCheckRegistry[slug];
+
+  if (existingBySlug && existingBySlug.ownerKey !== input.ownerKey) {
+    throw new Error(`شناسه آدرس «${slug}» قبلاً توسط کاربر دیگری ثبت شده است. لطفاً نام دیگری انتخاب کنید.`);
+  }
+
+  if (isDatabaseConfigured(input.env)) {
+    const db = await ensureDatabaseReady(input.env);
+
+    const conflict = await db.query<{ owner_key: string; workspace_id: string }>(
+      `SELECT owner_key, workspace_id FROM published_deployments WHERE slug = $1 LIMIT 1`,
+      [slug],
+    );
+
+    if (conflict.rows[0] && conflict.rows[0].owner_key !== input.ownerKey) {
+      throw new Error(`شناسه آدرس «${slug}» قبلاً توسط کاربر دیگری ثبت شده است. لطفاً نام دیگری انتخاب کنید.`);
+    }
+  }
+
   const workspaceDir = getWorkspaceHostDir(input.ownerKey, input.workspaceId, input.env);
   await fs.mkdir(workspaceDir, { recursive: true });
 
@@ -391,12 +413,18 @@ export async function publishWorkspaceApp(input: {
 
   const publishRoot = getPublishRootDir(input.env);
   const targetDir = path.join(publishRoot, slug);
+  const prevBackupDir = `${targetDir}.prev`;
   const stagingDir = `${targetDir}.staging-${Date.now()}`;
 
   await fs.mkdir(publishRoot, { recursive: true });
   await copyDirectoryRecursive(sourceOutputDir, stagingDir);
 
-  await fs.rm(targetDir, { recursive: true, force: true });
+  // Preserve previous live release in `.prev` for safe rollback before atomic swap
+  if (await pathExists(targetDir)) {
+    await fs.rm(prevBackupDir, { recursive: true, force: true }).catch(() => undefined);
+    await fs.rename(targetDir, prevBackupDir).catch(() => undefined);
+  }
+
   await fs.rename(stagingDir, targetDir);
 
   const nowIso = new Date().toISOString();
@@ -493,6 +521,30 @@ export async function attachAndVerifyCustomDomain(input: {
     throw new Error('ابتدا پروژه را منتشر کنید، سپس دامنه اختصاصی متصل کنید.');
   }
 
+  // Strict cross-tenant custom domain ownership guard
+  const domainRegistry = await readFileRegistry(input.env);
+
+  const domainConflict = Object.values(domainRegistry).find(
+    (r) => r.customDomain?.toLowerCase() === normalized && r.ownerKey !== input.ownerKey,
+  );
+
+  if (domainConflict) {
+    throw new Error(`دامنه ${normalized} قبلاً به پروژه دیگری متصل شده است.`);
+  }
+
+  if (isDatabaseConfigured(input.env)) {
+    const db = await ensureDatabaseReady(input.env);
+
+    const conflict = await db.query<{ owner_key: string }>(
+      `SELECT owner_key FROM published_deployments WHERE LOWER(custom_domain) = LOWER($1) LIMIT 1`,
+      [normalized],
+    );
+
+    if (conflict.rows[0] && conflict.rows[0].owner_key !== input.ownerKey) {
+      throw new Error(`دامنه ${normalized} قبلاً به پروژه دیگری متصل شده است.`);
+    }
+  }
+
   const token =
     existing.customDomain === normalized && existing.domainVerificationToken
       ? existing.domainVerificationToken
@@ -524,13 +576,15 @@ export async function attachAndVerifyCustomDomain(input: {
       }
     }
 
-    if (txtMatched || cnameMatched) {
+    if (txtMatched) {
       verified = true;
       domainStatus = 'ssl_active';
-      dnsMessageFa = `دامنه ${normalized} با موفقیت تأیید شد و برای صدور خودکار گواهی SSL آماده است.`;
+      dnsMessageFa = cnameMatched
+        ? `مالکیت و اتصال DNS دامنه ${normalized} با موفقیت تأیید شد و گواهی SSL خودکار فعال است.`
+        : `مالکیت دامنه ${normalized} (رکورد TXT) تأیید شد. برای فعال‌سازی ترافیک، مطمئن شوید رکورد CNAME نیز به سرور متصل است.`;
     } else {
       domainStatus = 'pending_dns';
-      dnsMessageFa = `هنوز رکوردهای DNS برای ${normalized} منتشر نشده‌اند. پس از ثبت CNAME و TXT چند دقیقه صبر کرده و دوباره بررسی کنید.`;
+      dnsMessageFa = `رکورد مالکیت TXT برای _codeart-verify.${normalized} هنوز شناسایی نشد. پس از ثبت TXT و CNAME چند دقیقه صبر کرده و دوباره بررسی کنید.`;
     }
   }
 

@@ -97,6 +97,12 @@ import react from '@vitejs/plugin-react';
 import { defineConfig, type Plugin } from 'vite';
 
 function codeartSourceLocPlugin(): Plugin {
+  const HTML_TAGS = new Set([
+    'div','span','section','header','footer','main','nav','aside','article',
+    'h1','h2','h3','h4','h5','h6','p','a','button','form','input','textarea',
+    'select','option','label','ul','ol','li','img','table','thead','tbody',
+    'tr','th','td','figure','figcaption','blockquote','code','pre','strong','em','small',
+  ]);
   return {
     name: 'codeart-source-loc',
     enforce: 'pre',
@@ -110,13 +116,11 @@ function codeartSourceLocPlugin(): Plugin {
       let changed = false;
       const out = lines.map((line, idx) => {
         if (line.includes('data-ca-loc=')) return line;
-        return line.replace(/<([a-z][a-z0-9-]*)(\\s|>|\\/>)/g, (match, tag, tail, offset) => {
+        return line.replace(/(^|[\\s({[,?:=>])<([a-z][a-z0-9]*)(\\s|>|\\/>)/g, (match, prefix, tag, tail, offset) => {
+          if (!HTML_TAGS.has(tag)) return match;
           changed = true;
-          const loc = \`\${rel}:\${idx + 1}:\${offset + 1}\`;
-          if (tail === '>' || tail === '/>') {
-            return \`<\${tag} data-ca-loc="\${loc}"\${tail}\`;
-          }
-          return \`<\${tag} data-ca-loc="\${loc}"\${tail}\`;
+          const loc = \`\${rel}:\${idx + 1}:\${offset + prefix.length + 1}\`;
+          return \`\${prefix}<\${tag} data-ca-loc="\${loc}"\${tail}\`;
         });
       });
       return changed ? { code: out.join('\\n'), map: null } : null;

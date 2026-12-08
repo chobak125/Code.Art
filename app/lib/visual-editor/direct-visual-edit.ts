@@ -120,6 +120,7 @@ function mutateOpeningTagClassName(openingTag: string, incomingClasses: string[]
     return openingTag;
   }
 
+  // 1. Standard string literal: className="..." or className='...'
   const classAttrRegex = /\bclassName\s*=\s*(?:"([^"]*)"|'([^']*)')/;
   const match = classAttrRegex.exec(openingTag);
 
@@ -128,6 +129,41 @@ function mutateOpeningTagClassName(openingTag: string, incomingClasses: string[]
     const merged = mergeTailwindClasses(existing, incomingClasses);
 
     return openingTag.replace(classAttrRegex, `className="${merged}"`);
+  }
+
+  // 2. shadcn/ui `className={cn(...)}` or `className={clsx(...)}`
+  const cnExprRegex = /\bclassName\s*=\s*\{\s*(cn|clsx|twMerge|classNames)\s*\(([\s\S]*?)\)\s*\}/;
+  const cnMatch = cnExprRegex.exec(openingTag);
+
+  if (cnMatch) {
+    const fnName = cnMatch[1];
+    const innerArgs = cnMatch[2].trim();
+    const extraLiteral = JSON.stringify(incomingClasses.join(' '));
+    const nextArgs = innerArgs ? `${innerArgs}, ${extraLiteral}` : extraLiteral;
+
+    return openingTag.replace(cnExprRegex, `className={${fnName}(${nextArgs})}`);
+  }
+
+  // 3. Template literal: className={`...`}
+  const tplRegex = /\bclassName\s*=\s*\{\s*`([\s\S]*?)`\s*\}/;
+  const tplMatch = tplRegex.exec(openingTag);
+
+  if (tplMatch) {
+    const existingTpl = tplMatch[1].trim();
+    const suffix = incomingClasses.join(' ');
+
+    return openingTag.replace(tplRegex, `className={\`${existingTpl ? `${existingTpl} ` : ''}${suffix}\`}`);
+  }
+
+  // 4. Generic expression: className={expr}
+  const genericExprRegex = /\bclassName\s*=\s*\{([^}]+)\}/;
+  const genericMatch = genericExprRegex.exec(openingTag);
+
+  if (genericMatch) {
+    return openingTag.replace(
+      genericExprRegex,
+      `className={\`\${${genericMatch[1].trim()}} ${incomingClasses.join(' ')}\`}`,
+    );
   }
 
   const selfCloseIdx = openingTag.lastIndexOf('/>');

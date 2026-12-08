@@ -810,6 +810,23 @@ export const Preview = memo(({ selectedElement, setSelectedElement }: PreviewPro
   };
 
   const [isApplyingDirectEdit, setIsApplyingDirectEdit] = useState(false);
+  const [codeUndoStack, setCodeUndoStack] = useState<Array<{ filePath: string; previousContent: string }>>([]);
+
+  const undoLastDirectCodeEdit = async () => {
+    const last = codeUndoStack[codeUndoStack.length - 1];
+
+    if (!last) {
+      return;
+    }
+
+    try {
+      await workbenchStore.saveFileContent(last.filePath, last.previousContent);
+      setCodeUndoStack((stack) => stack.slice(0, -1));
+      toast.info(`تغییر روی ${last.filePath.replace(/^\/home\/project\//, '')} بازگردانی شد.`);
+    } catch {
+      toast.error('بازگردانی فایل ناموفق بود.');
+    }
+  };
 
   const applyInspectorEditsDirectlyToCode = async () => {
     if (!selectedInspectorElement?.visualEdits?.length) {
@@ -846,6 +863,13 @@ export const Preview = memo(({ selectedElement, setSelectedElement }: PreviewPro
 
       await workbenchStore.saveFileContent(result.filePath, result.nextContent);
       recordFileEditActivity(result.filePath, result.previousContent, result.nextContent);
+
+      if (result.previousContent !== undefined) {
+        setCodeUndoStack((stack) => [
+          ...stack.slice(-19),
+          { filePath: result.filePath!, previousContent: result.previousContent! },
+        ]);
+      }
 
       setInspectorEdits({});
       setInspectorUndoStack([]);
@@ -1363,9 +1387,9 @@ export const Preview = memo(({ selectedElement, setSelectedElement }: PreviewPro
         onTextChange={(value) => updateInspectorEdit('textContent', value)}
         onApplyDirectly={applyInspectorEditsDirectlyToCode}
         isApplyingDirect={isApplyingDirectEdit}
-        onUndo={undoInspectorEdit}
+        onUndo={inspectorUndoStack.length > 0 ? undoInspectorEdit : () => void undoLastDirectCodeEdit()}
         onReset={resetInspectorEdits}
-        canUndo={inspectorUndoStack.length > 0}
+        canUndo={inspectorUndoStack.length > 0 || codeUndoStack.length > 0}
         onClose={closeInspectorPanel}
       />
     </div>

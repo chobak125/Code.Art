@@ -124,7 +124,7 @@ export function PlanWorkbenchView() {
       setDraftMarkdown(active.plan.markdown);
       setIsEditing(false);
     }
-  }, [active?.plan.id, active?.plan.markdown, active?.plan.version]);
+  }, [active?.plan.id, active?.plan.version]);
 
   if (!active) {
     return (

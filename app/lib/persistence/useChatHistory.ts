@@ -292,7 +292,7 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
 
             let snapshotIndex = storedMessages.messages.findIndex((m) => m.id === validSnapshot.chatIndex);
 
-            if (rewindId && snapshotIndex >= endingIdx && db) {
+            if (rewindId && snapshotIndex >= endingIdx && (db || isServerPersistenceActive())) {
               const checkpoint = await getArchivedSnapshot(
                 db,
                 storedMessages.id,

@@ -407,6 +407,7 @@ export function buildCodexExecArgs(input: {
   useStdin?: boolean;
   workspaceDir?: string;
   bypassSandbox?: boolean;
+  imagePaths?: string[];
 }): string[] {
   const args = ['exec', '--skip-git-repo-check', '--json'];
 
@@ -416,6 +417,14 @@ export function buildCodexExecArgs(input: {
 
   if (input.model && input.model !== 'codex-auto' && input.model !== 'auto') {
     args.push('--model', input.model);
+  }
+
+  if (Array.isArray(input.imagePaths)) {
+    for (const imgPath of input.imagePaths) {
+      if (imgPath) {
+        args.push('--image', imgPath);
+      }
+    }
   }
 
   if (input.chatMode === 'discuss') {
@@ -499,6 +508,7 @@ export function spawnCodexExec(input: {
   model?: string;
   fullAuto?: boolean;
   chatMode?: 'build' | 'discuss';
+  imagePaths?: string[];
   onEvent: (event: {
     requestId: string;
     type: 'chunk' | 'log' | 'error' | 'done' | 'progress';
@@ -516,6 +526,7 @@ export function spawnCodexExec(input: {
     useStdin: true,
     workspaceDir: safeDir,
     bypassSandbox: process.platform === 'win32' || process.env.CODEART_CODEX_BYPASS_SANDBOX !== 'false',
+    imagePaths: input.imagePaths,
   });
 
   const webToolPath = path.resolve(process.cwd(), 'scripts', 'codeart-web.mjs');

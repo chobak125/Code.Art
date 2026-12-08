@@ -67,6 +67,23 @@ describe('Wave 2: Direct Zero-Credit Visual Edits & Vision Loop', () => {
     expect(res.nextContent).toContain('سالن زیبایی لوکس رز');
   });
 
+  it('cleanly merges styles into shadcn cn(...) and template literal className without duplicate attributes', () => {
+    const files = {
+      '/home/project/src/Card.tsx':
+        'export const Card = () => <div className={cn("p-4 rounded-lg", active && "border")}>کارت رزرو</div>;',
+    };
+
+    const res = applyDirectVisualEditsToFiles(
+      files,
+      { tagName: 'div', originalText: 'کارت رزرو', sourceLoc: 'src/Card.tsx:1:27' },
+      [{ property: 'background-color', value: '#0f172a' }],
+    );
+
+    expect(res.ok).toBe(true);
+    expect(res.nextContent).toContain('cn("p-4 rounded-lg", active && "border", "bg-[#0f172a]")');
+    expect((res.nextContent?.match(/className=/g) || []).length).toBe(1);
+  });
+
   it('attaches --image flags to buildCodexExecArgs for Vision Self-Heal and strips raw auto model', () => {
     const args = buildCodexExecArgs({
       model: 'auto',
