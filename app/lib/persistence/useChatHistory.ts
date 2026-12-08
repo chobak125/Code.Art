@@ -440,8 +440,10 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
             chatId.set(storedMessages.id);
             chatMetadata.set(storedMessages.metadata);
 
-            // Restore server disk workspace files (e.g., CodexCLI / Docker builds) asynchronously so chat mounts immediately
-            void syncServerWorkspaceToEditor(storedMessages.id);
+            // Only pull latest server disk files on normal open; during rewind keep the restored checkpoint snapshot intact
+            if (!rewindId) {
+              void syncServerWorkspaceToEditor(storedMessages.id);
+            }
           } else {
             navigate('/', { replace: true });
           }

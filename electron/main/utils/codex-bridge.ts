@@ -414,7 +414,7 @@ export function buildCodexExecArgs(input: {
     args.push('-C', input.workspaceDir);
   }
 
-  if (input.model && input.model !== 'codex-auto') {
+  if (input.model && input.model !== 'codex-auto' && input.model !== 'auto') {
     args.push('--model', input.model);
   }
 
@@ -518,8 +518,15 @@ export function spawnCodexExec(input: {
     bypassSandbox: process.platform === 'win32' || process.env.CODEART_CODEX_BYPASS_SANDBOX !== 'false',
   });
 
+  const webToolPath = path.resolve(process.cwd(), 'scripts', 'codeart-web.mjs');
+  const childEnv: NodeJS.ProcessEnv = {
+    ...process.env,
+    CODEART_WEB_TOOL: webToolPath,
+  };
+
   const child = spawn('codex', args, {
     cwd: safeDir,
+    env: childEnv,
     shell: process.platform === 'win32',
     stdio: ['pipe', 'pipe', 'pipe'],
     windowsHide: true,

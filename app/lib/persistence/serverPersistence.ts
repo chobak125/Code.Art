@@ -123,6 +123,26 @@ export async function serverForkChat(chatId: string, messageId: string): Promise
   return result.urlId || result.id;
 }
 
+export async function serverGetArchivedSnapshot(chatId: string, messageIds: string[]): Promise<Snapshot | undefined> {
+  if (!messageIds.length) {
+    return undefined;
+  }
+
+  try {
+    const result = await fetchJson<{ snapshot?: Snapshot | null }>(`/api/chats/${encodeURIComponent(chatId)}`, {
+      method: 'POST',
+      body: JSON.stringify({
+        action: 'archived-snapshot',
+        messageIds,
+      }),
+    });
+
+    return result.snapshot ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function serverDuplicateChat(id: string): Promise<string> {
   const result = await fetchJson<{ id: string; urlId?: string }>(`/api/chats/${encodeURIComponent(id)}`, {
     method: 'POST',

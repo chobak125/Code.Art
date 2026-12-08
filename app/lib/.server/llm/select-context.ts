@@ -137,7 +137,8 @@ export async function selectContext(props: {
   const updateContextBuffer = response.match(/<updateContextBuffer>([\s\S]*?)<\/updateContextBuffer>/);
 
   if (!updateContextBuffer) {
-    throw new Error('Invalid response. Please follow the response format');
+    logger.warn('selectContext received response without <updateContextBuffer>; keeping existing context files');
+    return contextFiles;
   }
 
   const includeFiles =
@@ -181,8 +182,8 @@ export async function selectContext(props: {
   const totalFiles = Object.keys(filteredFiles).length;
   logger.info(`Total files: ${totalFiles}`);
 
-  if (totalFiles == 0) {
-    throw new Error(`Bolt failed to select files`);
+  if (totalFiles === 0) {
+    return Object.keys(contextFiles).length > 0 ? contextFiles : files;
   }
 
   return filteredFiles;

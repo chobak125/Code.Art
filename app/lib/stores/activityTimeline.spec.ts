@@ -3,6 +3,7 @@ import {
   activityTimelineStore,
   finishActivityTimelineTurn,
   formatElapsedDurationFa,
+  recordFileEditActivity,
   startActivityTimelineTurn,
   upsertActivityEntry,
 } from './activityTimeline';
@@ -79,5 +80,21 @@ describe('activityTimeline store', () => {
     expect(formatElapsedDurationFa(4000)).toContain('ثانیه');
     expect(formatElapsedDurationFa(125000)).toContain('دقیقه');
     expect(formatElapsedDurationFa(125000)).toContain('ثانیه');
+  });
+
+  it('computes +N / -M line diffs when recording API file edits', () => {
+    recordFileEditActivity(
+      '/home/project/src/App.tsx',
+      'const a = 1;\nconst b = 2;',
+      'const a = 1;\nconst b = 3;\nconst c = 4;',
+    );
+
+    const state = activityTimelineStore.get();
+    const edit = state.entries.find((e) => e.kind === 'edit');
+    expect(edit?.filePath).toBe('src/App.tsx');
+    expect(edit?.addedLines).toBe(2);
+    expect(edit?.removedLines).toBe(1);
+    expect(edit?.diffPreview).toContain('- const b = 2;');
+    expect(edit?.diffPreview).toContain('+ const c = 4;');
   });
 });

@@ -389,9 +389,11 @@ export const Preview = memo(({ selectedElement, setSelectedElement }: PreviewPro
     if (activePreview?.baseUrl) {
       const match = activePreview.baseUrl.match(/^https?:\/\/([^.]+)\.local-credentialless\.webcontainer-api\.io/);
 
-      if (match) {
-        const previewId = match[1];
-        const previewUrl = `/webcontainer/preview/${previewId}`;
+      const isDockerPreview =
+        activePreview.baseUrl.startsWith('/preview/') || activePreview.baseUrl.includes('/preview/');
+
+      if (match || isDockerPreview) {
+        const previewUrl = match ? `/webcontainer/preview/${match[1]}` : activePreview.baseUrl;
 
         // Adjust dimensions for landscape mode if applicable
         let width = size.width;
@@ -813,6 +815,32 @@ export const Preview = memo(({ selectedElement, setSelectedElement }: PreviewPro
     setInspectorUndoStack([]);
     inspectorOriginalRef.current = null;
   };
+
+  useEffect(() => {
+    const handlePreviewErrorBridge = (event: MessageEvent) => {
+      if (event.data?.type !== 'CODEART_PREVIEW_ERROR') {
+        return;
+      }
+
+      const title = String(event.data.title || 'خطای اجرای پیش‌نمایش');
+      const message = String(event.data.message || 'Unknown preview error');
+      const stack = String(event.data.stack || '');
+
+      workbenchStore.actionAlert.set({
+        type: 'preview',
+        title,
+        description: message,
+        content: stack ? `${message}\n\n${stack}` : message,
+        source: 'preview',
+      });
+    };
+
+    window.addEventListener('message', handlePreviewErrorBridge);
+
+    return () => {
+      window.removeEventListener('message', handlePreviewErrorBridge);
+    };
+  }, []);
 
   const toggleInspectorMode = () => {
     const newInspectorMode = !isInspectorMode;

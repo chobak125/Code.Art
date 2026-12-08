@@ -1,7 +1,7 @@
 import { useStore } from '@nanostores/react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { atom } from 'nanostores';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { normalizeDiscoveryOption, type DiscoveryPlan } from '~/lib/orchestrator/smart-discovery';
 
 export interface PendingDiscoveryState {
@@ -69,6 +69,16 @@ export function DiscoveryCard({
   const [stepIndex, setStepIndex] = useState(0);
   const [selections, setSelections] = useState<Record<string, string[]>>({});
   const [customAnswers, setCustomAnswers] = useState<Record<string, string>>({});
+  const submittedRef = useRef(false);
+  const advanceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (advanceTimerRef.current) {
+        clearTimeout(advanceTimerRef.current);
+      }
+    };
+  }, []);
 
   const currentQuestion = plan.questions[stepIndex];
 
@@ -83,6 +93,17 @@ export function DiscoveryCard({
   const badge = currentQuestion.category ? CATEGORY_BADGE[currentQuestion.category] : undefined;
 
   const finishWithAnswers = (nextSelections = selections, nextCustom = customAnswers) => {
+    if (submittedRef.current) {
+      return;
+    }
+
+    submittedRef.current = true;
+
+    if (advanceTimerRef.current) {
+      clearTimeout(advanceTimerRef.current);
+      advanceTimerRef.current = null;
+    }
+
     const answers = plan.questions
       .map((q) => {
         const picked = nextSelections[q.id] ?? [];
@@ -120,8 +141,14 @@ export function DiscoveryCard({
     setSelections(updated);
 
     // Smooth Lovable-style auto-advance on single-choice click (unless user is typing custom text)
-    if (!customText.trim()) {
-      setTimeout(() => {
+    if (!customText.trim() && !submittedRef.current) {
+      if (advanceTimerRef.current) {
+        clearTimeout(advanceTimerRef.current);
+      }
+
+      advanceTimerRef.current = setTimeout(() => {
+        advanceTimerRef.current = null;
+
         if (!isLastStep) {
           setStepIndex((i) => Math.min(totalSteps - 1, i + 1));
         } else {

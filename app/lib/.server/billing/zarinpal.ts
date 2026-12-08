@@ -28,7 +28,14 @@ function getZarinpalConfig(env?: RuntimeEnv) {
   const merchantId = resolveEnvVar('ZARINPAL_MERCHANT_ID', env)?.trim() || SANDBOX_ZERO_MERCHANT;
   const sandboxFlag = resolveEnvVar('ZARINPAL_SANDBOX', env)?.trim().toLowerCase();
   const isSandbox = sandboxFlag !== 'false';
-  const isSimulated = merchantId === SANDBOX_ZERO_MERCHANT || resolveEnvVar('ZARINPAL_MODE', env) === 'mock';
+  const nodeEnv = resolveEnvVar('NODE_ENV', env)?.trim().toLowerCase();
+  const explicitSimulation = resolveEnvVar('ZARINPAL_SIMULATION_MODE', env)?.trim().toLowerCase() === 'true';
+
+  const isSimulated =
+    nodeEnv === 'production'
+      ? explicitSimulation
+      : merchantId === SANDBOX_ZERO_MERCHANT || resolveEnvVar('ZARINPAL_MODE', env) === 'mock' || explicitSimulation;
+
   const apiBase = isSandbox ? 'https://sandbox.zarinpal.com' : 'https://payment.zarinpal.com';
 
   return { merchantId, isSandbox, isSimulated, apiBase };
@@ -209,7 +216,7 @@ export async function verifyZarinpalPaymentOrder(
 
     let refId = `SIM-${Date.now().toString().slice(-8)}`;
 
-    const isMockAuthority = order.authority?.startsWith('MOCK_');
+    const isMockAuthority = config.isSimulated && order.authority?.startsWith('MOCK_');
 
     if (!config.isSimulated && !isMockAuthority) {
       const response = await fetch(`${config.apiBase}/pg/v4/payment/verify.json`, {

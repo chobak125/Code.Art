@@ -445,7 +445,7 @@ export const Workbench = memo(
     }, []);
 
     return (
-      chatStarted && (
+      (chatStarted || Boolean(activePlan)) && (
         <motion.div
           initial="closed"
           animate={showWorkbench ? 'open' : 'closed'}

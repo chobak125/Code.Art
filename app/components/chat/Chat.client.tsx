@@ -8,7 +8,7 @@ import { useSearchParams } from 'react-router';
 import { toast } from 'react-toastify';
 import { BaseChat } from './BaseChat';
 import { pendingDiscoveryStore } from './DiscoveryCard';
-import { activePlanStore } from './PlanArtifactCard';
+import { activePlanStore, loadPersistedPlan, persistActivePlan } from './PlanArtifactCard';
 import { loadTranscript } from './load-transcript';
 import { createMessageParts, filesToFileParts } from './message-attachments';
 import { shouldContinueAfterToolResults } from './toolActivity';
@@ -30,6 +30,7 @@ import {
 import { buildCodexOrchestratedPrompt } from '~/lib/desktop/codex-protocol';
 import { useMessageParser, usePromptEnhancer, useShortcuts } from '~/lib/hooks';
 import { useSettings } from '~/lib/hooks/useSettings';
+import { AUTO_MODEL_ID, inferTaskKindFromPrompt, routeTaskToModel } from '~/lib/modules/llm/model-router';
 import {
   buildSilentAutoHealPrompt,
   createAutoHealState,
@@ -273,70 +274,73 @@ export const ChatImpl = memo(
     const autoHealStateRef = useRef(createAutoHealState());
     const sendMessageRef = useRef<((event: React.UIEvent, messageInput?: string) => Promise<void>) | null>(null);
 
-    const runPostBuildAuditAndHeal = useCallback(async () => {
-      if (chatMode !== 'build') {
-        clearBuildStage();
-        return;
-      }
-
-      await workbenchStore.waitForExecutionQueue();
-
-      const filesSnapshot = workbenchStore.files.get();
-
-      if (Object.keys(filesSnapshot).length === 0) {
-        clearBuildStage();
-        return;
-      }
-
-      setBuildStage({
-        phase: 'auditing',
-        labelFa: 'در حال بررسی خودکار کیفیت کد و سلامت پیش‌نمایش در مرورگر...',
-      });
-
-      const fileTextMap: Record<string, string> = {};
-
-      for (const [p, entry] of Object.entries(filesSnapshot)) {
-        if (entry?.type === 'file' && !entry.isBinary) {
-          fileTextMap[p] = entry.content;
+    const runPostBuildAuditAndHeal = useCallback(
+      async (options?: { forceBuildMode?: boolean }) => {
+        if (!options?.forceBuildMode && chatMode !== 'build') {
+          clearBuildStage();
+          return;
         }
-      }
 
-      const previewPort = await waitForPreviewPort(() => workbenchStore.previews.get()[0]?.port, 16_000);
+        await workbenchStore.waitForExecutionQueue();
 
-      const audit = await runUnifiedPostBuildAudit({
-        files: fileTextMap,
-        workspaceId: chatId.get() || 'default',
-        previewPort,
-      });
+        const filesSnapshot = workbenchStore.files.get();
 
-      if (audit.passed) {
-        setBuildStage({ phase: 'ready', labelFa: audit.summaryFa });
-        setTimeout(() => clearBuildStage(), 3500);
+        if (Object.keys(filesSnapshot).length === 0) {
+          clearBuildStage();
+          return;
+        }
 
-        return;
-      }
-
-      const { nextState, decision } = evaluateAutoHealAttempt(autoHealStateRef.current, audit.diagnosticPrompt);
-      autoHealStateRef.current = nextState;
-
-      if (decision.shouldHeal && sendMessageRef.current) {
         setBuildStage({
-          phase: 'auto-healing',
-          labelFa: 'کشف خطا در ممیزی خودکار؛ در حال اصلاح بی‌سروصدا با هوش مصنوعی...',
-          attempt: decision.attemptNumber,
-          maxAttempts: nextState.maxAttempts,
+          phase: 'auditing',
+          labelFa: 'در حال بررسی خودکار کیفیت کد و سلامت پیش‌نمایش در مرورگر...',
         });
 
-        const healPrompt = buildSilentAutoHealPrompt(
-          audit.diagnosticPrompt,
-          decision.attemptNumber,
-          nextState.maxAttempts,
-        );
-        void sendMessageRef.current({} as React.UIEvent, healPrompt);
-      } else {
-        clearBuildStage();
-      }
-    }, [chatMode]);
+        const fileTextMap: Record<string, string> = {};
+
+        for (const [p, entry] of Object.entries(filesSnapshot)) {
+          if (entry?.type === 'file' && !entry.isBinary) {
+            fileTextMap[p] = entry.content;
+          }
+        }
+
+        const previewPort = await waitForPreviewPort(() => workbenchStore.previews.get()[0]?.port, 16_000);
+
+        const audit = await runUnifiedPostBuildAudit({
+          files: fileTextMap,
+          workspaceId: getIsolatedWorkspaceId(),
+          previewPort,
+        });
+
+        if (audit.passed) {
+          setBuildStage({ phase: 'ready', labelFa: audit.summaryFa });
+          setTimeout(() => clearBuildStage(), 3500);
+
+          return;
+        }
+
+        const { nextState, decision } = evaluateAutoHealAttempt(autoHealStateRef.current, audit.diagnosticPrompt);
+        autoHealStateRef.current = nextState;
+
+        if (decision.shouldHeal && sendMessageRef.current) {
+          setBuildStage({
+            phase: 'auto-healing',
+            labelFa: 'کشف خطا در ممیزی خودکار؛ در حال اصلاح بی‌سروصدا با هوش مصنوعی...',
+            attempt: decision.attemptNumber,
+            maxAttempts: nextState.maxAttempts,
+          });
+
+          const healPrompt = buildSilentAutoHealPrompt(
+            audit.diagnosticPrompt,
+            decision.attemptNumber,
+            nextState.maxAttempts,
+          );
+          void sendMessageRef.current({} as React.UIEvent, healPrompt);
+        } else {
+          clearBuildStage();
+        }
+      },
+      [chatMode],
+    );
 
     const [selectedElement, setSelectedElement] = useState<ElementInfo | null>(null);
     const mcpSettings = useMCPStore((state) => state.settings);
@@ -666,6 +670,28 @@ export const ChatImpl = memo(
        */
       if (chatChanged) {
         resetParsedMessages();
+        pendingDiscoveryStore.set(null);
+
+        const nextChatKey = chatId.get() || 'default';
+        const restoredPlan = loadPersistedPlan(nextChatKey);
+
+        if (restoredPlan) {
+          activePlanStore.set({
+            plan: restoredPlan,
+            chatKey: nextChatKey,
+            onApproveAndBuild: (approvedPlan) => {
+              setChatMode('build');
+              setAgentMode(true);
+              workbenchStore.clearUserSelectedView();
+              workbenchStore.selectWorkbenchView('code', { userInitiated: false });
+
+              const buildBrief = serializeApprovedPlanToBuildPrompt(approvedPlan);
+              void sendMessageRef.current?.({} as React.UIEvent, buildBrief);
+            },
+          });
+        } else {
+          activePlanStore.set(null);
+        }
       }
 
       parseMessages(initialMessages, false);
@@ -1059,17 +1085,28 @@ export const ChatImpl = memo(
           return;
         }
 
+        const planChatKey = chatId.get() || getIsolatedWorkspaceId();
+        persistActivePlan(planChatKey, generatedPlan);
+
         activePlanStore.set({
           plan: generatedPlan,
+          chatKey: planChatKey,
           onApproveAndBuild: (approvedPlan) => {
+            persistActivePlan(planChatKey, null);
             setChatMode('build');
             setAgentMode(true);
+            workbenchStore.clearUserSelectedView();
             workbenchStore.selectWorkbenchView('code', { userInitiated: false });
 
             const buildBrief = serializeApprovedPlanToBuildPrompt(approvedPlan);
             void sendMessage(_event, buildBrief, { skipDiscovery: true, forceMode: 'build' });
           },
         });
+
+        // Ensure Workbench mounts even on a brand-new chat (chatStarted === false)
+        runAnimation();
+        setChatStarted(true);
+        chatStore.setKey('started', true);
 
         // Open the clean full-width Plan View inside the big left Workbench pane (just like Lovable)
         workbenchStore.showWorkbench.set(true);
@@ -1095,7 +1132,21 @@ export const ChatImpl = memo(
             )}`
           : '';
 
-      const enrichedMessageContent = `${messageContent}${terminalContextBlock}`;
+      let visualSelectionSuffix = '';
+
+      if (selectedElement) {
+        const encodedElement = encodeURIComponent(JSON.stringify(selectedElement)).replace(/'/g, '%27');
+        const elementInfo = `<div class="__boltSelectedElement__" data-element="${encodedElement}"></div>`;
+
+        const visualEditPrompt = selectedElement.visualEdits?.length
+          ? `\nPlease apply these visual edits to the selected element in the project source: ${selectedElement.visualEdits
+              .map(({ property, value }) => `${property} = ${JSON.stringify(value)}`)
+              .join(', ')}.`
+          : '';
+        visualSelectionSuffix = `${visualEditPrompt}${elementInfo}`;
+      }
+
+      const enrichedMessageContent = `${messageContent}${visualSelectionSuffix}${terminalContextBlock}`;
       const isFixErrorPrompt = /^\*Fix this (?:preview|terminal) error\*/i.test(messageContent.trim());
 
       if (isLoading || codexAbortRef.current) {
@@ -1254,19 +1305,23 @@ export const ChatImpl = memo(
               chatMode: effectiveWireMode,
               conversationHistory,
               rulesSkills: rulesSkillsStore.get().items,
+              internalDbActive: projectDbStore.get().database?.status === 'active',
+              webSearchEnabled: mcpSettings.webSearchEnabled,
               signal: abortController.signal,
               onProgress: pushCodexProgress,
               onChunk: (fullText) => {
-                // Record intermediate narration sentences into Details Timeline
-                const lastParagraph = fullText
+                // Record intermediate narration paragraphs cleanly (stable per paragraph index)
+                const paragraphs = fullText
                   .trim()
                   .split(/\n{2,}/)
-                  .slice(-1)[0]
-                  ?.trim();
+                  .map((p) => p.trim())
+                  .filter(Boolean);
+
+                const lastParagraph = paragraphs[paragraphs.length - 1];
 
                 if (lastParagraph && lastParagraph.length >= 25 && lastParagraph.length <= 260) {
                   upsertActivityEntry({
-                    id: `narration-${lastParagraph.slice(0, 32)}`,
+                    id: `narration-p-${paragraphs.length - 1}`,
                     kind: 'narration',
                     status: 'complete',
                     title: lastParagraph,
@@ -1316,7 +1371,7 @@ export const ChatImpl = memo(
             let nextMessages = completedMessages;
 
             if (
-              chatMode === 'build' &&
+              effectiveMode === 'build' &&
               workbenchStore.previews.get().length === 0 &&
               (Object.keys(workbenchStore.files.get()).length > 0 || (result.syncedCount ?? 0) > 0 || isFixErrorPrompt)
             ) {
@@ -1341,8 +1396,8 @@ export const ChatImpl = memo(
             setMessages(nextMessages);
 
             // Unified Post-Build Quality Gate + Silent Auto-Heal
-            if (chatMode === 'build') {
-              void runPostBuildAuditAndHeal();
+            if (effectiveMode === 'build') {
+              void runPostBuildAuditAndHeal({ forceBuildMode: true });
             } else {
               clearBuildStage();
             }
@@ -1486,23 +1541,38 @@ export const ChatImpl = memo(
             internalDbActive: projectDbStore.get().database?.status === 'active',
           });
 
+          const desktopTaskKind = inferTaskKindFromPrompt({
+            prompt: enrichedMessageContent,
+            chatMode: effectiveWireMode,
+            existingFileCount: Object.keys(workbenchStore.files.get()).length,
+            isAutoHeal: isAutoHealTurn,
+          });
+          const desktopRouted = routeTaskToModel({
+            requestedModel: model === AUTO_MODEL_ID ? 'codex-auto' : model,
+            availableModels: desktop.codexStatus?.models ?? [],
+            taskKind: desktopTaskKind,
+            autoHealAttempt: autoHealStateRef.current.attempts,
+          });
+
           const result = await executeCodexPromptStreaming({
             prompt: desktopPrompt,
-            model,
+            model: desktopRouted.model,
             workspaceDir: targetDir,
             chatMode: effectiveWireMode,
             signal: abortController.signal,
             onProgress: pushCodexProgress,
             onChunk: (fullText) => {
-              const lastParagraph = fullText
+              const paragraphs = fullText
                 .trim()
                 .split(/\n{2,}/)
-                .slice(-1)[0]
-                ?.trim();
+                .map((p) => p.trim())
+                .filter(Boolean);
+
+              const lastParagraph = paragraphs[paragraphs.length - 1];
 
               if (lastParagraph && lastParagraph.length >= 25 && lastParagraph.length <= 260) {
                 upsertActivityEntry({
-                  id: `narration-${lastParagraph.slice(0, 32)}`,
+                  id: `narration-p-${paragraphs.length - 1}`,
                   kind: 'narration',
                   status: 'complete',
                   title: lastParagraph,
@@ -1528,7 +1598,7 @@ export const ChatImpl = memo(
           let nextMessages = finalMessages;
 
           if (
-            chatMode === 'build' &&
+            effectiveMode === 'build' &&
             workbenchStore.previews.get().length === 0 &&
             (Object.keys(workbenchStore.files.get()).length > 0 || isFixErrorPrompt)
           ) {
@@ -1543,8 +1613,8 @@ export const ChatImpl = memo(
 
           setMessages(nextMessages);
 
-          if (chatMode === 'build') {
-            void runPostBuildAuditAndHeal();
+          if (effectiveMode === 'build') {
+            void runPostBuildAuditAndHeal({ forceBuildMode: true });
           } else {
             clearBuildStage();
           }
@@ -1572,22 +1642,10 @@ export const ChatImpl = memo(
         return;
       }
 
-      let finalMessageContent = messageContent;
+      const finalMessageContent = enrichedMessageContent;
 
-      if (selectedElement) {
-        const encodedElement = encodeURIComponent(JSON.stringify(selectedElement)).replace(/'/g, '%27');
-        const elementInfo = `<div class=\"__boltSelectedElement__\" data-element=\"${encodedElement}\"></div>`;
-
-        const visualEditPrompt = selectedElement.visualEdits?.length
-          ? `\nPlease apply these visual edits to the selected element in the project source: ${selectedElement.visualEdits
-              .map(({ property, value }) => `${property} = ${JSON.stringify(value)}`)
-              .join(', ')}.`
-          : '';
-        finalMessageContent = `${messageContent}${visualEditPrompt}${elementInfo}`;
-      }
-
-      if (terminalContextBlock) {
-        finalMessageContent = `${finalMessageContent}${terminalContextBlock}`;
+      if (!finalMessageContent.startsWith('[CODEART SILENT AUTO-HEAL')) {
+        autoHealStateRef.current = createAutoHealState();
       }
 
       runAnimation();

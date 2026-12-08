@@ -7,6 +7,7 @@ import { MAX_LIST_RESULTS, PROJECT_TOOL_NAMES, projectToolDefinitions } from './
 export { PROJECT_TOOL_NAMES, projectToolDefinitions } from './projectMcp.shared';
 import { searchWithRipgrep } from './ripgrepClient';
 import { chatId } from '~/lib/persistence/useChatHistory';
+import { recordFileEditActivity, upsertActivityEntry } from '~/lib/stores/activityTimeline';
 import { workbenchStore } from '~/lib/stores/workbench';
 import { webcontainer } from '~/lib/webcontainer';
 import { markWorkspaceUsed } from '~/lib/webcontainer/workspace-usage';
@@ -280,6 +281,14 @@ export async function createProjectMcpBridge() {
         const revision = await getFileRevision(content);
         fileRevisionsReadByModel.set(target.relative, revision);
 
+        upsertActivityEntry({
+          id: `read-${target.relative}`,
+          kind: 'read',
+          status: 'complete',
+          title: `خواندن ${target.relative}`,
+          filePath: target.relative,
+        });
+
         const numberedLines = numbered ? numberProjectLines(content) : undefined;
 
         return success({
@@ -372,9 +381,12 @@ export async function createProjectMcpBridge() {
           }
 
           if (current?.type === 'file') {
+            const prevContent = current.content;
             await workbenchStore.saveFileContent(target.absolute, prepared.content);
+            recordFileEditActivity(target.relative, prevContent, prepared.content);
           } else {
             await workbenchStore.createFile(target.absolute, prepared.content);
+            recordFileEditActivity(target.relative, undefined, prepared.content);
           }
 
           return null;

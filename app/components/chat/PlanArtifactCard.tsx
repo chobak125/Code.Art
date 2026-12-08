@@ -7,10 +7,55 @@ import { workbenchStore } from '~/lib/stores/workbench';
 
 export interface ActivePlanState {
   plan: StructuredPlan;
+  chatKey?: string;
   onApproveAndBuild: (approvedPlan: StructuredPlan) => void;
 }
 
 export const activePlanStore = atom<ActivePlanState | null>(null);
+
+const PLAN_STORAGE_PREFIX = 'codeart_active_plan:';
+
+export function persistActivePlan(chatKey: string, plan: StructuredPlan | null): void {
+  if (typeof window === 'undefined') {
+    return;
+  }
+
+  try {
+    const key = `${PLAN_STORAGE_PREFIX}${chatKey || 'default'}`;
+
+    if (!plan) {
+      window.sessionStorage.removeItem(key);
+    } else {
+      window.sessionStorage.setItem(key, JSON.stringify(plan));
+    }
+  } catch {
+    /* ignore storage quota errors */
+  }
+}
+
+export function loadPersistedPlan(chatKey: string): StructuredPlan | null {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+
+  try {
+    const raw = window.sessionStorage.getItem(`${PLAN_STORAGE_PREFIX}${chatKey || 'default'}`);
+
+    if (!raw) {
+      return null;
+    }
+
+    const parsed = JSON.parse(raw) as StructuredPlan;
+
+    if (parsed && typeof parsed.markdown === 'string' && parsed.markdown.length > 50) {
+      return parsed;
+    }
+  } catch {
+    /* ignore corrupt storage */
+  }
+
+  return null;
+}
 
 /**
  * Compact status bar rendered in the chat column when a CodeArt Plan is open in the main left Workbench pane.
@@ -52,6 +97,7 @@ export function ActivePlanHost() {
           onClick={() => {
             const cb = active.onApproveAndBuild;
             const approved = active.plan;
+            persistActivePlan(active.chatKey || 'default', null);
             activePlanStore.set(null);
             cb(approved);
           }}
@@ -139,6 +185,7 @@ export function PlanWorkbenchView() {
             type="button"
             onClick={() => {
               const cb = active.onApproveAndBuild;
+              persistActivePlan(active.chatKey || 'default', null);
               activePlanStore.set(null);
               cb(currentPlan);
             }}
@@ -162,7 +209,16 @@ export function PlanWorkbenchView() {
           {isEditing ? (
             <textarea
               value={draftMarkdown}
-              onChange={(e) => setDraftMarkdown(e.target.value)}
+              onChange={(e) => {
+                const nextMd = e.target.value;
+                setDraftMarkdown(nextMd);
+
+                if (active) {
+                  const updatedPlan = { ...active.plan, markdown: nextMd };
+                  activePlanStore.set({ ...active, plan: updatedPlan });
+                  persistActivePlan(active.chatKey || 'default', updatedPlan);
+                }
+              }}
               className="min-h-[70vh] w-full resize-none rounded-xl border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2/60 p-4 font-sans text-sm leading-7 text-bolt-elements-textPrimary focus:border-emerald-400 focus:outline-none"
             />
           ) : (

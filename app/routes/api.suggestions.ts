@@ -258,22 +258,34 @@ async function suggestionsAction({ request, context }: ActionFunctionArgs) {
       `Recent conversation:\n${transcriptSnippet}`,
     ].join('\n\n');
 
-    const result = await streamText({
-      messages: [{ role: 'user', parts: [{ type: 'text', text: promptText }] }],
-      env: guard.serverEnv as any,
-      apiKeys: guard.apiKeys,
-      providerSettings: guard.providerSettings,
-      options: { maxOutputTokens: 700 },
-    });
+    try {
+      const result = await streamText({
+        messages: [{ role: 'user', parts: [{ type: 'text', text: promptText }] }],
+        env: guard.serverEnv as any,
+        apiKeys: guard.apiKeys,
+        providerSettings: guard.providerSettings,
+        options: { maxOutputTokens: 700 },
+      });
 
-    const text = await result.text;
-    const parsedSuggestions = parseJsonSuggestions(text);
+      const text = await result.text;
+      const usage = await Promise.resolve(result.usage).catch(() => undefined);
+      await guard.settle({
+        promptTokens: usage?.inputTokens ?? 0,
+        completionTokens: usage?.outputTokens ?? 0,
+        totalTokens: usage?.totalTokens ?? 0,
+      });
 
-    return Response.json({
-      suggestions: parsedSuggestions.length > 0 ? parsedSuggestions : fallback,
-      source: parsedSuggestions.length > 0 ? 'llm-light' : 'fallback',
-      modelUsed: routed.model,
-    });
+      const parsedSuggestions = parseJsonSuggestions(text);
+
+      return Response.json({
+        suggestions: parsedSuggestions.length > 0 ? parsedSuggestions : fallback,
+        source: parsedSuggestions.length > 0 ? 'llm-light' : 'fallback',
+        modelUsed: routed.model,
+      });
+    } catch (err) {
+      await guard.settle({ promptTokens: 0, completionTokens: 0, failed: true });
+      throw err;
+    }
   } catch {
     return Response.json({ suggestions: fallback, source: 'fallback' });
   }

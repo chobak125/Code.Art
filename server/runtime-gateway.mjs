@@ -343,7 +343,7 @@ export function rewritePreviewCssUrls(css, previewBasePrefix) {
 
 export function rewritePreviewHtml(html, previewBasePrefix) {
   let out = html.replace(
-    /\b(src|href|action|poster)=(["'])\/(?!\/|preview\/|inspector-script\.js\b)/gi,
+    /\b(src|href|action|poster)=(["'])\/(?!\/|preview\/|inspector-script\.js\b|preview-error-bridge\.js\b)/gi,
     `$1=$2${previewBasePrefix}/`,
   );
 
@@ -362,6 +362,16 @@ export function rewritePreviewHtml(html, previewBasePrefix) {
       out = out.replace(/<head[^>]*>/i, (m) => `${m}${baseTag}`);
     } else {
       out = `${baseTag}${out}`;
+    }
+  }
+
+  const errorBridgeTag = '<script src="/preview-error-bridge.js"></script>';
+
+  if (!out.includes('/preview-error-bridge.js')) {
+    if (/<head[^>]*>/i.test(out)) {
+      out = out.replace(/<head[^>]*>/i, (m) => `${m}${errorBridgeTag}`);
+    } else {
+      out = `${errorBridgeTag}${out}`;
     }
   }
 

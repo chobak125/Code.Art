@@ -52,10 +52,16 @@ export function getAgentLoopProgress(messages: AnyMessage[], enabled: boolean) {
           .replace(/\[(?:Model|Provider):[^\]]*\]/g, '')
           .trim()
       : '';
-  const informational =
+  const englishInformational =
     /^(?:(?:please|can you|could you)\s+)*(?:explain|tell me|what|where|when|why|how|which|who|find|search|research)\b/i.test(
       text,
     ) && !/\b(?:build|create|implement|make|add|change|edit|fix|update|remove|move|replace|refactor)\b/i.test(text);
+  const persianInformational =
+    /(?:توضیح بده|چطور|چگونه|چرا|چیست|کدوم|کدام|مقایسه کن|بررسی کن|ممیزی کن|بگو ببینم|فرقش چیه|تفاوتش چیه)(?:\s|[؟?]|$)/.test(
+      text,
+    ) && !/(?:بساز|پیاده‌سازی|پیاده کن|اضافه کن|درست کن|اصلاح کن|تغییر بده|ویرایش کن|بنویس|حذف کن|آپدیت کن)/.test(text);
+
+  const informational = englishInformational || persianInformational;
 
   let plan: AgentPlan | undefined;
   let lastEdit = -1;

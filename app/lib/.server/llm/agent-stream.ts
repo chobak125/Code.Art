@@ -98,6 +98,14 @@ export function withAgentToolCallRecovery(model: LanguageModel, onRetry: () => v
                       controller.enqueue(part);
                     }
                     controller.enqueue(value);
+                  } else if (
+                    attempt === 0 &&
+                    (value.type === 'reasoning-delta' ||
+                      value.type === 'reasoning-start' ||
+                      value.type === 'reasoning-end')
+                  ) {
+                    // Stream live reasoning immediately for faster TTFT without waiting for tool-call
+                    controller.enqueue(value);
                   } else {
                     buffered.push(value);
                   }

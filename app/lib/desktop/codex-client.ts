@@ -849,6 +849,8 @@ export async function executeWebCodexPromptStreaming(input: {
   chatMode?: 'build' | 'discuss';
   conversationHistory?: Array<{ role: string; text: string }>;
   rulesSkills?: unknown[];
+  internalDbActive?: boolean;
+  webSearchEnabled?: boolean;
   onChunk: (fullText: string) => void;
   onProgress?: (progress: CodexProgressInfo) => void;
   onUsage?: (usage: CodexUsagePayload) => void;
@@ -897,6 +899,8 @@ export async function executeWebCodexPromptStreaming(input: {
         chatMode: input.chatMode || 'build',
         conversationHistory: input.conversationHistory,
         rulesSkills: input.rulesSkills,
+        internalDbActive: input.internalDbActive,
+        webSearchEnabled: input.webSearchEnabled,
         filesSnapshot: filesSnapshot.length > 0 ? filesSnapshot : undefined,
       }),
     });

@@ -152,25 +152,30 @@ async function hasSavedCodexAuthJson(codexHome: string): Promise<boolean> {
   }
 }
 
-function clearAllPendingLoginsExcept(keepOwner?: string) {
-  for (const [key, entry] of pendingOAuthLogins.entries()) {
-    if (keepOwner && key === keepOwner) {
-      continue;
-    }
+const codexStatusCache = new Map<string, { expiresAt: number; status: ServerCodexStatus }>();
+const CODEX_STATUS_CACHE_TTL_MS = 30_000;
 
-    clearTimeout(entry.timer);
-
-    try {
-      entry.process.kill('SIGTERM');
-    } catch {
-      /* ignore */
-    }
-
-    pendingOAuthLogins.delete(key);
+export function invalidateServerCodexStatusCache(ownerKey?: string): void {
+  if (ownerKey) {
+    codexStatusCache.delete(ownerKey);
+  } else {
+    codexStatusCache.clear();
   }
 }
 
-export async function getServerCodexStatus(ownerKey: string, env?: RuntimeEnv): Promise<ServerCodexStatus> {
+export async function getServerCodexStatus(
+  ownerKey: string,
+  env?: RuntimeEnv,
+  options?: { bypassCache?: boolean },
+): Promise<ServerCodexStatus> {
+  if (!options?.bypassCache && !pendingOAuthLogins.has(ownerKey)) {
+    const cached = codexStatusCache.get(ownerKey);
+
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.status;
+    }
+  }
+
   const codexHome = getUserCodexHomeDir(ownerKey, env);
   await fs.mkdir(codexHome, { recursive: true });
 
@@ -208,7 +213,7 @@ export async function getServerCodexStatus(ownerKey: string, env?: RuntimeEnv): 
     ? await fetchCodexAccountTelemetry(codexHome, version)
     : { quota: null, models: buildCodexFallbackModels() };
 
-  return {
+  const statusResult: ServerCodexStatus = {
     installed: true,
     version,
     loggedIn,
@@ -219,9 +224,20 @@ export async function getServerCodexStatus(ownerKey: string, env?: RuntimeEnv): 
       ? 'اکانت ChatGPT شما از طریق Codex CLI متصل و آماده اجرا است (بدون کسر اعتبار سرور).'
       : 'برای اتصال مستقیم به اکانت ChatGPT خودتان، روی دکمه ورود مرورگر کلیک کنید.',
   };
+
+  if (loggedIn) {
+    codexStatusCache.set(ownerKey, {
+      expiresAt: Date.now() + CODEX_STATUS_CACHE_TTL_MS,
+      status: statusResult,
+    });
+  }
+
+  return statusResult;
 }
 
 export async function startServerCodexOAuthLogin(ownerKey: string, env?: RuntimeEnv): Promise<ServerCodexStatus> {
+  invalidateServerCodexStatusCache(ownerKey);
+
   const codexHome = getUserCodexHomeDir(ownerKey, env);
   await fs.mkdir(codexHome, { recursive: true });
 
@@ -237,8 +253,37 @@ export async function startServerCodexOAuthLogin(ownerKey: string, env?: Runtime
     return existingStatus;
   }
 
-  // Port 1455 can only hold one OAuth callback listener at a time; clear stale listeners first
-  clearAllPendingLoginsExcept();
+  /*
+   * Port 1455 can only hold one OAuth callback listener at a time.
+   * Never kill another active user's in-progress login (started < 90s ago); clean up only stale listeners.
+   */
+  const nowMs = Date.now();
+
+  for (const [otherOwner, entry] of pendingOAuthLogins.entries()) {
+    if (otherOwner === ownerKey) {
+      continue;
+    }
+
+    const startedMs = entry.info?.startedAt ? Date.parse(entry.info.startedAt) : 0;
+    const ageMs = startedMs > 0 ? nowMs - startedMs : 999_999;
+
+    if (ageMs < 90_000) {
+      return {
+        ...existingStatus,
+        hintFa: 'کاربر دیگری در حال تکمیل ورود Codex CLI است. لطفاً چند ثانیه صبر کرده و دوباره تلاش کنید.',
+      };
+    }
+
+    clearTimeout(entry.timer);
+
+    try {
+      entry.process.kill('SIGTERM');
+    } catch {
+      /* ignore */
+    }
+
+    pendingOAuthLogins.delete(otherOwner);
+  }
 
   // Set BROWSER=true on Linux/macOS so codex CLI prints the OAuth URL without needing xdg-open
   const spawnEnv = buildSanitizedCodexEnv(codexHome);
@@ -364,8 +409,9 @@ export async function completeServerCodexOAuthCallback(
   // Wait briefly for `codex login` to exchange authorization code and flush auth.json
   for (let i = 0; i < 10; i++) {
     invalidateCodexTelemetryCache(getUserCodexHomeDir(ownerKey, env));
+    invalidateServerCodexStatusCache(ownerKey);
 
-    const status = await getServerCodexStatus(ownerKey, env);
+    const status = await getServerCodexStatus(ownerKey, env, { bypassCache: true });
 
     if (status.loggedIn) {
       return status;
@@ -396,8 +442,9 @@ export async function logoutServerCodex(ownerKey: string, env?: RuntimeEnv): Pro
   await runCodexCaptured(['logout'], codexHome, 4000).catch(() => undefined);
   await fs.rm(path.join(codexHome, 'auth.json'), { force: true }).catch(() => undefined);
   invalidateCodexTelemetryCache(codexHome);
+  invalidateServerCodexStatusCache(ownerKey);
 
-  return getServerCodexStatus(ownerKey, env);
+  return getServerCodexStatus(ownerKey, env, { bypassCache: true });
 }
 
 function terminateChildProcessTree(child: ChildProcess): void {

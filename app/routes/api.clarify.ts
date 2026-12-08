@@ -215,29 +215,41 @@ async function clarifyAction({ request, context }: ActionFunctionArgs) {
       });
 
       if (!(guard instanceof Response)) {
-        const result = await streamText({
-          messages: [
-            {
-              role: 'user',
-              parts: [
-                {
-                  type: 'text',
-                  text: `[Model: ${routed.model}]\n\n[Provider: ${body.provider}]\n\n${buildClarifyLlmPrompt(body.prompt)}`,
-                },
-              ],
-            },
-          ],
-          env: guard.serverEnv as any,
-          apiKeys: guard.apiKeys,
-          providerSettings: guard.providerSettings,
-          options: { maxOutputTokens: 900 },
-        });
+        try {
+          const result = await streamText({
+            messages: [
+              {
+                role: 'user',
+                parts: [
+                  {
+                    type: 'text',
+                    text: `[Model: ${routed.model}]\n\n[Provider: ${body.provider}]\n\n${buildClarifyLlmPrompt(body.prompt)}`,
+                  },
+                ],
+              },
+            ],
+            env: guard.serverEnv as any,
+            apiKeys: guard.apiKeys,
+            providerSettings: guard.providerSettings,
+            options: { maxOutputTokens: 900 },
+          });
 
-        const text = await result.text;
-        const dynamicPlan = parseDynamicDiscoveryJson(text);
+          const text = await result.text;
+          const usage = await Promise.resolve(result.usage).catch(() => undefined);
+          await guard.settle({
+            promptTokens: usage?.inputTokens ?? 0,
+            completionTokens: usage?.outputTokens ?? 0,
+            totalTokens: usage?.totalTokens ?? 0,
+          });
 
-        if (dynamicPlan) {
-          return Response.json({ ...dynamicPlan, source: 'llm-ai' });
+          const dynamicPlan = parseDynamicDiscoveryJson(text);
+
+          if (dynamicPlan) {
+            return Response.json({ ...dynamicPlan, source: 'llm-ai' });
+          }
+        } catch (err) {
+          await guard.settle({ promptTokens: 0, completionTokens: 0, failed: true });
+          throw err;
         }
       }
     } catch {

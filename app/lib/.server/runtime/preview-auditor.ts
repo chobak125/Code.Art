@@ -91,9 +91,13 @@ async function waitForCdpTarget(port: number, timeoutMs = 8_000): Promise<string
   throw new Error('Timed out waiting for headless browser DevTools target');
 }
 
-async function runHttpFallbackAudit(url: string): Promise<PreviewAuditResult> {
+async function runHttpFallbackAudit(url: string, headers?: Record<string, string>): Promise<PreviewAuditResult> {
   try {
-    const resp = await fetch(url, { signal: AbortSignal.timeout(8_000) });
+    const resp = await fetch(url, {
+      headers: headers && Object.keys(headers).length > 0 ? headers : undefined,
+      signal: AbortSignal.timeout(8_000),
+    });
+
     const html = await resp.text();
     const hasRoot = /id=["']root["']/i.test(html) || /<body[^>]*>[\s\S]{40,}<\/body>/i.test(html);
     const passed = resp.ok && hasRoot;
@@ -133,11 +137,14 @@ async function runHttpFallbackAudit(url: string): Promise<PreviewAuditResult> {
  * Opens the live preview URL in headless Chrome/Edge/Chromium via CDP (zero extra npm dependencies),
  * verifies rendered DOM content, captures console/page/network errors, and runs interactive smoke clicks.
  */
-export async function auditPreviewUrl(url: string, options?: { timeoutMs?: number }): Promise<PreviewAuditResult> {
+export async function auditPreviewUrl(
+  url: string,
+  options?: { timeoutMs?: number; headers?: Record<string, string> },
+): Promise<PreviewAuditResult> {
   const browserPath = findHeadlessBrowserBinary();
 
   if (!browserPath || typeof WebSocket === 'undefined') {
-    return runHttpFallbackAudit(url);
+    return runHttpFallbackAudit(url, options?.headers);
   }
 
   const timeoutMs = options?.timeoutMs ?? 12_000;
@@ -225,7 +232,16 @@ export async function auditPreviewUrl(url: string, options?: { timeoutMs?: numbe
         const resUrl = String(msg.params?.response?.url ?? '');
         const resType = String(msg.params?.type ?? '');
 
-        if (status >= 400 && (resType === 'Script' || resType === 'Stylesheet' || resType === 'Document')) {
+        if (
+          status >= 400 &&
+          (resType === 'Script' ||
+            resType === 'Stylesheet' ||
+            resType === 'Document' ||
+            resType === 'Fetch' ||
+            resType === 'XHR' ||
+            resType === 'Image' ||
+            resType === 'Font')
+        ) {
           failedAssets.push(`HTTP ${status} (${resType}): ${resUrl}`);
         }
       }
@@ -256,6 +272,11 @@ export async function auditPreviewUrl(url: string, options?: { timeoutMs?: numbe
     await sendCdp('Page.enable');
     await sendCdp('Runtime.enable');
     await sendCdp('Network.enable');
+
+    if (options?.headers && Object.keys(options.headers).length > 0) {
+      await sendCdp('Network.setExtraHTTPHeaders', { headers: options.headers });
+    }
+
     await sendCdp('Emulation.setDeviceMetricsOverride', {
       width: 1280,
       height: 800,

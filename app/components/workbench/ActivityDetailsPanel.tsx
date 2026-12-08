@@ -1,5 +1,5 @@
 import { useStore } from '@nanostores/react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   activityTimelineStore,
   formatElapsedDurationFa,
@@ -12,9 +12,20 @@ export function ActivityDetailsPanel() {
   const state = useStore(activityTimelineStore);
   const [activeTab, setActiveTab] = useState<'timeline' | 'changes'>('timeline');
   const [zoomedScreenshot, setZoomedScreenshot] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!state.turnStartedAt || state.turnFinishedAt) {
+      return undefined;
+    }
+
+    const id = setInterval(() => setNowMs(Date.now()), 1000);
+
+    return () => clearInterval(id);
+  }, [state.turnStartedAt, state.turnFinishedAt]);
 
   const editEntries = state.entries.filter((e) => e.kind === 'edit');
-  const elapsedMs = state.turnStartedAt ? (state.turnFinishedAt ?? Date.now()) - state.turnStartedAt : 0;
+  const elapsedMs = state.turnStartedAt ? (state.turnFinishedAt ?? nowMs) - state.turnStartedAt : 0;
 
   return (
     <div

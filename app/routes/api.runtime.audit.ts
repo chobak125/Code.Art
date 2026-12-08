@@ -35,7 +35,19 @@ export async function action({ request, context }: ActionFunctionArgs) {
     const normalizedSubPath = parsed.data.path.startsWith('/') ? parsed.data.path : `/${parsed.data.path}`;
     const targetPreviewUrl = `${reqUrl.origin}/preview/${encodeURIComponent(parsed.data.workspaceId)}/${parsed.data.port}${normalizedSubPath}`;
 
-    const result = await auditPreviewUrl(targetPreviewUrl);
+    const forwardHeaders: Record<string, string> = {};
+    const cookieHeader = request.headers.get('cookie');
+    const authHeader = request.headers.get('authorization');
+
+    if (cookieHeader) {
+      forwardHeaders.Cookie = cookieHeader;
+    }
+
+    if (authHeader) {
+      forwardHeaders.Authorization = authHeader;
+    }
+
+    const result = await auditPreviewUrl(targetPreviewUrl, { headers: forwardHeaders });
 
     return Response.json({ ok: true, audit: result });
   } catch (error) {

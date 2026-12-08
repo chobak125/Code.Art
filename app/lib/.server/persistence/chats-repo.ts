@@ -255,16 +255,76 @@ export async function updateUserChatSnapshot(
 ): Promise<void> {
   const db = await ensureDatabaseReady(env);
 
-  const result = await db.query(
+  const result = await db.query<{ id: string }>(
     `UPDATE chats
      SET snapshot_json = $3::jsonb, updated_at = NOW()
-     WHERE user_id = $1 AND (id = $2 OR url_id = $2)`,
+     WHERE user_id = $1 AND (id = $2 OR url_id = $2)
+     RETURNING id`,
     [userId, chatId, JSON.stringify(snapshot)],
   );
 
   if ((result.rowCount ?? 0) === 0) {
     throw new ChatRepoError('گفتگو برای ذخیره اسنپ‌شات یافت نشد.', 404);
   }
+
+  const resolvedChatId = result.rows[0]?.id;
+
+  if (resolvedChatId && snapshot.chatIndex) {
+    await db.query(
+      `INSERT INTO chat_snapshots (id, chat_id, user_id, message_id, snapshot_json)
+       VALUES ($1, $2, $3, $4, $5::jsonb)
+       ON CONFLICT (chat_id, message_id) DO UPDATE
+       SET snapshot_json = EXCLUDED.snapshot_json, created_at = NOW()`,
+      [randomUUID(), resolvedChatId, userId, snapshot.chatIndex, JSON.stringify(snapshot)],
+    );
+  }
+}
+
+export async function getArchivedUserChatSnapshot(
+  userId: string,
+  chatId: string,
+  messageIds: string[],
+  env?: RuntimeEnv,
+): Promise<Snapshot | undefined> {
+  if (!messageIds.length) {
+    return undefined;
+  }
+
+  const db = await ensureDatabaseReady(env);
+
+  const chatRes = await db.query<{ id: string }>(
+    `SELECT id FROM chats WHERE user_id = $1 AND (id = $2 OR url_id = $2) LIMIT 1`,
+    [userId, chatId],
+  );
+
+  const resolvedChatId = chatRes.rows[0]?.id;
+
+  if (!resolvedChatId) {
+    return undefined;
+  }
+
+  const rowsRes = await db.query<{ message_id: string; snapshot_json: Snapshot }>(
+    `SELECT message_id, snapshot_json
+     FROM chat_snapshots
+     WHERE chat_id = $1 AND user_id = $2 AND message_id = ANY($3::text[])`,
+    [resolvedChatId, userId, messageIds],
+  );
+
+  const byMsgId = new Map<string, Snapshot>();
+
+  for (const row of rowsRes.rows) {
+    byMsgId.set(row.message_id, row.snapshot_json);
+  }
+
+  for (let i = messageIds.length - 1; i >= 0; i--) {
+    const found = byMsgId.get(messageIds[i]);
+
+    if (found) {
+      return found;
+    }
+  }
+
+  return undefined;
 }
 
 export async function updateUserChatDescription(
@@ -314,6 +374,13 @@ export async function forkUserChat(
   const sliced = existing.messages.slice(0, msgIndex + 1);
   const newDescription = existing.description ? `${existing.description} (انشعاب)` : 'گفتگوی انشعاب‌یافته';
 
+  const archivedSnap = await getArchivedUserChatSnapshot(
+    userId,
+    chatId,
+    sliced.map((m) => m.id),
+    env,
+  );
+
   return createUserChatWithNextId(
     {
       userId,
@@ -321,6 +388,7 @@ export async function forkUserChat(
       description: newDescription,
       metadata: existing.metadata,
       projectId: existing.projectId,
+      snapshot: archivedSnap ?? existing.snapshot,
     },
     env,
   );

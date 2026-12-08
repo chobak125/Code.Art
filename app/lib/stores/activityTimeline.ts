@@ -27,11 +27,118 @@ export interface ActivityTimelineState {
   entries: ActivityTimelineEntry[];
 }
 
-export const activityTimelineStore = atom<ActivityTimelineState>({
-  turnStartedAt: null,
-  turnFinishedAt: null,
-  entries: [],
+const TIMELINE_STORAGE_KEY = 'codeart_activity_timeline_v1';
+
+function loadInitialTimelineState(): ActivityTimelineState {
+  if (typeof window === 'undefined') {
+    return { turnStartedAt: null, turnFinishedAt: null, entries: [] };
+  }
+
+  try {
+    const raw = window.sessionStorage.getItem(TIMELINE_STORAGE_KEY);
+
+    if (!raw) {
+      return { turnStartedAt: null, turnFinishedAt: null, entries: [] };
+    }
+
+    const parsed = JSON.parse(raw) as ActivityTimelineState;
+
+    if (parsed && Array.isArray(parsed.entries)) {
+      return parsed;
+    }
+  } catch {
+    /* ignore storage errors */
+  }
+
+  return { turnStartedAt: null, turnFinishedAt: null, entries: [] };
+}
+
+function persistTimelineState(state: ActivityTimelineState): void {
+  if (typeof window === 'undefined') {
+    return;
+  }
+
+  try {
+    // Strip large base64 screenshots if storage is tight; keep last 40 entries
+    const compact: ActivityTimelineState = {
+      turnStartedAt: state.turnStartedAt,
+      turnFinishedAt: state.turnFinishedAt,
+      entries: state.entries.slice(-40),
+    };
+    window.sessionStorage.setItem(TIMELINE_STORAGE_KEY, JSON.stringify(compact));
+  } catch {
+    try {
+      const lite: ActivityTimelineState = {
+        ...state,
+        entries: state.entries.slice(-30).map((e) => ({ ...e, screenshotDataUrl: undefined })),
+      };
+      window.sessionStorage.setItem(TIMELINE_STORAGE_KEY, JSON.stringify(lite));
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+export const activityTimelineStore = atom<ActivityTimelineState>(loadInitialTimelineState());
+
+activityTimelineStore.subscribe((next) => {
+  persistTimelineState(next);
 });
+
+export function recordFileEditActivity(
+  filePath: string,
+  previousContent: string | undefined,
+  nextContent: string,
+): void {
+  const prevLines = previousContent ? previousContent.split(/\r?\n/) : [];
+  const nextLines = nextContent.split(/\r?\n/);
+
+  const prevCounts = new Map<string, number>();
+
+  for (const l of prevLines) {
+    prevCounts.set(l, (prevCounts.get(l) ?? 0) + 1);
+  }
+
+  const added: string[] = [];
+
+  for (const l of nextLines) {
+    const c = prevCounts.get(l) ?? 0;
+
+    if (c > 0) {
+      prevCounts.set(l, c - 1);
+    } else {
+      added.push(l);
+    }
+  }
+
+  const removed: string[] = [];
+
+  for (const [line, count] of prevCounts.entries()) {
+    for (let i = 0; i < count; i++) {
+      removed.push(line);
+    }
+  }
+
+  if (added.length === 0 && removed.length === 0) {
+    return;
+  }
+
+  const diffPreview = [...removed.slice(0, 12).map((l) => `- ${l}`), ...added.slice(0, 16).map((l) => `+ ${l}`)].join(
+    '\n',
+  );
+
+  const cleanPath = filePath.replace(/^\/home\/project\//, '');
+  upsertActivityEntry({
+    id: `edit-${cleanPath}`,
+    kind: 'edit',
+    status: 'complete',
+    title: previousContent === undefined ? `ایجاد ${cleanPath}` : `ویرایش ${cleanPath}`,
+    filePath: cleanPath,
+    addedLines: added.length,
+    removedLines: removed.length,
+    diffPreview,
+  });
+}
 
 export function startActivityTimelineTurn(): void {
   activityTimelineStore.set({

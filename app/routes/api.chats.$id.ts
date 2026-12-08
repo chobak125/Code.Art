@@ -7,6 +7,7 @@ import {
   deleteUserChat,
   duplicateUserChat,
   forkUserChat,
+  getArchivedUserChatSnapshot,
   getUserChat,
   updateUserChatDescription,
   updateUserChatProject,
@@ -80,10 +81,21 @@ export async function action({ request, params, context }: ActionFunctionArgs) {
     }
 
     if (request.method === 'POST') {
-      const body = (await readJsonBody(request, { maxBytes: 64 * 1024 })) as {
-        action?: 'fork' | 'duplicate';
+      const body = (await readJsonBody(request, { maxBytes: 128 * 1024 })) as {
+        action?: 'fork' | 'duplicate' | 'archived-snapshot';
         messageId?: string;
+        messageIds?: string[];
       };
+
+      if (body.action === 'archived-snapshot') {
+        const ids = Array.isArray(body.messageIds)
+          ? body.messageIds.filter((id): id is string => typeof id === 'string' && id.length > 0)
+          : [];
+
+        const snapshot = await getArchivedUserChatSnapshot(session.user.id, chatId, ids, env);
+
+        return Response.json({ snapshot: snapshot ?? null });
+      }
 
       if (body.action === 'fork') {
         if (!body.messageId) {

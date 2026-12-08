@@ -1,6 +1,7 @@
 import type { WebContainer } from '@webcontainer/api';
 import { atom, map, type MapStore } from 'nanostores';
 import type { ActionCallbackData } from './message-parser';
+import { recordFileEditActivity, upsertActivityEntry } from '~/lib/stores/activityTimeline';
 import { markWorkspaceUsed } from '~/lib/webcontainer/workspace-usage';
 import type { ActionAlert, BoltAction, DeployAlert, FileHistory, SupabaseAction, SupabaseAlert } from '~/types/actions';
 import { createScopedLogger } from '~/utils/logger';
@@ -307,6 +308,14 @@ export class ActionRunner {
       unreachable('Shell terminal not found');
     }
 
+    upsertActivityEntry({
+      id: `shell-${Date.now()}-${action.content.slice(0, 24)}`,
+      kind: 'command',
+      status: 'complete',
+      title: `اجرای دستور: ${action.content.trim().slice(0, 70)}`,
+      command: action.content.trim(),
+    });
+
     // Pre-validate command for common issues
     const validationResult = await this.#validateShellCommand(action.content);
 
@@ -435,7 +444,16 @@ export class ActionRunner {
     }
 
     try {
+      let prevContent: string | undefined;
+
+      try {
+        prevContent = await webcontainer.fs.readFile(relativePath, 'utf-8');
+      } catch {
+        prevContent = undefined;
+      }
+
       await webcontainer.fs.writeFile(relativePath, action.content);
+      recordFileEditActivity(relativePath, prevContent, action.content);
       logger.debug(`File written ${relativePath}`);
     } catch (error) {
       logger.error('Failed to write file\n\n', error);

@@ -331,6 +331,10 @@ export class WorkbenchStore {
     this.currentView.set(view);
   }
 
+  clearUserSelectedView() {
+    this.userSelectedView.set(undefined);
+  }
+
   setCurrentDocumentContent(newContent: string) {
     const filePath = this.currentDocument.get()?.filePath;
 

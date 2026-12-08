@@ -93,7 +93,22 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
 
   if (rawModelProps.model === AUTO_MODEL_ID && lastUserMessage) {
     const manager = LLMManager.getInstance(context.cloudflare?.env as any);
-    const providerModels = manager.getStaticModelList().filter((m) => m.provider === rawModelProps.provider);
+
+    let providerModels = manager.getStaticModelList().filter((m) => m.provider === rawModelProps.provider);
+
+    if (providerModels.length === 0) {
+      try {
+        const dynamicList = await manager.updateModelList({
+          apiKeys: {},
+          providerSettings: {},
+          serverEnv: context.cloudflare?.env as any,
+        });
+        providerModels = dynamicList.filter((m) => m.provider === rawModelProps.provider);
+      } catch {
+        /* keep static fallback */
+      }
+    }
+
     const lastText = getMessageText(lastUserMessage);
     const healMatch = lastText.match(/ATTEMPT\s+(\d+)\//i);
 

@@ -60,21 +60,23 @@ async function planAction({ request, context }: ActionFunctionArgs) {
   const baseOriginalPrompt = body.currentPlan?.originalPrompt || body.prompt;
   const prevVersion = body.currentPlan?.version ?? 0;
 
-  const webResearchContext =
-    !isRevision && body.webSearchEnabled !== false
-      ? await runPreBuildWebContext(body.prompt, env as Record<string, string | undefined> | undefined)
-      : undefined;
+  const buildLlmPromptWithResearch = async () => {
+    const webResearchContext =
+      !isRevision && body.webSearchEnabled !== false
+        ? await runPreBuildWebContext(body.prompt, env as Record<string, string | undefined> | undefined)
+        : undefined;
 
-  const llmPrompt = isRevision
-    ? buildPlanRevisionPrompt({
-        currentPlan: body.currentPlan as StructuredPlan,
-        revisionFeedback: body.prompt,
-      })
-    : buildPlanGenerationPrompt({
-        userPrompt: body.prompt,
-        conversationSummary: body.conversationSummary,
-        webResearchContext,
-      });
+    return isRevision
+      ? buildPlanRevisionPrompt({
+          currentPlan: body.currentPlan as StructuredPlan,
+          revisionFeedback: body.prompt,
+        })
+      : buildPlanGenerationPrompt({
+          userPrompt: body.prompt,
+          conversationSummary: body.conversationSummary,
+          webResearchContext,
+        });
+  };
 
   // 1. Codex CLI (Web / VPS) — Strong/Auto Codex model with full 180s budget for deep research + planning
   if (body.provider === 'CodexCLI') {
@@ -89,6 +91,8 @@ async function planAction({ request, context }: ActionFunctionArgs) {
     if (!status.installed || !status.loggedIn) {
       return Response.json({ error: status.hintFa || 'اکانت Codex CLI متصل نیست.' }, { status: 401 });
     }
+
+    const llmPrompt = await buildLlmPromptWithResearch();
 
     const routed = routeTaskToModel({
       requestedModel: body.model === AUTO_MODEL_ID || !body.model ? 'codex-auto' : body.model,
@@ -133,7 +137,7 @@ async function planAction({ request, context }: ActionFunctionArgs) {
       env: env as any,
       provider: body.provider,
       model: routed.model,
-      estimatedPromptChars: llmPrompt.length,
+      estimatedPromptChars: body.prompt.length + 2_500,
       maxSteps: 1,
     });
 
@@ -142,6 +146,8 @@ async function planAction({ request, context }: ActionFunctionArgs) {
     }
 
     try {
+      const llmPrompt = await buildLlmPromptWithResearch();
+
       const result = await streamText({
         messages: [
           {
@@ -161,12 +167,21 @@ async function planAction({ request, context }: ActionFunctionArgs) {
       });
 
       const text = await result.text;
+      const usage = await Promise.resolve(result.usage).catch(() => undefined);
+      await guard.settle({
+        promptTokens: usage?.inputTokens ?? 0,
+        completionTokens: usage?.outputTokens ?? 0,
+        totalTokens: usage?.totalTokens ?? 0,
+      });
+
       const structured = parseMarkdownPlanResponse(text, baseOriginalPrompt, prevVersion);
 
       if (structured) {
         return Response.json({ plan: structured, source: 'llm', modelUsed: routed.model });
       }
     } catch (error) {
+      await guard.settle({ promptTokens: 0, completionTokens: 0, failed: true });
+
       return Response.json(
         { error: error instanceof Error ? error.message : 'خطا در ارتباط با مدل برای تولید پلن.' },
         { status: 502 },

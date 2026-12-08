@@ -6,6 +6,7 @@ import {
   serverDuplicateChat,
   serverForkChat,
   serverGetAllChats,
+  serverGetArchivedSnapshot,
   serverGetChatWithSnapshot,
   serverSetMessages,
   serverSetSnapshot,
@@ -563,7 +564,10 @@ export async function getArchivedSnapshot(
   messages: UIMessage[],
 ): Promise<Snapshot | undefined> {
   if (isServerPersistenceActive()) {
-    return undefined;
+    return serverGetArchivedSnapshot(
+      chatId,
+      messages.map((m) => m.id),
+    );
   }
 
   return new Promise((resolve, reject) => {
