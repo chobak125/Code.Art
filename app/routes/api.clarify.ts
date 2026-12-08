@@ -24,6 +24,7 @@ const clarifySchema = z.object({
   provider: z.string().max(120).optional(),
   model: z.string().max(120).optional(),
   mode: z.enum(['build', 'plan', 'discuss']).optional().default('plan'),
+  conversationSummary: z.string().max(12_000).optional(),
 });
 
 const NO_CLARIFICATION: DiscoveryPlan = {
@@ -113,23 +114,26 @@ function parseDynamicDiscoveryJson(raw: string): DiscoveryPlan | null {
   }
 }
 
-function buildClarifyLlmPrompt(userPrompt: string): string {
+function buildClarifyLlmPrompt(userPrompt: string, conversationSummary?: string): string {
   return [
     'You are CodeArt Senior Product & Design Architect (operating like Lovable Plan Mode).',
-    'Carefully analyze the user request below and decide whether there are genuine ambiguities or high-impact product, visual design, or architecture decisions that should be clarified before planning or building.',
+    'Carefully analyze the user request (and any prior conversation context below) and decide whether there are genuine ambiguities or high-impact product, visual design, or architecture decisions that should be clarified before planning or building.',
     '',
     'CRITICAL RULES:',
+    '- READ `<prior_conversation>` CAREFULLY FIRST! NEVER ask about anything already stated, researched, or decided in the prior conversation (for example, never ask "what kind of system is this?" if the prior conversation already established it is a salon booking system!).',
+    '- If the prior conversation + current request already give enough clarity to produce a great plan/build, return `{ "needsClarification": false, "understanding": "", "questions": [] }`.',
     '- NEVER ask obvious questions about the app language or target country/region! Infer it automatically from the prompt language (if the prompt is in Persian, assume Persian UI / Jalali / Toman / Iran market by default unless the user mentions another market; if English, assume English).',
-    '- If the prompt is already completely clear and specific, return `{ "needsClarification": false, "understanding": "", "questions": [] }`.',
     '- If clarification IS valuable, generate 2 to 4 sharp, non-obvious questions tailored 100% specifically to THIS exact product (workflows, business rules, visual direction, data/integrations).',
     '- INCLUDE a visual design & palette question (`category: "design"`) where each option is an object `{ "label": "نام سبک بصری", "description": "حس و چیدمان پیشنهادی", "swatches": ["#bgHex", "#primaryHex", "#accentHex"] }` with 3 real harmonious hex colors so the user sees actual color palettes!',
     '- Use `multiSelect: true` when selecting multiple features/modules makes sense.',
     '- Write all text in natural Persian (unless the user wrote in English).',
     '- Return ONLY valid JSON matching:',
     '{ "needsClarification": true | false, "understanding": "1-2 sentence summary", "questions": [ { "id": "q1", "category": "product" | "audience" | "design" | "architecture", "question": "sharp domain-specific question", "multiSelect": false, "options": ["option text" | { "label": "Style Name", "description": "short vibe", "swatches": ["#111827", "#10b981", "#f8fafc"] }] } ] }',
-    '',
-    `<user_request>\n${userPrompt.trim()}\n</user_request>`,
-  ].join('\n');
+    conversationSummary ? `\n<prior_conversation>\n${conversationSummary.trim()}\n</prior_conversation>` : '',
+    `\n<user_request>\n${userPrompt.trim()}\n</user_request>`,
+  ]
+    .filter(Boolean)
+    .join('\n');
 }
 
 export const action = withSecurity(clarifyAction, {
@@ -175,7 +179,7 @@ async function clarifyAction({ request, context }: ActionFunctionArgs) {
           });
           const rawText = await runServerCodexQuickCompletion({
             ownerKey: owner.ownerKey,
-            prompt: buildClarifyLlmPrompt(body.prompt),
+            prompt: buildClarifyLlmPrompt(body.prompt, body.conversationSummary),
             model: routed.model,
             env,
             timeoutMs: 45_000,
@@ -224,7 +228,7 @@ async function clarifyAction({ request, context }: ActionFunctionArgs) {
                 parts: [
                   {
                     type: 'text',
-                    text: `[Model: ${routed.model}]\n\n[Provider: ${body.provider}]\n\n${buildClarifyLlmPrompt(body.prompt)}`,
+                    text: `[Model: ${routed.model}]\n\n[Provider: ${body.provider}]\n\n${buildClarifyLlmPrompt(body.prompt, body.conversationSummary)}`,
                   },
                 ],
               },

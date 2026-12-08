@@ -5,7 +5,7 @@ export async function runPhase9PublishedDeploymentsMigration(db: DbExecutor): Pr
     CREATE TABLE IF NOT EXISTS published_deployments (
       id TEXT PRIMARY KEY,
       owner_key TEXT NOT NULL,
-      user_id TEXT NULL REFERENCES users(id) ON DELETE SET NULL,
+      user_id UUID NULL REFERENCES users(id) ON DELETE SET NULL,
       workspace_id TEXT NOT NULL,
       slug TEXT NOT NULL UNIQUE,
       custom_domain TEXT UNIQUE,

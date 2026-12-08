@@ -337,7 +337,7 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
               }
             }
 
-            if (startingIdx >= 0 && validSnapshot.preserveMessagesOnRestore) {
+            if (startingIdx >= 0 && validSnapshot.preserveMessagesOnRestore !== false) {
               archivedMessages = [];
               filteredMessages = storedMessages.messages.slice(0, endingIdx);
             } else if (startingIdx >= 0) {
@@ -559,6 +559,7 @@ export function useChatHistory({ loadHistory = true }: { loadHistory?: boolean }
         chatIndex: chatIdx,
         files,
         summary: chatSummary,
+        preserveMessagesOnRestore: true,
       };
 
       // localStorage.setItem(`snapshot:${id}`, JSON.stringify(snapshot)); // Remove localStorage usage

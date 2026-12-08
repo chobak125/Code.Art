@@ -5,7 +5,7 @@ export async function runPhase8ChatSnapshotsMigration(db: DbExecutor): Promise<v
     CREATE TABLE IF NOT EXISTS chat_snapshots (
       id TEXT PRIMARY KEY,
       chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
-      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       message_id TEXT NOT NULL,
       snapshot_json JSONB NOT NULL,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),

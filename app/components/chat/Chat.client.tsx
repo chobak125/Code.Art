@@ -983,13 +983,33 @@ export const ChatImpl = memo(
         return;
       }
 
+      const fullConversationTurns = [...archivedMessages, ...messages]
+        .filter((m) => m.role === 'user' || m.role === 'assistant')
+        .map((m) => ({
+          role: m.role,
+          text: getMessageText(m)
+            .replace(/\[(?:Model|Provider):[^\]]*\]/g, '')
+            .trim(),
+        }))
+        .filter(
+          (t) =>
+            t.text.length > 0 &&
+            !t.text.startsWith('Restore project from snapshot') &&
+            !t.text.includes('از یک نقطه ذخیره (Snapshot) بازیابی کرد'),
+        );
+
+      const recentConversationSummary = fullConversationTurns
+        .slice(-8)
+        .map((m) => `${m.role}: ${m.text.slice(0, 1000)}`)
+        .join('\n\n');
+
       const existingActivePlan = effectiveMode === 'plan' ? activePlanStore.get()?.plan : undefined;
 
       // Lovable-style 100% AI-driven Step-by-Step Discovery (skipped when revising an already-open Plan!)
       if (
         !options?.skipDiscovery &&
         !existingActivePlan &&
-        (effectiveMode === 'plan' || (effectiveMode === 'build' && messages.length === 0)) &&
+        (effectiveMode === 'plan' || (effectiveMode === 'build' && fullConversationTurns.length === 0)) &&
         uploadedFiles.length === 0 &&
         terminalContexts.length === 0 &&
         shouldAskDiscoveryQuestions(messageContent, effectiveMode) &&
@@ -1014,6 +1034,7 @@ export const ChatImpl = memo(
                 provider: provider?.name,
                 model,
                 mode: effectiveMode,
+                conversationSummary: recentConversationSummary || undefined,
               }),
             },
             { retries: 2 },
@@ -1070,11 +1091,7 @@ export const ChatImpl = memo(
             : 'CodeArt در حال تحقیق و تدوین پلن اجرایی جامع...',
         });
 
-        const conversationSummary = messages
-          .filter((m) => m.role === 'user' || m.role === 'assistant')
-          .slice(-6)
-          .map((m) => `${m.role}: ${getMessageText(m).slice(0, 600)}`)
-          .join('\n');
+        const conversationSummary = recentConversationSummary;
 
         let generatedPlan: StructuredPlan | null = null;
         let planError: string | null = null;
@@ -1329,12 +1346,7 @@ export const ChatImpl = memo(
                 : 'در حال آماده‌سازی قالب، تحلیل درخواست و پیاده‌سازی پروژه...',
             });
 
-            const conversationHistory = messages
-              .filter((m) => m.role === 'user' || m.role === 'assistant')
-              .map((m) => ({
-                role: m.role,
-                text: getMessageText(m),
-              }));
+            const conversationHistory = fullConversationTurns;
 
             const result = await executeWebCodexPromptStreaming({
               prompt: enrichedMessageContent,
@@ -1567,12 +1579,9 @@ export const ChatImpl = memo(
             projectId: activeChatId || 'default',
             userMessage: enrichedMessageContent,
           });
-          const desktopHistory = messages
-            .filter((m) => m.role === 'user' || m.role === 'assistant')
-            .map((m) => ({
-              role: m.role,
-              text: getMessageText(m),
-            }));
+
+          const desktopHistory = fullConversationTurns;
+
           const desktopPrompt = buildCodexOrchestratedPrompt({
             chatMode: effectiveWireMode,
             userPrompt: enrichedMessageContent,
