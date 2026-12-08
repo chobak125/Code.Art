@@ -54,6 +54,9 @@ docs/instructions/Roadmap.md
 .cursorrules
 *.md
 !docs/mcp-tool-migration.md
+!docs/CODEART_REMEDIATION_ROADMAP.md
+!docs/remediation/
+!docs/remediation/*.md
 !DEPLOY.md
 .qodo
 data/

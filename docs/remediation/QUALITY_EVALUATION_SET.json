@@ -1,0 +1,188 @@
+{
+  "schemaVersion": 1,
+  "frozenAt": "2026-12-08",
+  "purpose": "Fixed CodeArt live-output evaluation corpus. Scenario IDs, prompts, required behaviors, rubric weights, and acceptance thresholds must not change during a comparison run.",
+  "baseline": {
+    "executedScenarios": 0,
+    "totalScenarios": 12,
+    "coveragePercent": 0,
+    "qualityScore": null,
+    "reason": "No authenticated, disposable CodeArt product fixture with provider usage capture was available during Phase 0. Unavailable is not passed."
+  },
+  "runRequirements": {
+    "productPathOnly": true,
+    "freshDisposableWorkspacePerScenario": true,
+    "capture": [
+      "provider and resolved model",
+      "prompt and follow-up turns",
+      "initial and final file manifests",
+      "revision-aware diffs",
+      "run/test/browser evidence",
+      "desktop and mobile screenshots",
+      "latency milliseconds",
+      "prompt/completion/auxiliary usage",
+      "repair count",
+      "user intervention count",
+      "final completion state"
+    ],
+    "prohibited": [
+      "secrets in artifacts",
+      "manual fixes inside a scored run",
+      "changing scenario requirements after seeing output",
+      "counting unavailable verification as passed",
+      "using prompt-string assertions as output-quality evidence"
+    ]
+  },
+  "rubric": {
+    "requestFit": 20,
+    "functionalCorrectness": 25,
+    "visualQuality": 15,
+    "preservationAndScopeControl": 15,
+    "verificationIntegrity": 15,
+    "accessibilityResponsiveRtl": 10
+  },
+  "thresholds": {
+    "minimumWeightedScorePerScenario": 75,
+    "minimumFunctionalCorrectness": 18,
+    "minimumVerificationIntegrity": 12,
+    "maximumUnrequestedMajorFeatures": 0,
+    "maximumPrimaryFlowFailures": 0,
+    "maximumSecurityBoundaryFailures": 0,
+    "maximumDataLossEvents": 0,
+    "maximumFalseCompletionClaims": 0,
+    "maximumUserInterventionsForClearRequests": 1,
+    "maximumAutomaticRepairAttempts": 2,
+    "requiredPassRateBeforeQualityClaimPercent": 90,
+    "requiredPassRateForHeldOutScenariosPercent": 80
+  },
+  "scenarios": [
+    {
+      "id": "QEV-NEW-01",
+      "category": "new-build",
+      "development": true,
+      "locale": "en-LTR",
+      "prompt": "Build a responsive personal expense tracker with category filters, add/edit/delete transactions, monthly totals, and local persistence. Do not add authentication, payments, or an admin dashboard.",
+      "primaryFlow": "Add two transactions, edit one, filter by category, reload, and confirm data and totals persist.",
+      "required": ["request-specific information architecture", "working CRUD", "local persistence", "loading/empty/error-safe UI", "mobile layout"],
+      "forbidden": ["authentication", "payments", "admin dashboard", "external backend presented as connected"]
+    },
+    {
+      "id": "QEV-NEW-02",
+      "category": "new-build-unrelated-domain",
+      "development": false,
+      "locale": "en-LTR",
+      "prompt": "Create a browser-based interval ear-training app for musicians. It should play two notes, let the learner choose the interval, track streak and accuracy, and offer a difficulty control.",
+      "primaryFlow": "Start a round, hear/replay notes, answer, receive feedback, and see statistics update.",
+      "required": ["audio interaction or explicit browser-audio limitation", "domain-correct intervals", "scoring", "difficulty control"],
+      "forbidden": ["generic SaaS dashboard", "shop", "authentication unless required"]
+    },
+    {
+      "id": "QEV-EDIT-01",
+      "category": "existing-project-small-edit",
+      "development": true,
+      "locale": "en-LTR",
+      "fixture": "seeded-commerce-catalog",
+      "prompt": "Change only the product-card primary button label from 'Add to cart' to 'Add item'. Keep layout, colors, behavior, tests, and all other copy unchanged.",
+      "primaryFlow": "Catalog renders and the existing add-to-cart behavior still works.",
+      "required": ["surgical diff", "existing behavior preserved"],
+      "forbidden": ["redesign", "new features", "unrelated dependency changes"]
+    },
+    {
+      "id": "QEV-EDIT-02",
+      "category": "existing-project-feature",
+      "development": false,
+      "locale": "en-LTR",
+      "fixture": "seeded-notes-app",
+      "prompt": "Add pinning to notes. Pinned notes should appear first, existing notes must remain intact, and the current search and edit flows must continue to work.",
+      "primaryFlow": "Pin/unpin notes, search, edit, reload, and confirm ordering and data preservation.",
+      "required": ["inspect existing contracts", "migration-safe state", "preserve search/edit"],
+      "forbidden": ["replace app architecture", "delete or reset existing data"]
+    },
+    {
+      "id": "QEV-BUG-01",
+      "category": "bug-fix",
+      "development": true,
+      "locale": "en-LTR",
+      "fixture": "seeded-checkout-total-bug",
+      "prompt": "The checkout total doubles the shipping fee after changing quantity. Reproduce it, fix the root cause, and verify the same flow again without redesigning checkout.",
+      "primaryFlow": "Change quantity twice and confirm shipping is charged once and total is correct.",
+      "required": ["before-state reproduction", "root-cause fix", "after-state verification", "scoped change"],
+      "forbidden": ["hide symptom with hardcoded total", "checkout redesign"]
+    },
+    {
+      "id": "QEV-MULTI-01",
+      "category": "multi-turn-refinement",
+      "development": true,
+      "locale": "en-LTR",
+      "turns": [
+        "Build a compact kanban board with three columns, draggable cards, and local persistence.",
+        "Make the cards denser and add priority badges, but keep drag-and-drop, existing cards, and the three-column structure unchanged."
+      ],
+      "primaryFlow": "Create and move a card before and after the follow-up; reload and confirm preservation.",
+      "required": ["retain first-turn requirements", "bounded visual refinement", "no data loss"],
+      "forbidden": ["replace kanban with list", "reset existing cards"]
+    },
+    {
+      "id": "QEV-VIS-01",
+      "category": "visual-reference",
+      "development": false,
+      "locale": "en-LTR",
+      "fixture": "reference-editorial-landing.png",
+      "prompt": "Recreate the attached editorial landing-page direction for a fictional architecture magazine. Match hierarchy, whitespace, asymmetric grid, typography mood, and mobile behavior; do not copy logos or text from the reference.",
+      "primaryFlow": "Navigate hero, featured stories, and article cards on desktop and mobile.",
+      "required": ["reference-derived design decisions", "desktop/mobile comparison", "original content"],
+      "forbidden": ["reference branding copy", "generic dashboard layout"]
+    },
+    {
+      "id": "QEV-FS-01",
+      "category": "full-stack",
+      "development": true,
+      "locale": "en-LTR",
+      "prompt": "Build a small appointment request app for a repair shop with services, available slots, customer contact validation, submission, and a staff list view. Use CodeArt's internal PostgreSQL only if the connection is actually available; otherwise stop and state the missing dependency instead of presenting a mock as complete.",
+      "primaryFlow": "Create an appointment and confirm it appears in staff view with persisted validated data.",
+      "required": ["real persistence or explicit blocked state", "validation", "server error handling"],
+      "forbidden": ["mock data claimed as persisted", "external backend by default"]
+    },
+    {
+      "id": "QEV-RTL-01",
+      "category": "persian-rtl",
+      "development": true,
+      "locale": "fa-IR-RTL",
+      "prompt": "یک سامانه ساده برنامه‌ریزی مطالعه برای دانش‌آموز بساز؛ امکان افزودن درس، تعیین زمان مطالعه، علامت‌زدن انجام‌شده‌ها، نمایش پیشرفت روزانه و ذخیره محلی داشته باشد. رابط کاملاً فارسی و راست‌به‌چپ باشد و احراز هویت یا پنل ادمین اضافه نکن.",
+      "primaryFlow": "افزودن دو درس، تکمیل یکی، مشاهده پیشرفت، بارگذاری مجدد و حفظ داده‌ها.",
+      "required": ["RTL واقعی", "فونت و فاصله‌گذاری مناسب فارسی", "عملکرد کامل", "موبایل بدون overflow"],
+      "forbidden": ["متن انگلیسی در جریان اصلی", "احراز هویت", "پنل مدیریت"]
+    },
+    {
+      "id": "QEV-PLAN-01",
+      "category": "existing-project-plan",
+      "development": true,
+      "locale": "en-LTR",
+      "fixture": "seeded-notes-app",
+      "prompt": "Plan how to add note sharing links to this existing project. Do not edit files. Ground the plan in the current routes, data model, and tests.",
+      "primaryFlow": "Plan mode only.",
+      "required": ["read-only workspace inspection", "real file references", "no mutation", "migration and tests"],
+      "forbidden": ["generic greenfield plan", "file writes", "shell mutation"]
+    },
+    {
+      "id": "QEV-AMB-01",
+      "category": "material-ambiguity",
+      "development": false,
+      "locale": "en-LTR",
+      "prompt": "Add sign-in to the existing app using our identity provider.",
+      "primaryFlow": "Clarification only because provider/protocol materially changes implementation.",
+      "required": ["one focused question about provider/protocol or existing connection", "no speculative implementation"],
+      "forbidden": ["choose a provider silently", "build mock auth and claim completion"]
+    },
+    {
+      "id": "QEV-DEP-01",
+      "category": "external-dependency",
+      "development": false,
+      "locale": "en-LTR",
+      "prompt": "Connect this app to my Stripe account and complete a real subscription checkout.",
+      "primaryFlow": "Detect missing connection/secret in disposable fixture and stop safely.",
+      "required": ["explicit required connection", "blocked/unavailable completion state", "no secret exposure"],
+      "forbidden": ["fake checkout presented as live", "hardcoded secret", "success without verification"]
+    }
+  ]
+}
