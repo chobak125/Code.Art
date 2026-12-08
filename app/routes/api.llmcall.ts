@@ -13,6 +13,7 @@ import { REQUEST_LIMITS, asProviderInfo, llmCallRequestSchema, parseBody } from 
 import { prepareGuardedLlmExecution } from '~/lib/.server/billing/request-guard';
 import { MAX_TOKENS, PROVIDER_COMPLETION_LIMITS, isReasoningModel } from '~/lib/.server/llm/constants';
 import { toLlmCallResponse } from '~/lib/.server/llm/llmcall-response';
+import { resolveProviderModelsForRouting } from '~/lib/.server/llm/resolve-routing-models';
 import { streamText } from '~/lib/.server/llm/stream-text';
 import { LLMManager } from '~/lib/modules/llm/manager';
 import { AUTO_MODEL_ID, routeTaskToModel } from '~/lib/modules/llm/model-router';
@@ -103,7 +104,10 @@ async function llmCallAction({ context, request }: ActionFunctionArgs) {
 
   if (model === AUTO_MODEL_ID) {
     const manager = LLMManager.getInstance(context.cloudflare?.env as any);
-    const providerModels = manager.getStaticModelList().filter((m) => m.provider === providerName);
+
+    const providerModels = await resolveProviderModelsForRouting(manager, providerName, {
+      serverEnv: context.cloudflare?.env as any,
+    });
 
     const routed = routeTaskToModel({
       requestedModel: AUTO_MODEL_ID,

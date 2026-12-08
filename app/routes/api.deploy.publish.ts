@@ -6,6 +6,7 @@ import {
   getPublishBaseDomain,
   getWorkspaceDeployment,
   publishWorkspaceApp,
+  rollbackWorkspaceApp,
   unpublishWorkspaceApp,
 } from '~/lib/.server/deployments/publish-manager';
 import { resolveWorkspaceOwner } from '~/lib/.server/runtime/workspace-auth';
@@ -64,6 +65,26 @@ export async function action({ request, context }: ActionFunctionArgs) {
     const removed = await unpublishWorkspaceApp({ ownerKey: owner.ownerKey, workspaceId, env });
 
     return Response.json({ ok: true, removed });
+  }
+
+  if (request.method === 'PATCH') {
+    try {
+      const workspaceId = url.searchParams.get('workspaceId')?.trim() || 'default';
+
+      const deployment = await rollbackWorkspaceApp({
+        ownerKey: owner.ownerKey,
+        workspaceId,
+        requestOrigin: url.origin,
+        env,
+      });
+
+      return Response.json({ ok: true, deployment, publishBaseDomain: getPublishBaseDomain(env) });
+    } catch (error) {
+      return Response.json(
+        { ok: false, error: error instanceof Error ? error.message : 'بازگردانی نسخه قبلی ناموفق بود.' },
+        { status: 400 },
+      );
+    }
   }
 
   if (request.method !== 'POST') {

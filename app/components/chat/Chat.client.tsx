@@ -53,6 +53,7 @@ import type { PluginManifest } from '~/lib/plugins/schema';
 import { compileRulesAndSkillsPrompt } from '~/lib/rules-skills/types';
 import {
   finishActivityTimelineTurn,
+  saveTimelineForMessage,
   startActivityTimelineTurn,
   upsertActivityEntry,
 } from '~/lib/stores/activityTimeline';
@@ -515,6 +516,10 @@ export const ChatImpl = memo(
       onFinish: ({ message }) => {
         setProgressAnnotations([]);
         finishActivityTimelineTurn();
+
+        if (message?.id) {
+          saveTimelineForMessage(message.id);
+        }
 
         const userMessages = messagesRef.current.filter((item) => item.role === 'user');
 
@@ -1453,6 +1458,7 @@ export const ChatImpl = memo(
           } finally {
             codexAbortRef.current = null;
             finishActivityTimelineTurn();
+            saveTimelineForMessage(assistantMsgId);
             setFakeLoading(false);
           }
 
@@ -1670,6 +1676,7 @@ export const ChatImpl = memo(
         } finally {
           codexAbortRef.current = null;
           finishActivityTimelineTurn();
+          saveTimelineForMessage(assistantMsgId);
           setFakeLoading(false);
           setProgressAnnotations([]);
         }

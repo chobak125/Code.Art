@@ -8,6 +8,7 @@ import {
   normalizeCustomDomain,
   normalizeDeploySlug,
   publishWorkspaceApp,
+  rollbackWorkspaceApp,
   unpublishWorkspaceApp,
 } from './publish-manager';
 
@@ -93,6 +94,27 @@ describe('Wave 3: 1-Click Publish, Custom Domain & On-Demand SSL', () => {
 
     const intactHtml = await fs.readFile(path.join(publishRoot, 'rose-salon', 'index.html'), 'utf8');
     expect(intactHtml).toContain('Rose Salon');
+
+    // Republish v2 then rollback to v1
+    const deployedV2 = await publishWorkspaceApp({
+      ownerKey: 'owner-test-1',
+      workspaceId: 'ws-salon',
+      filesSnapshot: [{ relativePath: 'index.html', content: '<html><body><h1>Rose Salon v2</h1></body></html>' }],
+      requestOrigin: 'http://localhost:5173',
+      env,
+    });
+    expect(deployedV2.version).toBe(2);
+
+    const rolledBack = await rollbackWorkspaceApp({
+      ownerKey: 'owner-test-1',
+      workspaceId: 'ws-salon',
+      requestOrigin: 'http://localhost:5173',
+      env,
+    });
+    expect(rolledBack.version).toBe(1);
+
+    const restoredHtml = await fs.readFile(path.join(publishRoot, 'rose-salon', 'index.html'), 'utf8');
+    expect(restoredHtml).toContain('<h1>Rose Salon</h1>');
 
     expect(await checkDomainForOnDemandTls('rose-salon.codeart.ir', env)).toBe(true);
     expect(await checkDomainForOnDemandTls('unknown-app.codeart.ir', env)).toBe(false);

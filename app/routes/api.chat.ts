@@ -19,6 +19,7 @@ import { shouldOptimizeRequestContext, getRecentChatStart } from '~/lib/.server/
 import { createSummary } from '~/lib/.server/llm/create-summary';
 import { repairBuildToolCall } from '~/lib/.server/llm/project-tool-input';
 import { getWebResearchInstructions } from '~/lib/.server/llm/prompt-web-tools';
+import { resolveProviderModelsForRouting } from '~/lib/.server/llm/resolve-routing-models';
 import { getFilePaths, selectContext } from '~/lib/.server/llm/select-context';
 import { streamText, type StreamingOptions } from '~/lib/.server/llm/stream-text';
 import { extractPropertiesFromMessage } from '~/lib/.server/llm/utils';
@@ -94,20 +95,9 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
   if (rawModelProps.model === AUTO_MODEL_ID && lastUserMessage) {
     const manager = LLMManager.getInstance(context.cloudflare?.env as any);
 
-    let providerModels = manager.getStaticModelList().filter((m) => m.provider === rawModelProps.provider);
-
-    if (providerModels.length === 0) {
-      try {
-        const dynamicList = await manager.updateModelList({
-          apiKeys: {},
-          providerSettings: {},
-          serverEnv: context.cloudflare?.env as any,
-        });
-        providerModels = dynamicList.filter((m) => m.provider === rawModelProps.provider);
-      } catch {
-        /* keep static fallback */
-      }
-    }
+    const providerModels = await resolveProviderModelsForRouting(manager, rawModelProps.provider, {
+      serverEnv: context.cloudflare?.env as any,
+    });
 
     const lastText = getMessageText(lastUserMessage);
     const healMatch = lastText.match(/ATTEMPT\s+(\d+)\//i);

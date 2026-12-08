@@ -622,6 +622,60 @@ export async function attachAndVerifyCustomDomain(input: {
   return { deployment: updated, verified, dnsMessageFa };
 }
 
+export async function rollbackWorkspaceApp(input: {
+  ownerKey: string;
+  workspaceId: string;
+  requestOrigin?: string;
+  env?: RuntimeEnv;
+}): Promise<PublishedDeploymentRecord> {
+  const existing = await getWorkspaceDeployment({
+    ownerKey: input.ownerKey,
+    workspaceId: input.workspaceId,
+    requestOrigin: input.requestOrigin,
+    env: input.env,
+  });
+
+  if (!existing) {
+    throw new Error('انتشار فعالی برای بازگردانی یافت نشد.');
+  }
+
+  const prevBackupDir = `${existing.buildDir}.prev`;
+
+  if (!(await pathExists(prevBackupDir))) {
+    throw new Error('نسخه قبلی برای بازگردانی موجود نیست.');
+  }
+
+  const swapTmp = `${existing.buildDir}.swap-${Date.now()}`;
+  await fs.rename(existing.buildDir, swapTmp);
+  await fs.rename(prevBackupDir, existing.buildDir);
+  await fs.rename(swapTmp, prevBackupDir).catch(() => undefined);
+
+  const nextVersion = Math.max(1, existing.version - 1);
+
+  const updated: PublishedDeploymentRecord = {
+    ...existing,
+    version: nextVersion,
+    status: 'live',
+    lastBuildLog: `بازگردانی به نسخه ${nextVersion} با موفقیت انجام شد.`,
+    updatedAt: new Date().toISOString(),
+  };
+
+  const registry = await readFileRegistry(input.env);
+  registry[updated.slug] = updated;
+  await writeFileRegistry(registry, input.env);
+
+  if (isDatabaseConfigured(input.env)) {
+    const db = await ensureDatabaseReady(input.env);
+    await db.query(
+      `UPDATE published_deployments SET version = $3, last_build_log = $4, updated_at = NOW()
+       WHERE owner_key = $1 AND workspace_id = $2`,
+      [input.ownerKey, input.workspaceId, nextVersion, updated.lastBuildLog],
+    );
+  }
+
+  return updated;
+}
+
 export async function unpublishWorkspaceApp(input: {
   ownerKey: string;
   workspaceId: string;

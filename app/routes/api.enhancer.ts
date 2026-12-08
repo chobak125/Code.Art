@@ -6,6 +6,7 @@ import { REQUEST_LIMITS, enhancerRequestSchema, parseBody } from '~/lib/.server/
 import { prepareGuardedLlmExecution } from '~/lib/.server/billing/request-guard';
 import { getServerCodexStatus, runServerCodexQuickCompletion } from '~/lib/.server/codex/server-codex';
 import type { RuntimeEnv } from '~/lib/.server/db/client';
+import { resolveProviderModelsForRouting } from '~/lib/.server/llm/resolve-routing-models';
 import { streamText } from '~/lib/.server/llm/stream-text';
 import { resolveWorkspaceOwner } from '~/lib/.server/runtime/workspace-auth';
 import { LLMManager } from '~/lib/modules/llm/manager';
@@ -86,7 +87,10 @@ async function enhancerAction({ context, request }: ActionFunctionArgs) {
 
   if (model === AUTO_MODEL_ID) {
     const manager = LLMManager.getInstance(context.cloudflare?.env as any);
-    const providerModels = manager.getStaticModelList().filter((m) => m.provider === providerName);
+
+    const providerModels = await resolveProviderModelsForRouting(manager, providerName, {
+      serverEnv: context.cloudflare?.env as any,
+    });
     model = routeTaskToModel({
       requestedModel: AUTO_MODEL_ID,
       availableModels: providerModels,

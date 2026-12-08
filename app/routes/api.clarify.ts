@@ -4,6 +4,7 @@ import { readJsonBody } from '~/lib/.server/api/read-body';
 import { prepareGuardedLlmExecution } from '~/lib/.server/billing/request-guard';
 import { getServerCodexStatus, runServerCodexQuickCompletion } from '~/lib/.server/codex/server-codex';
 import type { RuntimeEnv } from '~/lib/.server/db/client';
+import { resolveProviderModelsForRouting } from '~/lib/.server/llm/resolve-routing-models';
 import { streamText } from '~/lib/.server/llm/stream-text';
 import { resolveWorkspaceOwner } from '~/lib/.server/runtime/workspace-auth';
 import { LLMManager } from '~/lib/modules/llm/manager';
@@ -198,7 +199,7 @@ async function clarifyAction({ request, context }: ActionFunctionArgs) {
   if (body.provider) {
     try {
       const manager = LLMManager.getInstance(env as any);
-      const providerModels = manager.getStaticModelList().filter((m) => m.provider === body.provider);
+      const providerModels = await resolveProviderModelsForRouting(manager, body.provider, { serverEnv: env });
 
       const routed = routeTaskToModel({
         requestedModel: body.model || AUTO_MODEL_ID,

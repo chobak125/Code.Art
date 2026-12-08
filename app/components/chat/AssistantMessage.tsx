@@ -14,6 +14,7 @@ import {
   type AnyMessage,
   type AnyPart,
 } from '~/lib/persistence/messageMigration';
+import { hasTimelineForMessage, openTimelineForMessage } from '~/lib/stores/activityTimeline';
 import { workbenchStore } from '~/lib/stores/workbench';
 import type { ToolCallAnnotation } from '~/types/context';
 import type { ProviderInfo } from '~/types/model';
@@ -201,8 +202,23 @@ export const AssistantMessage = memo(
                   )}
                 </div>
               )}
-              {(onRewind || onFork) && messageId && (
+              {(onRewind || onFork || (messageId && hasTimelineForMessage(messageId))) && messageId && (
                 <div className="flex gap-2 flex-col lg:flex-row ms-auto">
+                  {hasTimelineForMessage(messageId) && (
+                    <WithTooltip tooltip="جزئیات مسیر اجرا">
+                      <button
+                        aria-label="جزئیات مسیر اجرا"
+                        onClick={() => {
+                          if (openTimelineForMessage(messageId)) {
+                            workbenchStore.showWorkbench.set(true);
+                            workbenchStore.selectWorkbenchView('details', { userInitiated: true });
+                          }
+                        }}
+                        key="i-ph:list-bullets"
+                        className="i-ph:list-bullets text-xl text-bolt-elements-textSecondary hover:text-accent-400 transition-colors"
+                      />
+                    </WithTooltip>
+                  )}
                   {onRewind && (
                     <WithTooltip tooltip="بازگشت به این مرحله">
                       <button

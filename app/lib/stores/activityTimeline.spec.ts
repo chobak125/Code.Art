@@ -3,7 +3,10 @@ import {
   activityTimelineStore,
   finishActivityTimelineTurn,
   formatElapsedDurationFa,
+  hasTimelineForMessage,
+  openTimelineForMessage,
   recordFileEditActivity,
+  saveTimelineForMessage,
   startActivityTimelineTurn,
   upsertActivityEntry,
 } from './activityTimeline';
@@ -96,5 +99,18 @@ describe('activityTimeline store', () => {
     expect(edit?.removedLines).toBe(1);
     expect(edit?.diffPreview).toContain('- const b = 2;');
     expect(edit?.diffPreview).toContain('+ const c = 4;');
+  });
+
+  it('saves and reopens per-message timelines across turns', () => {
+    upsertActivityEntry({ id: 'step-m1', kind: 'thought', status: 'complete', title: 'تحلیل پیام اول' });
+    saveTimelineForMessage('msg-1');
+
+    startActivityTimelineTurn();
+    upsertActivityEntry({ id: 'step-m2', kind: 'thought', status: 'complete', title: 'تحلیل پیام دوم' });
+    saveTimelineForMessage('msg-2');
+
+    expect(hasTimelineForMessage('msg-1')).toBe(true);
+    expect(openTimelineForMessage('msg-1')).toBe(true);
+    expect(activityTimelineStore.get().entries[0].title).toBe('تحلیل پیام اول');
   });
 });

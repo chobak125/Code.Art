@@ -28,6 +28,106 @@ export interface ActivityTimelineState {
 }
 
 const TIMELINE_STORAGE_KEY = 'codeart_activity_timeline_v1';
+const TIMELINE_HISTORY_KEY = 'codeart_activity_timeline_history_v1';
+const MAX_SAVED_TIMELINES = 15;
+
+const timelineHistoryMap = new Map<string, ActivityTimelineState>();
+
+function hydrateTimelineHistory(): void {
+  if (typeof window === 'undefined' || timelineHistoryMap.size > 0) {
+    return;
+  }
+
+  try {
+    const raw = window.sessionStorage.getItem(TIMELINE_HISTORY_KEY);
+
+    if (!raw) {
+      return;
+    }
+
+    const parsed = JSON.parse(raw) as Record<string, ActivityTimelineState>;
+
+    if (parsed && typeof parsed === 'object') {
+      for (const [id, st] of Object.entries(parsed)) {
+        if (st && Array.isArray(st.entries)) {
+          timelineHistoryMap.set(id, st);
+        }
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
+export function saveTimelineForMessage(messageId: string): void {
+  if (!messageId) {
+    return;
+  }
+
+  const cur = activityTimelineStore.get();
+
+  if (cur.entries.length === 0) {
+    return;
+  }
+
+  hydrateTimelineHistory();
+  timelineHistoryMap.set(messageId, {
+    turnStartedAt: cur.turnStartedAt,
+    turnFinishedAt: cur.turnFinishedAt ?? Date.now(),
+    entries: cur.entries.slice(-40),
+  });
+
+  while (timelineHistoryMap.size > MAX_SAVED_TIMELINES) {
+    const oldestKey = timelineHistoryMap.keys().next().value;
+
+    if (!oldestKey) {
+      break;
+    }
+
+    timelineHistoryMap.delete(oldestKey);
+  }
+
+  if (typeof window !== 'undefined') {
+    try {
+      const serializable: Record<string, ActivityTimelineState> = {};
+
+      for (const [id, st] of timelineHistoryMap.entries()) {
+        serializable[id] = {
+          ...st,
+          entries: st.entries.map((e) => ({ ...e, screenshotDataUrl: undefined })),
+        };
+      }
+
+      window.sessionStorage.setItem(TIMELINE_HISTORY_KEY, JSON.stringify(serializable));
+    } catch {
+      /* ignore quota */
+    }
+  }
+}
+
+export function hasTimelineForMessage(messageId: string): boolean {
+  if (!messageId) {
+    return false;
+  }
+
+  hydrateTimelineHistory();
+
+  return timelineHistoryMap.has(messageId);
+}
+
+export function openTimelineForMessage(messageId: string): boolean {
+  hydrateTimelineHistory();
+
+  const saved = timelineHistoryMap.get(messageId);
+
+  if (!saved) {
+    return false;
+  }
+
+  activityTimelineStore.set(saved);
+
+  return true;
+}
 
 function loadInitialTimelineState(): ActivityTimelineState {
   if (typeof window === 'undefined') {

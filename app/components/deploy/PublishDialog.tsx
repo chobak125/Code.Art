@@ -124,6 +124,33 @@ export function PublishDialog({ isOpen, onClose }: PublishDialogProps) {
     }
   };
 
+  const handleRollback = async () => {
+    setIsPublishing(true);
+
+    try {
+      const resp = await fetch(`/api/deploy/publish?workspaceId=${encodeURIComponent(workspaceId)}`, {
+        method: 'PATCH',
+        credentials: 'same-origin',
+      });
+      const data = (await resp.json().catch(() => ({}))) as {
+        ok?: boolean;
+        deployment?: PublishedDeploymentInfo;
+        error?: string;
+      };
+
+      if (!resp.ok || !data.ok || !data.deployment) {
+        throw new Error(data.error || 'بازگردانی نسخه قبلی ناموفق بود.');
+      }
+
+      setDeployment(data.deployment);
+      toast.success(`به نسخه ${data.deployment.version} بازگردانی شد.`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'بازگردانی نسخه قبلی ناموفق بود.');
+    } finally {
+      setIsPublishing(false);
+    }
+  };
+
   const handleUnpublish = async () => {
     try {
       const resp = await fetch(`/api/deploy/publish?workspaceId=${encodeURIComponent(workspaceId)}`, {
@@ -263,13 +290,25 @@ export function PublishDialog({ isOpen, onClose }: PublishDialogProps) {
                       <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
                       آنلاین · نسخه {deployment.version.toLocaleString('fa-IR')}
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => void handleUnpublish()}
-                      className="text-[11px] text-rose-400 hover:underline"
-                    >
-                      توقف انتشار
-                    </button>
+                    <div className="flex items-center gap-2.5">
+                      {deployment.version > 1 && (
+                        <button
+                          type="button"
+                          disabled={isPublishing}
+                          onClick={() => void handleRollback()}
+                          className="text-[11px] text-amber-300 hover:underline disabled:opacity-50"
+                        >
+                          بازگشت به نسخه قبلی
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => void handleUnpublish()}
+                        className="text-[11px] text-rose-400 hover:underline"
+                      >
+                        توقف انتشار
+                      </button>
+                    </div>
                   </div>
                   <div className="flex items-center gap-2">
                     <a
