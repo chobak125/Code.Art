@@ -1078,11 +1078,25 @@ export const ChatImpl = memo(
 
       pendingDiscoveryStore.set(null);
 
-      // Lovable-style PLAN MODE: generates OR conversationally revises a deep Markdown Plan View without touching code
+      // Lovable-style PLAN MODE: streams live thinking into Details Timeline, keeps user's message visible, and opens Plan View
       if (effectiveMode === 'plan') {
         const currentPlanForRevision = activePlanStore.get()?.plan;
+        const planUserMsgId = `plan-u-${Date.now()}`;
+        const planAssistantMsgId = `plan-a-${Date.now() + 1}`;
+
+        const planBaseMessages = [
+          ...messages,
+          createMessage({ id: planUserMsgId, role: 'user', text: messageContent }),
+        ] as unknown as UIMessage[];
+
+        runAnimation();
+        setChatStarted(true);
+        chatStore.setKey('started', true);
+        setMessages(planBaseMessages);
         setInput('');
         removeSecureCookie(PROMPT_COOKIE_KEY);
+        setProgressAnnotations([]);
+        startActivityTimelineTurn();
         setFakeLoading(true);
         setBuildStage({
           phase: 'building',
@@ -1102,7 +1116,11 @@ export const ChatImpl = memo(
             {
               method: 'POST',
               credentials: 'same-origin',
-              headers: { 'Content-Type': 'application/json', ...getClientHeaders() },
+              headers: {
+                'Content-Type': 'application/json',
+                Accept: 'application/x-ndjson',
+                ...getClientHeaders(),
+              },
               body: JSON.stringify({
                 prompt: messageContent,
                 provider: provider?.name,
@@ -1115,26 +1133,116 @@ export const ChatImpl = memo(
             { retries: 0 },
           );
 
-          const data = (await resp.json().catch(() => ({}))) as { plan?: StructuredPlan; error?: string };
+          const contentType = resp.headers.get('content-type') || '';
 
-          if (resp.ok && data.plan && typeof data.plan.markdown === 'string' && data.plan.markdown.length > 100) {
-            generatedPlan = data.plan;
+          if (resp.ok && contentType.includes('application/x-ndjson') && resp.body) {
+            const reader = resp.body.getReader();
+            const decoder = new TextDecoder();
+
+            let buf = '';
+
+            while (true) {
+              const { done, value } = await reader.read();
+
+              if (done) {
+                break;
+              }
+
+              buf += decoder.decode(value, { stream: true });
+
+              const lines = buf.split(/\r?\n/);
+              buf = lines.pop() ?? '';
+
+              for (const line of lines) {
+                if (!line.trim()) {
+                  continue;
+                }
+
+                try {
+                  const evt = JSON.parse(line) as {
+                    type?: string;
+                    label?: string;
+                    kind?: 'thinking' | 'command' | 'info';
+                    status?: 'in-progress' | 'complete';
+                    message?: string;
+                    plan?: StructuredPlan;
+                    error?: string;
+                  };
+
+                  if (evt.type === 'progress' && evt.label && evt.message) {
+                    const timelineKind =
+                      evt.kind === 'command' ? 'command' : evt.kind === 'thinking' ? 'thought' : 'narration';
+                    upsertActivityEntry({
+                      id: `plan-${evt.label}`,
+                      kind: timelineKind,
+                      status: evt.status === 'complete' ? 'complete' : 'in-progress',
+                      title: evt.message,
+                    });
+                    setProgressAnnotations((prev) => {
+                      const nextItem: ProgressAnnotation = {
+                        type: 'progress',
+                        label: evt.label!,
+                        status: evt.status === 'complete' ? 'complete' : 'in-progress',
+                        order: prev.length + 1,
+                        message: evt.message!,
+                        kind: evt.kind === 'thinking' ? 'thinking' : evt.kind === 'command' ? 'command' : 'info',
+                      };
+
+                      const idx = prev.findIndex((p) => p.label === evt.label);
+
+                      return idx >= 0 ? prev.map((p, i) => (i === idx ? nextItem : p)) : [...prev, nextItem];
+                    });
+                  } else if (evt.type === 'plan' && evt.plan && typeof evt.plan.markdown === 'string') {
+                    generatedPlan = evt.plan;
+                  } else if (evt.type === 'error' && evt.error) {
+                    planError = evt.error;
+                  }
+                } catch {
+                  /* ignore partial JSON */
+                }
+              }
+            }
           } else {
-            planError = data.error || 'دریافت پلن کامل ناموفق بود. لطفاً دوباره امتحان کنید.';
+            const data = (await resp.json().catch(() => ({}))) as { plan?: StructuredPlan; error?: string };
+
+            if (resp.ok && data.plan && typeof data.plan.markdown === 'string' && data.plan.markdown.length > 100) {
+              generatedPlan = data.plan;
+            } else {
+              planError = data.error || 'دریافت پلن کامل ناموفق بود. لطفاً دوباره امتحان کنید.';
+            }
           }
         } catch (err) {
           planError = err instanceof Error ? err.message : 'ارتباط با سرور برای تولید پلن برقرار نشد.';
         } finally {
+          finishActivityTimelineTurn();
+          saveTimelineForMessage(planAssistantMsgId);
           setFakeLoading(false);
           clearBuildStage();
         }
 
         if (!generatedPlan) {
-          toast.error(planError || 'تولید پلن ناموفق بود.');
-          setInput(messageContent);
+          const finalErr = planError || 'تولید پلن ناموفق بود. لطفاً دوباره امتحان کنید.';
+          toast.error(finalErr);
+          setMessages([
+            ...planBaseMessages,
+            createMessage({
+              id: planAssistantMsgId,
+              role: 'assistant',
+              text: `تولید پلن اجرایی ناموفق بود:\n\n${finalErr}`,
+            }) as unknown as UIMessage,
+          ]);
 
           return;
         }
+
+        setMessages([
+          ...planBaseMessages,
+          createMessage({
+            id: planAssistantMsgId,
+            role: 'assistant',
+            text: `پلن اجرایی **${generatedPlan.title}** (نسخه ${generatedPlan.version.toLocaleString('fa-IR')}) آماده شد و در پنل سمت چپ باز است. می‌توانید متن پلن را مستقیم ویرایش کنید، هر تغییری خواستید اینجا بنویسید تا بازبینی کنم، یا روی **«تأیید و شروع ساخت»** کلیک کنید.`,
+          }) as unknown as UIMessage,
+        ]);
 
         const planChatKey = chatId.get() || 'default';
         persistActivePlan(planChatKey, generatedPlan);
@@ -1158,11 +1266,6 @@ export const ChatImpl = memo(
             void sendMessage(_event, buildBrief, { skipDiscovery: true, forceMode: 'build' });
           },
         });
-
-        // Ensure Workbench mounts even on a brand-new chat (chatStarted === false)
-        runAnimation();
-        setChatStarted(true);
-        chatStore.setKey('started', true);
 
         // Open the clean full-width Plan View inside the big left Workbench pane (just like Lovable)
         workbenchStore.showWorkbench.set(true);

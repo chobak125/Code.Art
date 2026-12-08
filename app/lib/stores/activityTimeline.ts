@@ -190,6 +190,10 @@ export function recordFileEditActivity(
   previousContent: string | undefined,
   nextContent: string,
 ): void {
+  if (!isActivityTimelineTurnActive()) {
+    return;
+  }
+
   const prevLines = previousContent ? previousContent.split(/\r?\n/) : [];
   const nextLines = nextContent.split(/\r?\n/);
 
@@ -238,6 +242,11 @@ export function recordFileEditActivity(
     removedLines: removed.length,
     diffPreview,
   });
+}
+
+export function isActivityTimelineTurnActive(): boolean {
+  const cur = activityTimelineStore.get();
+  return cur.turnStartedAt !== null && cur.turnFinishedAt === null;
 }
 
 export function startActivityTimelineTurn(): void {

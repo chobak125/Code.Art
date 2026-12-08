@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { promises as fs } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import {
   buildCodexFallbackModels,
@@ -962,6 +963,12 @@ export async function runServerCodexQuickCompletion(input: {
   env?: RuntimeEnv;
   timeoutMs?: number;
   retries?: number;
+  onProgress?: (evt: {
+    label: string;
+    kind: 'thinking' | 'command' | 'info';
+    status: 'in-progress' | 'complete';
+    message: string;
+  }) => void;
 }): Promise<string | null> {
   const maxRetries = Math.max(0, input.retries ?? 1);
 
@@ -986,14 +993,28 @@ async function runServerCodexQuickCompletionOnce(input: {
   model?: string;
   env?: RuntimeEnv;
   timeoutMs?: number;
+  onProgress?: (evt: {
+    label: string;
+    kind: 'thinking' | 'command' | 'info';
+    status: 'in-progress' | 'complete';
+    message: string;
+  }) => void;
 }): Promise<string | null> {
   const codexHome = getUserCodexHomeDir(input.ownerKey, input.env);
-  const timeoutMs = input.timeoutMs ?? 30_000;
+  const timeoutMs = input.timeoutMs ?? 60_000;
+
+  /*
+   * Run quick completions in an isolated empty scratch directory so Codex NEVER wastes minutes
+   * inspecting the CodeArt host repository (`process.cwd()`)!
+   */
+  const scratchDir = path.join(os.tmpdir(), 'codeart-codex-scratch');
+  await fs.mkdir(scratchDir, { recursive: true }).catch(() => undefined);
 
   const args = buildCodexExecArgs({
     model: input.model === 'auto' ? 'codex-auto' : input.model,
     chatMode: 'discuss',
     useStdin: true,
+    workspaceDir: scratchDir,
   });
 
   return new Promise((resolve) => {
@@ -1003,7 +1024,7 @@ async function runServerCodexQuickCompletionOnce(input: {
     const chunks: string[] = [];
 
     const child = spawn('codex', args, {
-      cwd: process.cwd(),
+      cwd: scratchDir,
       env: buildSanitizedCodexEnv(codexHome),
       shell: process.platform === 'win32',
       stdio: ['pipe', 'pipe', 'ignore'],
@@ -1038,6 +1059,17 @@ async function runServerCodexQuickCompletionOnce(input: {
       lineBuf = lines.pop() ?? '';
 
       for (const line of lines) {
+        const progressEvt = extractCodexProgressFromJsonLine(line);
+
+        if (progressEvt && input.onProgress) {
+          input.onProgress({
+            label: progressEvt.label,
+            kind: progressEvt.kind === 'command' ? 'command' : progressEvt.kind === 'thinking' ? 'thinking' : 'info',
+            status: progressEvt.status,
+            message: progressEvt.message,
+          });
+        }
+
         const parsed = extractTextFromCodexJsonLine(line);
 
         if (parsed?.kind === 'text') {
