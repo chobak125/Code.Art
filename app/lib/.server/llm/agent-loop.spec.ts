@@ -11,7 +11,13 @@ import type { AnyMessage } from '~/lib/persistence/messageMigration';
 const plan: AgentPlan = {
   goal: 'Change the button',
   steps: ['Read', 'Patch', 'Run and verify'],
-  criteria: [{ id: 'button', description: 'The requested button is present and checks pass.' }],
+  criteria: [
+    {
+      id: 'button',
+      description: 'The requested button is present and checks pass.',
+      evidenceKinds: ['edit', 'test', 'preview'],
+    },
+  ],
   requiresPreview: true,
 };
 
@@ -38,48 +44,47 @@ const verified: AnyMessage[] = [user, { role: 'assistant', parts: [part('agent_p
 const completion = {
   outcome: 'complete' as const,
   summary: 'Button updated and checks pass.',
-  criteria: [{ id: 'button' }],
+  criteria: [{ id: 'button', evidence: ['edit', 'check'] }],
 };
 
 const executeOptions = { toolCallId: 'complete', messages: [], context: {} };
 
 describe('agent plan and completion tools', () => {
-  it('attaches recorded evidence to every completed criterion regardless of model-supplied evidence (7fd6e15)', async () => {
+  it('accepts only criterion-specific server-observed evidence', async () => {
     const id = fc.stringMatching(/^[a-z][a-z0-9]{0,20}$/);
 
     await fc.assert(
-      fc.asyncProperty(
-        fc.uniqueArray(id, { minLength: 1, maxLength: 8 }),
-        fc.array(id, { maxLength: 20 }),
-        async (criteria, supplied) => {
-          const evidence = ['edit', 'run', 'check'];
-          const customPlan = { ...plan, criteria: criteria.map((id) => ({ id, description: `Verify ${id}` })) };
+      fc.asyncProperty(fc.uniqueArray(id, { minLength: 1, maxLength: 8 }), async (criteria) => {
+        const customPlan = {
+          ...plan,
+          criteria: criteria.map((id) => ({ id, description: `Verify ${id}`, evidenceKinds: ['test'] as const })),
+        };
 
-          const history = [
-            user,
-            {
-              role: 'assistant',
-              parts: [part('agent_plan', { plan: customPlan }), ...verifiedResults],
-            },
-          ];
+        const history = [
+          user,
+          {
+            role: 'assistant',
+            parts: [part('agent_plan', { plan: customPlan }), ...verifiedResults],
+          },
+        ];
 
-          const loop = createAgentLoopTools(history, true, true);
-          const reported = criteria.toReversed().map((id) => ({ id, evidence: supplied }));
+        const loop = createAgentLoopTools(history, true, true);
+        const reported = criteria.toReversed().map((id) => ({ id, evidence: ['check'] }));
 
-          const finalized = await loop.tools.agent_complete.execute!(
-            { ...completion, criteria: reported },
-            executeOptions,
-          );
+        const finalized = await loop.tools.agent_complete.execute!(
+          { ...completion, criteria: reported },
+          executeOptions,
+        );
 
-          expect(finalized).toMatchObject({
-            completed: true,
-            criteria: criteria.map((id) => ({ id, evidence })),
-          });
-          expect(
-            await loop.tools.agent_complete.execute!({ ...completion, criteria: reported.slice(1) }, executeOptions),
-          ).toMatchObject({ completed: false, isError: true });
-        },
-      ),
+        expect(finalized).toMatchObject({
+          completed: true,
+          contractVersion: 2,
+          criteria: criteria.map((id) => ({ id, evidence: ['check'] })),
+        });
+        expect(
+          await loop.tools.agent_complete.execute!({ ...completion, criteria: reported.slice(1) }, executeOptions),
+        ).toMatchObject({ completed: false, isError: true });
+      }),
     );
   });
 
@@ -275,7 +280,14 @@ describe('agent plan and completion tools', () => {
   it('requires every planned criterion and attaches successful tool-call evidence automatically', async () => {
     const loop = createAgentLoopTools(verified, true, true);
 
-    for (const criteria of [[], [{ id: 'invented' }], [{ id: 'button' }, { id: 'button' }]]) {
+    for (const criteria of [
+      [],
+      [{ id: 'invented', evidence: ['check'] }],
+      [
+        { id: 'button', evidence: ['check'] },
+        { id: 'button', evidence: ['check'] },
+      ],
+    ]) {
       expect(await loop.tools.agent_complete.execute!({ ...completion, criteria }, executeOptions)).toMatchObject({
         isError: true,
         completed: false,
@@ -288,15 +300,71 @@ describe('agent plan and completion tools', () => {
     const completed = await loop.tools.agent_complete.execute!(
       {
         ...completion,
-        criteria: [{ id: 'button', evidence: ['server-123', 'npm run build'] }],
+        criteria: [{ id: 'button', evidence: ['edit', 'check'] }],
       },
       executeOptions,
     );
 
     expect(completed).toMatchObject({
       completed: true,
-      criteria: [{ id: 'button', evidence: ['edit', 'run', 'check'] }],
+      contractVersion: 2,
+      criteria: [{ id: 'button', evidence: ['edit', 'check'] }],
     });
+  });
+
+  it('rejects unknown, duplicated, and wrong-kind criterion evidence', async () => {
+    const loop = createAgentLoopTools(verified, true, true);
+
+    for (const evidence of [['unknown'], ['check', 'check'], ['run']]) {
+      expect(
+        await loop.tools.agent_complete.execute!(
+          { ...completion, criteria: [{ id: 'button', evidence }] },
+          executeOptions,
+        ),
+      ).toMatchObject({ completed: false, isError: true });
+    }
+  });
+
+  it('rejects evidence recorded before the latest relevant edit', async () => {
+    const staleHistory: AnyMessage[] = [
+      user,
+      {
+        role: 'assistant',
+        parts: [
+          part('agent_plan', { plan }),
+          part(
+            'project_run_command',
+            { processId: 'old-check', purpose: 'test', status: 'exited', exitCode: 0, previewReady: true },
+            'old-check',
+          ),
+          part('project_patch_file', { patched: true }, 'latest-edit'),
+          part(
+            'project_run_command',
+            { processId: 'server', purpose: 'run', status: 'running', previewReady: true },
+            'current-run',
+          ),
+          part(
+            'project_run_command',
+            { processId: 'new-check', purpose: 'test', status: 'exited', exitCode: 0, previewReady: true },
+            'new-check',
+          ),
+        ],
+      },
+    ];
+
+    const loop = createAgentLoopTools(staleHistory, true, true);
+    expect(
+      await loop.tools.agent_complete.execute!(
+        { ...completion, criteria: [{ id: 'button', evidence: ['latest-edit', 'old-check'] }] },
+        executeOptions,
+      ),
+    ).toMatchObject({ completed: false, isError: true, error: expect.stringContaining('stale evidence') });
+    expect(
+      await loop.tools.agent_complete.execute!(
+        { ...completion, criteria: [{ id: 'button', evidence: ['latest-edit', 'new-check'] }] },
+        executeOptions,
+      ),
+    ).toMatchObject({ completed: true });
   });
 
   it('supports a concrete blocked outcome without claiming success', async () => {

@@ -3,12 +3,20 @@ import { z } from 'zod';
 import { getAgentCompletionProblems, getAgentLoopInstructions, getAgentLoopProgress } from '~/lib/common/agentLoop';
 import type { AnyMessage } from '~/lib/persistence/messageMigration';
 
+const evidenceKindSchema = z.enum(['inspect', 'edit', 'run', 'test', 'preview', 'database']);
+
 export const agentPlanSchema = z
   .object({
     goal: z.string().min(1).max(500),
     steps: z.array(z.string().min(1).max(250)).min(1).max(6),
     criteria: z
-      .array(z.object({ id: z.string().min(1).max(40), description: z.string().min(1).max(400) }))
+      .array(
+        z.object({
+          id: z.string().min(1).max(40),
+          description: z.string().min(1).max(400),
+          evidenceKinds: z.array(evidenceKindSchema).min(1).max(4).optional(),
+        }),
+      )
       .min(1)
       .max(8),
     requiresPreview: z.boolean(),
@@ -33,13 +41,13 @@ export function createAgentLoopTools<TaskToolName extends string = never>(
   const tools = {
     agent_plan: tool({
       description:
-        'Record a concise task plan and observable completion criteria before editing. Each criterion has an id and a description. Use unique, stable IDs. Require a preview for a web app, and preserve the existing project on follow-up requests.',
+        'Record a concise task plan and observable completion criteria before editing. Each criterion has an id, description, and evidenceKinds describing what server-observed evidence proves it (inspect, edit, run, test, preview, database). Use unique, stable IDs. Require a preview for a web app, and preserve the existing project on follow-up requests.',
       inputSchema: agentPlanSchema,
       execute: async (plan) => ({ plan: { ...plan, requiresPreview: requiresPreview || plan.requiresPreview } }),
     }),
     agent_complete: tool({
       description:
-        'Finish the current task only after running it and passing relevant checks after the latest edit. Report every planned criterion by its exact ID. The server attaches evidence from successful project tool calls automatically; do not provide process IDs, command names, or guessed evidence IDs. Use outcome blocked with a concrete reason if completion is impossible.',
+        'Finish the current task only after running it and passing relevant checks after the latest edit. Report every planned criterion by its exact ID and select one or more IDs from the server-observed project tool evidence. Unknown, stale, duplicated, or wrong-kind evidence is rejected. Use outcome blocked with a concrete reason if completion is impossible.',
       inputSchema: z.object({
         outcome: z.enum(['complete', 'blocked']),
         summary: z.string().min(1).max(1000),
@@ -47,7 +55,7 @@ export function createAgentLoopTools<TaskToolName extends string = never>(
           .array(
             z.object({
               id: z.string().min(1).max(40),
-              evidence: z.array(z.string().min(1).max(256)).max(20).optional(),
+              evidence: z.array(z.string().min(1).max(256)).min(1).max(20),
             }),
           )
           .max(8),
@@ -62,6 +70,7 @@ export function createAgentLoopTools<TaskToolName extends string = never>(
         const plannedCriteria = progress.plan?.criteria ?? [];
         const plannedIds = new Set(plannedCriteria.map((criterion) => criterion.id));
         const reportedIds = new Set(input.criteria.map((criterion) => criterion.id));
+        const evidenceById = new Map(progress.evidenceRecords.map((record) => [record.id, record]));
 
         if (reportedIds.size !== input.criteria.length) {
           problems.push('Report each planned criterion exactly once.');
@@ -79,8 +88,48 @@ export function createAgentLoopTools<TaskToolName extends string = never>(
           }
         }
 
-        if (progress.evidence.length === 0) {
+        if (progress.evidenceRecords.length === 0) {
           problems.push('Successful project tool-call evidence is missing.');
+        }
+
+        for (const reported of input.criteria) {
+          const planned = plannedCriteria.find((criterion) => criterion.id === reported.id);
+
+          if (!planned) {
+            continue;
+          }
+
+          if (new Set(reported.evidence).size !== reported.evidence.length) {
+            problems.push(`Criterion ${reported.id} contains duplicated evidence IDs.`);
+          }
+
+          const requiredKinds = planned.evidenceKinds?.length
+            ? planned.evidenceKinds
+            : progress.plan?.requiresPreview
+              ? (['test', 'preview'] as const)
+              : (['test'] as const);
+
+          const selected = reported.evidence.map((id) => evidenceById.get(id));
+
+          for (let index = 0; index < selected.length; index++) {
+            const record = selected[index];
+            const id = reported.evidence[index];
+
+            if (!record) {
+              problems.push(`Criterion ${reported.id} references unknown evidence ${id}.`);
+              continue;
+            }
+
+            if (record.revision !== progress.currentRevision) {
+              problems.push(`Criterion ${reported.id} references stale evidence ${id}.`);
+            }
+          }
+
+          for (const kind of requiredKinds) {
+            if (!selected.some((record) => record?.kinds.includes(kind))) {
+              problems.push(`Criterion ${reported.id} is missing current ${kind} evidence.`);
+            }
+          }
         }
 
         if (problems.length > 0) {
@@ -97,7 +146,11 @@ export function createAgentLoopTools<TaskToolName extends string = never>(
         return {
           completed: true,
           summary: input.summary,
-          criteria: plannedCriteria.map((criterion) => ({ id: criterion.id, evidence: progress.evidence })),
+          contractVersion: 2,
+          criteria: plannedCriteria.map((criterion) => ({
+            id: criterion.id,
+            evidence: input.criteria.find((reported) => reported.id === criterion.id)?.evidence ?? [],
+          })),
         };
       },
     }),
@@ -105,6 +158,7 @@ export function createAgentLoopTools<TaskToolName extends string = never>(
 
   return {
     tools,
+    getProgress: () => getAgentLoopProgress(currentMessages, enabled),
     prepareStep: ({
       steps,
       initialInstructions,

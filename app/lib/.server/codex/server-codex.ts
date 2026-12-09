@@ -9,6 +9,7 @@ import {
   type CodexQuotaInfo,
 } from './codex-account-api';
 import type { RuntimeEnv } from '~/lib/.server/db/client';
+import { createExecutionJournal, ExecutionRunJournal, loadExecutionRun } from '~/lib/.server/orchestration/run-journal';
 import { dockerOrchestrator } from '~/lib/.server/runtime/docker-orchestrator';
 import { getWorkspaceHostDir, resolveRuntimeEnvVar, sanitizeIdSegment } from '~/lib/.server/runtime/workspace-paths';
 import {
@@ -18,6 +19,11 @@ import {
   parseCodexOAuthUrl,
 } from '~/lib/desktop/codex-protocol';
 import type { ModelInfo } from '~/lib/modules/llm/types';
+import {
+  normalizeExecutionUsage,
+  replayExecutionEvents,
+  type ExecutionEvent,
+} from '~/lib/orchestrator/execution-product-contract';
 
 export interface PendingOAuthInfo {
   authUrl: string;
@@ -41,7 +47,7 @@ interface PendingLoginEntry {
 }
 
 const pendingOAuthLogins = new Map<string, PendingLoginEntry>();
-const activeServerCodexRuns = new Map<string, ChildProcess>();
+const activeServerCodexRuns = new Map<string, { ownerKey: string; process: ChildProcess }>();
 
 const SAFE_ENV_KEYS = [
   'PATH',
@@ -560,6 +566,8 @@ export async function createWebCodexStream(input: {
   images?: Array<{ label: string; dataUrl: string }>;
   env?: RuntimeEnv;
   signal?: AbortSignal;
+  runId?: string;
+  afterSequence?: number;
 }): Promise<ReadableStream<Uint8Array>> {
   const codexHome = getUserCodexHomeDir(input.ownerKey, input.env);
   const workspaceDir = getWorkspaceHostDir(input.ownerKey, input.workspaceId, input.env);
@@ -592,10 +600,33 @@ export async function createWebCodexStream(input: {
     }
   }
 
-  const runKey = `${input.ownerKey}:${input.workspaceId}:${Date.now()}`;
+  const existingRun = input.runId ? await loadExecutionRun(input.ownerKey, input.runId, input.env) : null;
 
-  const bypassSandbox =
-    process.platform === 'win32' || resolveRuntimeEnvVar('CODEART_CODEX_BYPASS_SANDBOX', input.env) !== 'false';
+  if (existingRun) {
+    const encoder = new TextEncoder();
+    return new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const event of replayExecutionEvents(existingRun, input.afterSequence ?? 0)) {
+          controller.enqueue(
+            encoder.encode(`${JSON.stringify({ type: 'contract', runId: existingRun.run.runId, event })}\n`),
+          );
+        }
+        controller.close();
+      },
+    });
+  }
+
+  const initialJournal = await createExecutionJournal({
+    runId: input.runId,
+    ownerKey: input.ownerKey,
+    workspaceId: input.workspaceId,
+    engine: 'web-codex',
+    mode: input.chatMode ?? 'build',
+    env: input.env,
+  });
+
+  const journal = new ExecutionRunJournal(initialJournal, input.env);
+  const runKey = journal.snapshot.run.runId;
 
   const args = buildCodexExecArgs({
     model: input.model,
@@ -603,7 +634,6 @@ export async function createWebCodexStream(input: {
     chatMode: input.chatMode || 'build',
     useStdin: true,
     workspaceDir,
-    bypassSandbox,
     imagePaths: savedImagePaths.length > 0 ? savedImagePaths : undefined,
   });
 
@@ -701,7 +731,7 @@ export async function createWebCodexStream(input: {
         }
       };
 
-      const emit = (payload: Record<string, unknown>) => {
+      const emitRaw = (payload: Record<string, unknown>) => {
         if (closed) {
           return;
         }
@@ -711,6 +741,16 @@ export async function createWebCodexStream(input: {
         } catch {
           closed = true;
         }
+      };
+
+      const emit = (type: ExecutionEvent['type'], payload: unknown, legacy?: Record<string, unknown>) => {
+        void journal.append(type, payload).then((event) => {
+          if (!event || closed) {
+            return;
+          }
+
+          emitRaw({ ...(legacy ?? {}), runId: runKey, event });
+        });
       };
 
       const child = spawn('codex', args, {
@@ -726,23 +766,27 @@ export async function createWebCodexStream(input: {
         child.stdin.end();
       }
 
-      activeServerCodexRuns.set(runKey, child);
+      activeServerCodexRuns.set(runKey, { ownerKey: input.ownerKey, process: child });
 
       let sawFileChange = false;
       let syncInFlight = false;
 
       const heartbeatTimer = setInterval(() => {
-        emit({ type: 'ping' });
+        emitRaw({ type: 'ping', runId: runKey });
       }, 10_000);
       stopHeartbeat = () => clearInterval(heartbeatTimer);
-      emit({
-        type: 'progress',
-        progress: {
-          label: 'codex-turn',
-          status: 'in-progress',
-          message: 'در حال ارسال درخواست و راه‌اندازی Codex...',
+      emit(
+        'run.started',
+        { status: 'running' },
+        {
+          type: 'progress',
+          progress: {
+            label: 'codex-turn',
+            status: 'in-progress',
+            message: 'در حال ارسال درخواست و راه‌اندازی Codex...',
+          },
         },
-      });
+      );
 
       const pushLiveFilesSnapshot = () => {
         if (input.chatMode === 'discuss' || syncInFlight || closed) {
@@ -765,9 +809,9 @@ export async function createWebCodexStream(input: {
                   baselineContents.set(f.relativePath, f.content);
 
                   if (diff.added > 0 || diff.removed > 0) {
-                    emit({
-                      type: 'progress',
-                      progress: {
+                    emit(
+                      'progress',
+                      {
                         label: `file-diff-${f.relativePath}`,
                         status: 'complete',
                         kind: 'edit',
@@ -777,12 +821,25 @@ export async function createWebCodexStream(input: {
                         diffPreview: diff.preview,
                         message: prev === undefined ? `ساخت فایل ${f.relativePath}` : `ویرایش فایل ${f.relativePath}`,
                       },
-                    });
+                      {
+                        type: 'progress',
+                        progress: {
+                          label: `file-diff-${f.relativePath}`,
+                          status: 'complete',
+                          kind: 'edit',
+                          filePath: f.relativePath,
+                          addedLines: diff.added,
+                          removedLines: diff.removed,
+                          diffPreview: diff.preview,
+                          message: prev === undefined ? `ساخت فایل ${f.relativePath}` : `ویرایش فایل ${f.relativePath}`,
+                        },
+                      },
+                    );
                   }
                 }
               }
 
-              emit({ type: 'files', files });
+              emit('files.snapshot', { files }, { type: 'files', files });
             }
           })
           .finally(() => {
@@ -800,9 +857,9 @@ export async function createWebCodexStream(input: {
           const progress = extractCodexProgressFromJsonLine(line);
 
           if (progress) {
-            emit({
-              type: 'progress',
-              progress: {
+            emit(
+              'progress',
+              {
                 label: progress.label,
                 status: progress.status,
                 message: progress.message,
@@ -813,7 +870,21 @@ export async function createWebCodexStream(input: {
                 diffPreview: progress.diffPreview,
                 detail: progress.detail,
               },
-            });
+              {
+                type: 'progress',
+                progress: {
+                  label: progress.label,
+                  status: progress.status,
+                  message: progress.message,
+                  kind: progress.kind,
+                  filePath: progress.filePath,
+                  addedLines: progress.addedLines,
+                  removedLines: progress.removedLines,
+                  diffPreview: progress.diffPreview,
+                  detail: progress.detail,
+                },
+              },
+            );
 
             if (progress.fileChanged) {
               sawFileChange = true;
@@ -826,15 +897,13 @@ export async function createWebCodexStream(input: {
 
             if (rawJson.type === 'turn.completed' && rawJson.usage && typeof rawJson.usage === 'object') {
               const u = rawJson.usage as Record<string, unknown>;
-              emit({
-                type: 'usage',
-                usage: {
-                  promptTokens: Number(u.input_tokens || 0),
-                  completionTokens: Number(u.output_tokens || 0),
-                  totalTokens:
-                    Number(u.input_tokens || 0) + Number(u.output_tokens || 0) || Number(u.total_tokens || 0),
-                },
+
+              const usage = normalizeExecutionUsage({
+                promptTokens: Number(u.input_tokens || 0),
+                completionTokens: Number(u.output_tokens || 0),
+                totalTokens: Number(u.input_tokens || 0) + Number(u.output_tokens || 0) || Number(u.total_tokens || 0),
               });
+              emit('usage', usage, { type: 'usage', usage });
             }
           } catch {
             /* non-JSON line handled below */
@@ -848,7 +917,7 @@ export async function createWebCodexStream(input: {
 
           if (parsed.kind === 'text') {
             emittedTextChunks += 1;
-            emit({ type: 'chunk', text: parsed.text });
+            emit('text.delta', { text: parsed.text }, { type: 'chunk', text: parsed.text });
           } else {
             if (parsed.kind === 'file') {
               sawFileChange = true;
@@ -858,7 +927,7 @@ export async function createWebCodexStream(input: {
               recordDiagnostic(parsed.text);
             }
 
-            emit({ type: 'log', text: parsed.text });
+            emit('log', { text: parsed.text }, { type: 'log', text: parsed.text });
           }
         }
       });
@@ -868,19 +937,32 @@ export async function createWebCodexStream(input: {
 
         if (text) {
           recordDiagnostic(text);
-          emit({ type: 'log', text });
+          emit('log', { text }, { type: 'log', text });
         }
       });
 
       child.on('error', (err) => {
-        clearInterval(heartbeatTimer);
-        activeServerCodexRuns.delete(runKey);
-        emit({ type: 'error', text: err.message });
+        void (async () => {
+          clearInterval(heartbeatTimer);
+          activeServerCodexRuns.delete(runKey);
 
-        if (!closed) {
-          closed = true;
-          controller.close();
-        }
+          const errorEvent = await journal.append('error', { message: err.message });
+
+          if (errorEvent) {
+            emitRaw({ type: 'error', text: err.message, runId: runKey, event: errorEvent });
+          }
+
+          const completionEvent = await journal.finish({ outcome: 'failed', summary: err.message, verified: false });
+
+          if (completionEvent) {
+            emitRaw({ type: 'done', exitCode: 1, runId: runKey, event: completionEvent });
+          }
+
+          if (!closed) {
+            closed = true;
+            controller.close();
+          }
+        })();
       });
 
       child.on('close', (code) => {
@@ -895,32 +977,47 @@ export async function createWebCodexStream(input: {
 
             if (parsed?.kind === 'text') {
               emittedTextChunks += 1;
-              emit({ type: 'chunk', text: parsed.text });
+              emit('text.delta', { text: parsed.text }, { type: 'chunk', text: parsed.text });
             } else if (parsed) {
               if (parsed.kind === 'status' || parsed.kind === 'raw') {
                 recordDiagnostic(parsed.text);
               }
 
-              emit({ type: 'log', text: parsed.text });
+              emit('log', { text: parsed.text }, { type: 'log', text: parsed.text });
             }
           }
 
           const exitCode = code ?? 0;
 
           if (exitCode !== 0 && emittedTextChunks === 0 && !sawFileChange) {
-            emit({
-              type: 'error',
-              text: diagnosticsTail.join('\n') || `فرآیند Codex CLI با کد خطای ${exitCode} متوقف شد.`,
-            });
+            emit(
+              'error',
+              { message: diagnosticsTail.join('\n') || `فرآیند Codex CLI با کد خطای ${exitCode} متوقف شد.` },
+              {
+                type: 'error',
+                text: diagnosticsTail.join('\n') || `فرآیند Codex CLI با کد خطای ${exitCode} متوقف شد.`,
+              },
+            );
           } else if (input.chatMode !== 'discuss' && (exitCode === 0 || emittedTextChunks > 0 || sawFileChange)) {
             const files = await readWorkspaceFilesSnapshot(workspaceDir);
 
             if (files.length > 0) {
-              emit({ type: 'files', files });
+              emit('files.snapshot', { files }, { type: 'files', files });
             }
           }
 
-          emit({ type: 'done', exitCode });
+          const report = {
+            outcome: exitCode === 0 ? ('complete' as const) : ('failed' as const),
+            summary:
+              exitCode === 0 ? 'Codex executor finished successfully.' : `Codex executor exited with code ${exitCode}.`,
+            verified: false,
+          };
+
+          const completionEvent = await journal.finish(report);
+
+          if (completionEvent) {
+            emitRaw({ type: 'done', exitCode, runId: runKey, event: completionEvent });
+          }
 
           if (!closed) {
             closed = true;
@@ -933,6 +1030,11 @@ export async function createWebCodexStream(input: {
         input.signal.addEventListener(
           'abort',
           () => {
+            void journal.finish({
+              outcome: 'cancelled',
+              summary: 'Execution was cancelled by the client request signal.',
+              verified: false,
+            });
             terminateChildProcessTree(child);
           },
           { once: true },
@@ -946,10 +1048,38 @@ export async function createWebCodexStream(input: {
 
       if (proc) {
         activeServerCodexRuns.delete(runKey);
-        terminateChildProcessTree(proc);
+        terminateChildProcessTree(proc.process);
+        void journal.finish({
+          outcome: 'cancelled',
+          summary: 'Execution stream was cancelled by the client.',
+          verified: false,
+        });
       }
     },
   });
+}
+
+export async function cancelServerCodexRun(ownerKey: string, runId: string, env?: RuntimeEnv): Promise<boolean> {
+  const active = activeServerCodexRuns.get(runId);
+
+  if (!active || active.ownerKey !== ownerKey) {
+    return false;
+  }
+
+  activeServerCodexRuns.delete(runId);
+  terminateChildProcessTree(active.process);
+
+  const snapshot = await loadExecutionRun(ownerKey, runId, env);
+
+  if (snapshot) {
+    await new ExecutionRunJournal(snapshot, env).finish({
+      outcome: 'cancelled',
+      summary: 'Execution was cancelled by the user.',
+      verified: false,
+    });
+  }
+
+  return true;
 }
 
 /**

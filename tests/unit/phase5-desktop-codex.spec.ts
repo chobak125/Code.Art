@@ -89,10 +89,7 @@ describe('Phase 5 CodeArt Desktop Electron & Codex CLI Integration', () => {
       '--json',
       '--model',
       'gpt-5.3-codex',
-      '-s',
-      'workspace-write',
-      '-c',
-      'approval_policy=never',
+      '--approve-for-me',
       'Build a counter',
     ]);
 
@@ -117,13 +114,12 @@ describe('Phase 5 CodeArt Desktop Electron & Codex CLI Integration', () => {
     const autoArgs = buildCodexExecArgs({ prompt: 'Fix test', model: 'codex-auto', fullAuto: false });
     expect(autoArgs).toEqual(['exec', '--skip-git-repo-check', '--json', 'Fix test']);
 
-    const winBypassArgs = buildCodexExecArgs({
+    const windowsWorkspaceArgs = buildCodexExecArgs({
       model: 'gpt-5.6-luna',
       workspaceDir: 'D:\\ws\\demo',
-      bypassSandbox: true,
       useStdin: true,
     });
-    expect(winBypassArgs).toEqual([
+    expect(windowsWorkspaceArgs).toEqual([
       'exec',
       '--skip-git-repo-check',
       '--json',
@@ -131,7 +127,7 @@ describe('Phase 5 CodeArt Desktop Electron & Codex CLI Integration', () => {
       'D:\\ws\\demo',
       '--model',
       'gpt-5.6-luna',
-      '--dangerously-bypass-approvals-and-sandbox',
+      '--approve-for-me',
       '-',
     ]);
 

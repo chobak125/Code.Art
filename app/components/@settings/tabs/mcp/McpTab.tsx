@@ -7,11 +7,6 @@ import { classNames } from '~/utils/classNames';
 
 const EXAMPLE_MCP_CONFIG: MCPConfig = {
   mcpServers: {
-    everything: {
-      type: 'stdio',
-      command: 'npx',
-      args: ['-y', '@modelcontextprotocol/server-everything'],
-    },
     deepwiki: {
       type: 'streamable-http',
       url: 'https://mcp.deepwiki.com/mcp',

@@ -338,3 +338,41 @@ describe('MCP config schemas', () => {
     expect(Object.keys(config.mcpServers)).toEqual(['local']);
   });
 });
+
+describe('MCP tenant containment', () => {
+  it('keeps tenant/project registries isolated', async () => {
+    const tenantA = MCPService.getInstance('tenant-a:project-1');
+    const tenantB = MCPService.getInstance('tenant-b:project-1');
+    const a = tenantA as unknown as { _config: unknown };
+    const b = tenantB as unknown as { _config: unknown };
+    a._config = { mcpServers: { alpha: { type: 'sse', url: 'https://a.example/sse' } } };
+    expect(b._config).not.toEqual(a._config);
+    await MCPService.disposeScope('tenant-a:project-1');
+    await MCPService.disposeScope('tenant-b:project-1');
+  });
+
+  it('rejects stdio by default and forbids cwd/env overrides even when command is allowlisted', async () => {
+    const denied = MCPService.getInstance('tenant-a:stdio-denied');
+    const deniedResult = await denied.updateConfig({ mcpServers: { local: { type: 'stdio', command: 'node' } } });
+    expect(deniedResult.local.status).toBe('unavailable');
+
+    if (deniedResult.local.status !== 'unavailable') {
+      throw new Error('Expected unavailable MCP server');
+    }
+
+    expect(deniedResult.local.error).toMatch(/disabled|allowlisted/);
+
+    const allowed = MCPService.getInstance('tenant-a:stdio-allowed', ['node']);
+
+    const overrideResult = await allowed.updateConfig({
+      mcpServers: { local: { type: 'stdio', command: 'node', cwd: '/tmp', env: { SECRET: 'x' } } },
+    });
+    expect(overrideResult.local.status).toBe('unavailable');
+
+    if (overrideResult.local.status !== 'unavailable') {
+      throw new Error('Expected unavailable MCP server');
+    }
+
+    expect(overrideResult.local.error).toMatch(/cwd and env overrides/);
+  });
+});

@@ -105,7 +105,7 @@ export type MCPServerUnavailable = {
 export type MCPServer = MCPServerAvailable | MCPServerUnavailable;
 
 export class MCPService {
-  private static _instance: MCPService;
+  private static _instances = new Map<string, MCPService>();
   private _tools: ToolSet = {};
   private _toolsWithoutExecute: ToolSet = {};
   private _mcpToolsPerServer: MCPServerTools = {};
@@ -114,12 +114,33 @@ export class MCPService {
     mcpServers: {},
   };
 
-  static getInstance(): MCPService {
-    if (!MCPService._instance) {
-      MCPService._instance = new MCPService();
+  private constructor(
+    private readonly _scopeKey = 'legacy-local',
+    private readonly _stdioPolicy?: { allowedCommands: Set<string> },
+  ) {}
+
+  static getInstance(scopeKey = 'legacy-local', stdioAllowedCommands: string[] = []): MCPService {
+    const normalizedScope = scopeKey.trim() || 'legacy-local';
+
+    let instance = MCPService._instances.get(normalizedScope);
+
+    if (!instance) {
+      instance = new MCPService(normalizedScope, { allowedCommands: new Set(stdioAllowedCommands) });
+      MCPService._instances.set(normalizedScope, instance);
     }
 
-    return MCPService._instance;
+    return instance;
+  }
+
+  static async disposeScope(scopeKey: string): Promise<void> {
+    const instance = MCPService._instances.get(scopeKey);
+
+    if (!instance) {
+      return;
+    }
+
+    await instance._closeClients();
+    MCPService._instances.delete(scopeKey);
   }
 
   private _validateServerConfig(serverName: string, config: any): MCPServerConfig {
@@ -147,6 +168,21 @@ export class MCPService {
       throw new Error(`missing "command" field.`);
     }
 
+    if (config.type === 'stdio') {
+      const allowed = this._stdioPolicy?.allowedCommands ?? new Set<string>();
+      const command = String(config.command || '').trim();
+
+      if (!allowed.has(command)) {
+        throw new Error(
+          `stdio transport is disabled for scope "${this._scopeKey}" or command "${command}" is not allowlisted.`,
+        );
+      }
+
+      if (config.cwd || (config.env && Object.keys(config.env).length > 0)) {
+        throw new Error('stdio cwd and env overrides are not permitted.');
+      }
+    }
+
     if (['sse', 'streamable-http'].includes(config.type) && !hasUrlField) {
       throw new Error(`missing "url" field.`);
     }
@@ -164,8 +200,9 @@ export class MCPService {
   }
 
   async updateConfig(config: MCPConfig) {
-    logger.debug('updating config', JSON.stringify(config));
-    this._config = config;
+    const parsed = mcpConfigSchema.parse(config);
+    logger.debug(`updating config for scope ${this._scopeKey}`);
+    this._config = parsed;
     await this._createClients();
 
     return this._mcpToolsPerServer;

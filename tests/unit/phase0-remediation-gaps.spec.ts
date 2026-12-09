@@ -2,12 +2,13 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { getChatRequestFiles } from '~/lib/common/chatRequestFiles';
+import { buildProjectContextMetadata, resolveProjectFileCount } from '~/lib/common/project-context';
 import type { FileMap } from '~/lib/stores/files';
 
 const repositoryPath = (relativePath: string) => fileURLToPath(new URL(`../../${relativePath}`, import.meta.url));
 
 describe('Phase 0 remediation gap characterization', () => {
-  it('CTX-01: the native-agent optimization removes authoritative unlocked project paths', () => {
+  it('CTX-01: native-agent optimization preserves authoritative metadata separately', () => {
     const files: FileMap = {
       '/home/project/package.json': { type: 'file', content: '{"scripts":{"dev":"vite"}}', isBinary: false },
       '/home/project/src/App.tsx': { type: 'file', content: 'export function App() {}', isBinary: false },
@@ -15,33 +16,39 @@ describe('Phase 0 remediation gap characterization', () => {
     };
 
     const reducedRequestFiles = getChatRequestFiles(files, true);
+    const projectContext = buildProjectContextMetadata(files);
 
     expect(Object.keys(files)).toContain('/home/project/src/App.tsx');
     expect(Object.keys(reducedRequestFiles)).toEqual(['/home/project/.env']);
     expect(reducedRequestFiles).not.toHaveProperty('/home/project/package.json');
     expect(reducedRequestFiles).not.toHaveProperty('/home/project/src/App.tsx');
+    expect(projectContext.paths).toEqual(expect.arrayContaining(['package.json', 'src/App.tsx']));
+    expect(resolveProjectFileCount(projectContext, reducedRequestFiles)).toBe(2);
   });
 
-  it('PLAN-01: the existing-project Plan route explicitly forbids workspace inspection', async () => {
+  it('PLAN-01: the existing-project Plan route accepts bounded read-only workspace context', async () => {
     const source = await readFile(repositoryPath('app/routes/api.plan.ts'), 'utf8');
 
-    expect(source).toContain('Do NOT run shell commands and do NOT inspect local workspace files.');
-    expect(source).not.toMatch(/workspaceId:\s*z\./);
+    expect(source).toMatch(/workspaceId:\s*z\./);
+    expect(source).toContain('loadPlanWorkspaceContext');
+    expect(source).toContain('This route is read-only. Do NOT run shell commands and do NOT modify files.');
+    expect(source).not.toContain('Do NOT run shell commands and do NOT inspect local workspace files.');
   });
 
-  it('VER-01: browser verification starts passed and audit unavailability is swallowed', async () => {
+  it('VER-01: browser verification no longer defaults unavailable audits to success', async () => {
     const source = await readFile(repositoryPath('app/lib/orchestrator/unified-build-pipeline.ts'), 'utf8');
 
-    expect(source).toContain('let browserPassed = true;');
-    expect(source).toMatch(/catch\s*\{\s*\/\/ Non-fatal if audit endpoint is unreachable[\s\S]*?\n\s*\}/);
-    expect(source).toContain('const passed = staticResult.passed && browserPassed;');
+    expect(source).toContain("let browserState: BrowserVerificationState = previewRequired ? 'unavailable' : 'not-required';");
+    expect(source).toContain("const browserPassed = browserState === 'passed';");
+    expect(source).toContain('browserVerificationAllowsCompletion(browserState, previewRequired)');
+    expect(source).not.toContain('let browserPassed = true;');
   });
 
-  it('VER-03: every completed criterion receives the same global evidence list', async () => {
+  it('VER-03: completion uses a versioned criterion-specific evidence contract', async () => {
     const source = await readFile(repositoryPath('app/lib/.server/llm/agent-loop.ts'), 'utf8');
 
-    expect(source).toContain(
-      'criteria: plannedCriteria.map((criterion) => ({ id: criterion.id, evidence: progress.evidence }))',
-    );
+    expect(source).toContain('contractVersion: 2');
+    expect(source).toContain('references unknown evidence');
+    expect(source).not.toContain('evidence: progress.evidence }));');
   });
 });

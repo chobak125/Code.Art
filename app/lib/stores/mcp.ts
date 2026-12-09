@@ -1,6 +1,8 @@
 import { create } from 'zustand';
 import { isConnectorEnabledInPlatform } from '~/config/platform';
+import { chatId } from '~/lib/persistence/useChatHistory';
 import type { MCPConfig, MCPServerTools } from '~/lib/services/mcpService';
+import { activeProjectId } from '~/lib/stores/project';
 
 const MCP_SETTINGS_KEY = 'mcp_settings';
 const isBrowser = typeof window !== 'undefined';
@@ -154,7 +156,9 @@ export const useMCPStore = create<Store & Actions>((set, get) => ({
     set({ settings });
   },
   checkServersAvailabilities: async () => {
-    const response = await fetch('/api/mcp-check', {
+    const projectId = activeProjectId.get() || chatId.get() || 'default';
+
+    const response = await fetch(`/api/mcp-check?projectId=${encodeURIComponent(projectId)}`, {
       method: 'GET',
     });
 
@@ -169,7 +173,9 @@ export const useMCPStore = create<Store & Actions>((set, get) => ({
 }));
 
 async function updateServerConfig(config: MCPConfig) {
-  const response = await fetch('/api/mcp-update-config', {
+  const projectId = activeProjectId.get() || chatId.get() || 'default';
+
+  const response = await fetch(`/api/mcp-update-config?projectId=${encodeURIComponent(projectId)}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(config),

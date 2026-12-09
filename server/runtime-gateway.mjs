@@ -135,6 +135,23 @@ export function parsePreviewRoute(pathname) {
   return { workspaceId, containerPort, forwardPath };
 }
 
+export function sanitizePreviewRequestHeaders(headers = {}) {
+  const sanitized = { ...headers };
+  delete sanitized.host;
+  delete sanitized.cookie;
+  delete sanitized.authorization;
+  delete sanitized['x-codeart-preview-audit'];
+  delete sanitized['x-codeart-preview-owner'];
+  return sanitized;
+}
+
+export function sanitizePreviewResponseHeaders(headers = {}) {
+  const sanitized = { ...headers };
+  delete sanitized['set-cookie'];
+  delete sanitized['x-frame-options'];
+  return sanitized;
+}
+
 let cachedPgPool = null;
 let cachedPgDsn = null;
 
@@ -154,6 +171,14 @@ export async function resolveGatewayOwner(req, env = process.env) {
 
   if (!dsn || dsn.includes('your_') || billingMode === 'open') {
     return { ownerKey: 'local-workspace' };
+  }
+
+  const auditSecret = env.CODEART_PREVIEW_AUDIT_SECRET?.trim();
+  const suppliedAuditSecret = String(req.headers['x-codeart-preview-audit'] || '');
+
+  if (auditSecret && suppliedAuditSecret === auditSecret) {
+    const ownerKey = String(req.headers['x-codeart-preview-owner'] || '').trim();
+    if (/^[a-zA-Z0-9:_-]{1,160}$/.test(ownerKey)) return { ownerKey };
   }
 
   const authHeader = req.headers.authorization;
@@ -430,10 +455,7 @@ export async function handlePreviewHttpRequest(req, res, env = process.env) {
   const previewUpstreamHost = env.CODEART_PREVIEW_UPSTREAM_HOST?.trim() || '127.0.0.1';
   const targetPath = `${route.forwardPath}${route.search || ''}`;
   const previewBasePrefix = `/preview/${encodeURIComponent(route.workspaceId)}/${route.containerPort}`;
-  const proxyHeaders = { ...req.headers };
-  delete proxyHeaders.host;
-  delete proxyHeaders.cookie;
-  delete proxyHeaders.authorization;
+  const proxyHeaders = sanitizePreviewRequestHeaders(req.headers);
 
   const canRetryBodyless = req.method === 'GET' || req.method === 'HEAD';
 
@@ -452,10 +474,15 @@ export async function handlePreviewHttpRequest(req, res, env = process.env) {
         },
       },
       (proxyRes) => {
-        const headers = { ...proxyRes.headers };
-        delete headers['x-frame-options'];
+        const headers = sanitizePreviewResponseHeaders(proxyRes.headers);
         headers['cross-origin-embedder-policy'] = 'credentialless';
         headers['cross-origin-resource-policy'] = 'cross-origin';
+        headers['content-security-policy'] = [
+          "default-src 'self' data: blob: https: http: ws: wss:",
+          "object-src 'none'",
+          "base-uri 'self'",
+          "frame-ancestors 'self'",
+        ].join('; ');
 
         if (typeof headers['content-security-policy'] === 'string') {
           headers['content-security-policy'] = headers['content-security-policy']
@@ -917,7 +944,6 @@ const PUBLISHED_MIME_TYPES = {
  * Publicly serves published CodeArt Cloud apps via:
  * 1. Subdomain: `https://<slug>.<CODEART_PUBLISH_DOMAIN>/...`
  * 2. Verified Custom Domain: `https://<custom-domain>/...` (via `_domains.json`)
- * 3. Path fallback: `/app/<slug>/...` (works on localhost & raw VPS IPs without wildcard DNS)
  */
 export async function handlePublishedAppRequest(req, res, env = process.env) {
   if (!req.url || (req.method !== 'GET' && req.method !== 'HEAD')) {
@@ -938,14 +964,8 @@ export async function handlePublishedAppRequest(req, res, env = process.env) {
     .replace(/^https?:\/\//, '')
     .replace(/\/.*$/, '');
 
-  // Never intercept CodeArt backend APIs (allows published apps to call /api/project-db/rest)
-  if (parsedUrl.pathname.startsWith('/api/')) {
-    return false;
-  }
-
   let slug = null;
   let subPath = parsedUrl.pathname || '/';
-  let isPathMounted = false;
 
   // 1. Subdomain match: <slug>.<baseDomain>
   if (baseDomain && hostHeader.endsWith(`.${baseDomain}`)) {
@@ -970,26 +990,15 @@ export async function handlePublishedAppRequest(req, res, env = process.env) {
     }
   }
 
-  // 3. Path fallback: /app/<slug>/...
-  if (!slug) {
-    const pathMatch = /^\/app\/([a-z0-9-]+)(\/.*)?$/i.exec(parsedUrl.pathname);
-
-    if (pathMatch) {
-      if (!pathMatch[2]) {
-        res.statusCode = 302;
-        res.setHeader('Location', `/app/${pathMatch[1].toLowerCase()}/${parsedUrl.search || ''}`);
-        res.end();
-        return true;
-      }
-
-      slug = pathMatch[1].toLowerCase();
-      subPath = pathMatch[2] || '/';
-      isPathMounted = true;
-    }
-  }
-
   if (!slug) {
     return false;
+  }
+
+  if (parsedUrl.pathname.startsWith('/api/')) {
+    res.statusCode = 404;
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.end('Not found');
+    return true;
   }
 
   const appDir = path.resolve(publishRoot, slug);
@@ -1044,37 +1053,6 @@ export async function handlePublishedAppRequest(req, res, env = process.env) {
 
   const ext = path.extname(targetFile).toLowerCase();
   const contentType = PUBLISHED_MIME_TYPES[ext] || 'application/octet-stream';
-
-  // When mounted under `/app/<slug>/`, rewrite root-absolute Vite asset paths in HTML so SPAs load with zero 404s
-  if (isPathMounted && ext === '.html') {
-    const rawHtml = await fs.readFile(targetFile, 'utf8');
-    const basePrefix = `/app/${slug}`;
-    let rewritten = rawHtml.replace(
-      /\b(src|href|action|poster)=(["'])\/(?!\/|app\/|api\/)/gi,
-      `$1=$2${basePrefix}/`,
-    );
-
-    if (!/<base\b/i.test(rewritten)) {
-      const baseTag = `<base href="${basePrefix}/">`;
-      rewritten = /<head[^>]*>/i.test(rewritten)
-        ? rewritten.replace(/<head[^>]*>/i, (m) => `${m}${baseTag}`)
-        : `${baseTag}${rewritten}`;
-    }
-
-    const buf = Buffer.from(rewritten, 'utf8');
-    res.statusCode = 200;
-    res.setHeader('Content-Type', contentType);
-    res.setHeader('Content-Length', buf.length);
-    res.setHeader('Cache-Control', 'no-cache');
-
-    if (req.method === 'HEAD') {
-      res.end();
-      return true;
-    }
-
-    res.end(buf);
-    return true;
-  }
 
   res.statusCode = 200;
   res.setHeader('Content-Type', contentType);

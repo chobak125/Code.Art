@@ -188,7 +188,7 @@ export function openPreviewWindow(
             <div class="device-container">
               <div class="device-name">${size.name} ${isLandscape ? '(Landscape)' : '(Portrait)'}</div>
               <div class="device-frame">
-                <iframe src="${previewUrl}" sandbox="allow-scripts allow-forms allow-popups allow-modals allow-storage-access-by-user-activation allow-same-origin" allow="cross-origin-isolated"></iframe>
+                <iframe src="${previewUrl}" sandbox="allow-scripts allow-forms allow-popups allow-modals" allow="cross-origin-isolated"></iframe>
               </div>
             </div>
           </body>

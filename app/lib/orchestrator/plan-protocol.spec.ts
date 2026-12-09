@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildPlanGenerationPrompt,
   buildPlanRevisionPrompt,
   parseMarkdownPlanResponse,
   serializeApprovedPlanToBuildPrompt,
@@ -49,5 +50,21 @@ describe('plan-protocol', () => {
     const buildPrompt = serializeApprovedPlanToBuildPrompt(plan);
     expect(buildPrompt).toContain('[APPROVED CODEART IMPLEMENTATION PLAN');
     expect(buildPrompt).toContain(plan.title);
+  });
+
+  it('grounds an existing-project plan in a bounded read-only workspace snapshot', () => {
+    const prompt = buildPlanGenerationPrompt({
+      userPrompt: 'رنگ دکمه اصلی را سبز کن',
+      workspaceContext: [
+        '<read_only_workspace_context>',
+        '<file path="src/components/Button.tsx">export function Button() { return null }</file>',
+        '</read_only_workspace_context>',
+      ].join('\n'),
+    });
+
+    expect(prompt).toContain('src/components/Button.tsx');
+    expect(prompt).toContain('preserve unaffected behavior');
+    expect(prompt).toContain('cite real relevant paths');
+    expect(prompt).toContain('Do NOT write or modify application files yet');
   });
 });

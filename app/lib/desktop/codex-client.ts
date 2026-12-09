@@ -3,6 +3,12 @@ import { atom } from 'nanostores';
 import { API_KEYS_UPDATED_EVENT } from '~/lib/api/apiKeys';
 import { setSecureCookie } from '~/lib/api/secure-cookies';
 import type { ModelInfo } from '~/lib/modules/llm/types';
+import {
+  createExecutionRunId,
+  isTerminalExecutionStatus,
+  type ExecutionEvent,
+  type ExecutionRunDescriptor,
+} from '~/lib/orchestrator/execution-product-contract';
 import type { ProviderInfo } from '~/types/model';
 import { WORK_DIR } from '~/utils/constants';
 
@@ -77,6 +83,8 @@ export interface CodexEvent {
   usage?: CodexUsagePayload;
   files?: LocalFileEntry[];
   progress?: CodexProgressInfo;
+  runId?: string;
+  event?: ExecutionEvent;
 }
 
 export interface CodeArtDesktopBridge {
@@ -109,6 +117,10 @@ export interface CodeArtDesktopBridge {
       images?: Array<{ label: string; dataUrl: string }>;
     }) => Promise<{ started: boolean; error?: string }>;
     abort: (requestId: string) => Promise<boolean>;
+    replay?: (
+      runId: string,
+      afterSequence?: number,
+    ) => Promise<{ run: ExecutionRunDescriptor; events: ExecutionEvent[] } | null>;
     onEvent: (callback: (event: CodexEvent) => void) => () => void;
   };
   localShell: {
@@ -889,6 +901,8 @@ export async function executeWebCodexPromptStreaming(input: {
 
   let response: Response;
 
+  const runId = createExecutionRunId('web-codex');
+
   try {
     response = await fetch('/api/codex/chat', {
       method: 'POST',
@@ -896,6 +910,7 @@ export async function executeWebCodexPromptStreaming(input: {
       headers: { 'Content-Type': 'application/json' },
       signal: input.signal,
       body: JSON.stringify({
+        runId,
         prompt: input.prompt,
         model: input.model || 'codex-auto',
         workspaceId: input.workspaceId || 'default',
@@ -931,6 +946,30 @@ export async function executeWebCodexPromptStreaming(input: {
   let sawDone = false;
   let syncedCount = 0;
   let lastUsage: CodexUsagePayload | undefined;
+  let lastSequence = 0;
+
+  const applyContractEvent = async (event: ExecutionEvent) => {
+    lastSequence = Math.max(lastSequence, event.sequence);
+
+    const payload = (event.payload ?? {}) as Record<string, any>;
+
+    if (event.type === 'text.delta' && typeof payload.text === 'string') {
+      textBuffer += (textBuffer ? '\n\n' : '') + payload.text;
+      input.onChunk(textBuffer);
+    } else if (event.type === 'progress') {
+      input.onProgress?.(payload as CodexProgressInfo);
+    } else if (event.type === 'usage') {
+      lastUsage = payload as CodexUsagePayload;
+      input.onUsage?.(lastUsage);
+    } else if (event.type === 'files.snapshot' && Array.isArray(payload.files)) {
+      syncedCount = await applyEntriesToEditorAndWebContainer(payload.files as LocalFileEntry[]);
+    } else if (event.type === 'log' && typeof payload.text === 'string') {
+      workbenchStore.writeToBoltTerminal(`${payload.text}\r\n`);
+    } else if (event.type === 'completion') {
+      sawDone = true;
+      exitCode = payload.outcome === 'complete' ? 0 : payload.outcome === 'cancelled' ? 130 : 1;
+    }
+  };
 
   try {
     while (true) {
@@ -954,6 +993,10 @@ export async function executeWebCodexPromptStreaming(input: {
 
         try {
           const evt = JSON.parse(trimmed) as CodexEvent;
+
+          if (evt.event) {
+            lastSequence = Math.max(lastSequence, evt.event.sequence);
+          }
 
           if (evt.type === 'ping') {
             continue;
@@ -1003,12 +1046,37 @@ export async function executeWebCodexPromptStreaming(input: {
   }
 
   if (!sawDone) {
-    const recovered = await syncServerWorkspaceToEditor(input.workspaceId);
-    throw new Error(
-      recovered > 0
-        ? `ارتباط استریم پیش از پیام نهایی قطع شد اما ${recovered.toLocaleString('fa-IR')} فایل ساخته‌شده در پروژه ذخیره و بازیابی شدند.`
-        : 'ارتباط استریم Codex CLI پیش از پایان پاسخ قطع شد. لطفاً دوباره امتحان کنید.',
-    );
+    for (let attempt = 0; attempt < 1200 && !sawDone && !input.signal?.aborted; attempt++) {
+      const replayResponse = await fetch(`/api/runs/${encodeURIComponent(runId)}?after=${lastSequence}`, {
+        credentials: 'same-origin',
+        signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? AbortSignal.timeout(5000) : undefined,
+      }).catch(() => null);
+
+      if (replayResponse?.ok) {
+        const replay = (await replayResponse.json()) as { run: ExecutionRunDescriptor; events: ExecutionEvent[] };
+
+        for (const event of replay.events) {
+          await applyContractEvent(event);
+        }
+
+        if (isTerminalExecutionStatus(replay.run.status)) {
+          sawDone = true;
+        }
+      }
+
+      if (!sawDone) {
+        await new Promise((resolve) => setTimeout(resolve, 500));
+      }
+    }
+
+    if (!sawDone) {
+      const recovered = await syncServerWorkspaceToEditor(input.workspaceId);
+      throw new Error(
+        recovered > 0
+          ? `ارتباط استریم پیش از پیام نهایی قطع شد اما ${recovered.toLocaleString('fa-IR')} فایل ساخته‌شده در پروژه ذخیره و بازیابی شدند.`
+          : 'ارتباط استریم Codex CLI پیش از پایان پاسخ قطع شد. لطفاً دوباره امتحان کنید.',
+      );
+    }
   }
 
   if (exitCode !== 0 && !textBuffer.trim()) {

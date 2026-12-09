@@ -114,6 +114,15 @@ const fileMapSchema = z
     message: `at most ${REQUEST_LIMITS.MAX_FILES} files`,
   });
 
+const projectContextSchema = z.object({
+  version: z.literal(1),
+  exists: z.boolean(),
+  fileCount: z.number().int().min(0).max(100_000),
+  paths: z.array(z.string().max(REQUEST_LIMITS.MAX_PATH_CHARS)).max(300),
+  manifestPaths: z.array(z.string().max(REQUEST_LIMITS.MAX_PATH_CHARS)).max(24),
+  frameworks: z.array(z.string().max(64)).max(24),
+});
+
 const designSchemeSchema = z.looseObject({
   palette: z.record(z.string().max(64), z.string().max(64)),
   features: z.array(z.string().max(64)).max(64),
@@ -152,6 +161,8 @@ export const chatRequestSchema = z
   .looseObject({
     messages: z.array(uiMessageSchema).min(1, 'at least one message is required').max(REQUEST_LIMITS.MAX_MESSAGES),
     files: fileMapSchema.optional(),
+    projectContext: projectContextSchema.optional(),
+    runId: z.string().trim().min(8).max(160).optional(),
     promptId: z.string().max(REQUEST_LIMITS.MAX_PROMPT_ID_CHARS).optional(),
     contextOptimization: z.boolean().optional(),
     chatMode: z.enum(['discuss', 'build']).optional(),
@@ -172,6 +183,7 @@ export const chatRequestSchema = z
       .optional(),
     toolEnabled: z.record(z.string().max(256), z.boolean()).optional(),
     projectId: z.string().max(120).optional(),
+    workspaceId: z.string().max(120).optional(),
     rulesSkills: z
       .array(
         z.object({

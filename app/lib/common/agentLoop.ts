@@ -19,8 +19,18 @@ export function isServerAgentTool(name: string | undefined): boolean {
 export interface AgentPlan {
   goal: string;
   steps: string[];
-  criteria: Array<{ id: string; description: string }>;
+  criteria: Array<{ id: string; description: string; evidenceKinds?: AgentEvidenceKind[] }>;
   requiresPreview: boolean;
+}
+
+export type AgentEvidenceKind = 'inspect' | 'edit' | 'run' | 'test' | 'preview' | 'database';
+
+export interface AgentEvidenceRecord {
+  id: string;
+  toolName: string;
+  position: number;
+  revision: number;
+  kinds: AgentEvidenceKind[];
 }
 
 export function isAgentPlan(value: unknown): value is AgentPlan {
@@ -77,7 +87,7 @@ export function getAgentLoopProgress(messages: AnyMessage[], enabled: boolean) {
   let steps = 0;
   let position = 0;
 
-  const evidence: string[] = [];
+  const evidenceRecords: AgentEvidenceRecord[] = [];
   const starts = new Map<string, number>();
 
   let retryCreatePath: string | undefined;
@@ -232,7 +242,45 @@ export function getAgentLoopProgress(messages: AnyMessage[], enabled: boolean) {
         output.status !== 'waiting-for-install' &&
         (output.status !== 'running' || output.previewReady === true)
       ) {
-        evidence.push(id);
+        const kinds: AgentEvidenceKind[] = [];
+
+        if (
+          ['project_read_file', 'project_list_paths', 'project_search_content', 'project_find_related_files'].includes(
+            name,
+          )
+        ) {
+          kinds.push('inspect');
+        }
+
+        if (
+          [
+            'project_write_file',
+            'project_replace_lines',
+            'project_patch_file',
+            'project_delete_path',
+            'project_create_directory',
+          ].includes(name)
+        ) {
+          kinds.push('edit');
+        }
+
+        if (commandResult && purpose === 'run' && (output.previewReady === true || output.exitCode === 0)) {
+          kinds.push('run');
+        }
+
+        if (commandResult && purpose === 'test' && output.status === 'exited' && output.exitCode === 0) {
+          kinds.push('test');
+        }
+
+        if (output.previewReady === true) {
+          kinds.push('preview');
+        }
+
+        if (name === 'project_db_tables' || name === 'project_db_query') {
+          kinds.push('database');
+        }
+
+        evidenceRecords.push({ id, toolName: name, position, revision: lastEdit, kinds: [...new Set(kinds)] });
       }
     }
   }
@@ -272,7 +320,9 @@ export function getAgentLoopProgress(messages: AnyMessage[], enabled: boolean) {
     previewReady,
     tested,
     steps,
-    evidence,
+    evidence: evidenceRecords.map((record) => record.id),
+    evidenceRecords,
+    currentRevision: lastEdit,
     pendingProjectCalls,
   };
 }
@@ -346,10 +396,10 @@ export function getAgentLoopInstructions(progress: ReturnType<typeof getAgentLoo
               ? 'Run the smallest relevant check now with project_run_command and purpose="test". Prefer an existing project script that checks the changed source. Wait for exit code 0; repair failures before continuing.'
               : progress.plan?.requiresPreview && !progress.previewReady
                 ? 'Start or inspect the app preview now. Confirm it is running before completing.'
-                : 'Call agent_complete alone and report every recorded criterion by its exact ID. The server attaches evidence from successful project tool calls automatically; do not provide process IDs, command names, or guessed evidence IDs.';
+                : 'Call agent_complete alone and report every recorded criterion by its exact ID. Map each criterion only to relevant successful project tool-call IDs observed after the latest edit. Do not invent evidence IDs.';
 
-  return `Follow the recorded plan. Inspect any remaining relevant files, then use targeted patches. Run the app/program with purpose run; use an existing live server for follow-up UI edits. Run the smallest relevant available checks with purpose test and wait for exit code 0. If a check fails, inspect its output, patch the cause, and rerun the check. Any edit after a passing check requires fresh verification. Call agent_complete alone and report each planned criterion by its exact ID; the server attaches evidence from successful project tool calls automatically. A plan or started process alone is not completion. If no automated test script exists, use an available typecheck, lint, focused runtime assertion, or smoke check and explain its limits; do not invent passing tests. If work cannot proceed, report outcome blocked with a concrete reason.
+  return `Follow the recorded plan. Inspect any remaining relevant files, then use targeted patches. Run the app/program with purpose run; use an existing live server for follow-up UI edits. Run the smallest relevant available checks with purpose test and wait for exit code 0. If a check fails, inspect its output, patch the cause, and rerun the check. Any edit after a passing check requires fresh verification. Call agent_complete alone and report each planned criterion by its exact ID, mapping it only to relevant successful project tool-call IDs observed after the latest edit. A plan or started process alone is not completion. If no automated test script exists, use an available typecheck, lint, focused runtime assertion, or smoke check and explain its limits; do not invent passing tests. If work cannot proceed, report outcome blocked with a concrete reason.
 NEXT REQUIRED ACTION: ${nextAction}
 Do not send a prose response while this action is pending. Remaining task steps: ${MAX_AGENT_STEPS - progress.steps}. Confirmed: plan=${Boolean(progress.plan)}, edits=${progress.edited}, run=${progress.ran}, passing check after latest changes=${progress.tested}, preview=${progress.previewReady}.
-Recorded criteria: ${JSON.stringify(progress.plan?.criteria ?? [])}. Report each criterion by its exact ID; the server attaches successful project tool-call evidence automatically.`;
+Recorded criteria: ${JSON.stringify(progress.plan?.criteria ?? [])}. Report each criterion by its exact ID with relevant current evidence IDs only.`;
 }

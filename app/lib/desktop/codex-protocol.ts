@@ -1,3 +1,5 @@
+import { appendCodexPermissionArgs } from './codex-permission-policy';
+
 export function buildCodexExecArgs(input: {
   prompt?: string;
   model?: string;
@@ -26,14 +28,8 @@ export function buildCodexExecArgs(input: {
     }
   }
 
-  if (input.chatMode === 'discuss') {
-    args.push('-s', 'read-only', '-c', 'approval_policy=never');
-  } else if (input.fullAuto !== false) {
-    if (input.bypassSandbox) {
-      args.push('--dangerously-bypass-approvals-and-sandbox');
-    } else {
-      args.push('-s', 'workspace-write', '-c', 'approval_policy=never');
-    }
+  if (input.chatMode === 'discuss' || input.fullAuto !== false) {
+    appendCodexPermissionArgs(args, input.chatMode === 'discuss' ? 'discuss' : 'build');
   }
 
   if (input.useStdin || !input.prompt) {

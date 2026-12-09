@@ -1,4 +1,9 @@
 import { atom } from 'nanostores';
+import {
+  browserVerificationAllowsCompletion,
+  type BrowserVerificationState,
+} from '~/lib/orchestrator/browser-verification';
+import type { PreviewQualityReport } from '~/lib/orchestrator/preview-quality';
 import { formatStaticAuditForAutoHeal, runStaticCodeAudit } from '~/lib/quality/static-code-audit';
 import { upsertActivityEntry } from '~/lib/stores/activityTimeline';
 import {
@@ -86,10 +91,14 @@ export interface PreviewScreenshotArtifact {
 export interface UnifiedPostBuildAuditReport {
   passed: boolean;
   staticPassed: boolean;
+  browserState: BrowserVerificationState;
+
+  /** @deprecated Read-only compatibility for historical consumers. */
   browserPassed: boolean;
   diagnosticPrompt: string;
   summaryFa: string;
   screenshots?: PreviewScreenshotArtifact[];
+  quality?: PreviewQualityReport;
 }
 
 /**
@@ -132,6 +141,8 @@ export async function runUnifiedPostBuildAudit(input: {
   files: Record<string, string>;
   workspaceId?: string;
   previewPort?: number;
+  previewRequired?: boolean;
+  rtlExpected?: boolean;
 }): Promise<UnifiedPostBuildAuditReport> {
   const staticResult = runStaticCodeAudit(input.files);
   const diagnostics: string[] = [];
@@ -140,9 +151,12 @@ export async function runUnifiedPostBuildAudit(input: {
     diagnostics.push(formatStaticAuditForAutoHeal(staticResult));
   }
 
-  let browserPassed = true;
-  let browserSummary = '';
+  const previewRequired = input.previewRequired ?? true;
+
+  let browserState: BrowserVerificationState = previewRequired ? 'unavailable' : 'not-required';
+  let browserSummary = previewRequired ? 'ممیزی مرورگر در دسترس نبود.' : 'این تغییر به پیش‌نمایش مرورگر نیاز ندارد.';
   let capturedScreenshots: PreviewScreenshotArtifact[] | undefined;
+  let capturedQuality: PreviewQualityReport | undefined;
 
   if (input.workspaceId && input.previewPort) {
     try {
@@ -155,13 +169,16 @@ export async function runUnifiedPostBuildAudit(input: {
             workspaceId: input.workspaceId,
             port: input.previewPort,
             path: '/',
+            rtlExpected: input.rtlExpected ?? false,
           }),
         },
         { retries: 2 },
       );
 
-      if (resp.ok) {
-        const data = (await resp.json()) as {
+      if (!resp.ok) {
+        browserSummary = `ممیزی مرورگر با پاسخ HTTP ${resp.status} در دسترس نبود.`;
+      } else {
+        const data = (await resp.json().catch(() => null)) as {
           ok?: boolean;
           audit?: {
             passed: boolean;
@@ -171,12 +188,16 @@ export async function runUnifiedPostBuildAudit(input: {
             failedAssets?: string[];
             interactiveCheck?: { failedControls?: string[] };
             screenshots?: Array<{ viewport: 'desktop' | 'mobile'; label: string; dataUrl: string }>;
+            quality?: PreviewQualityReport;
           };
-        };
+        } | null;
 
-        if (data.ok && data.audit) {
-          browserPassed = data.audit.passed;
+        if (data?.ok && data.audit && typeof data.audit.passed === 'boolean') {
+          browserState = data.audit.passed ? 'passed' : 'failed';
           browserSummary = data.audit.summary;
+
+          const quality = data.audit.quality;
+          capturedQuality = quality;
 
           // Push real headless browser screenshots into the Lovable-style Details Timeline AND return for Vision Self-Heal
           if (Array.isArray(data.audit.screenshots) && data.audit.screenshots.length > 0) {
@@ -214,25 +235,40 @@ export async function runUnifiedPostBuildAudit(input: {
               parts.push(...data.audit.interactiveCheck.failedControls.map((e) => `- Dead UI control: ${e}`));
             }
 
+            if (quality && !quality.passed) {
+              for (const [dimension, result] of Object.entries(quality.dimensions)) {
+                parts.push(...result.findings.map((finding) => `- ${dimension}: ${finding}`));
+              }
+            }
+
             diagnostics.push(parts.join('\n'));
           }
+        } else {
+          browserSummary = 'پاسخ ممیزی مرورگر نامعتبر یا ناقص بود.';
         }
       }
-    } catch {
-      // Non-fatal if audit endpoint is unreachable in offline/unit contexts
+    } catch (error) {
+      browserSummary = `ممیزی مرورگر در دسترس نبود: ${error instanceof Error ? error.message : String(error)}`;
     }
   }
 
-  const passed = staticResult.passed && browserPassed;
+  const browserPassed = browserState === 'passed';
+  const passed = staticResult.passed && browserVerificationAllowsCompletion(browserState, previewRequired);
+
+  if (previewRequired && browserState === 'unavailable') {
+    diagnostics.push(`Browser Preview Audit Unavailable: ${browserSummary}`);
+  }
 
   return {
     passed,
     staticPassed: staticResult.passed,
+    browserState,
     browserPassed,
     diagnosticPrompt: diagnostics.join('\n\n'),
     summaryFa: passed
       ? browserSummary || 'کیفیت کد و پیش‌نمایش پروژه با موفقیت تأیید شد.'
       : browserSummary || 'ممیزی خودکار کیفیت مواردی برای اصلاح شناسایی کرد.',
     screenshots: capturedScreenshots,
+    quality: capturedQuality,
   };
 }

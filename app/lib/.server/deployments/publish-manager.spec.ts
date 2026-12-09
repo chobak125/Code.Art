@@ -42,12 +42,9 @@ describe('Wave 3: 1-Click Publish, Custom Domain & On-Demand SSL', () => {
       }),
     ).toBe('https://booking.mybrand.ir');
 
-    expect(
-      buildPublicDeployUrl({
-        slug: 'salon',
-        requestOrigin: 'http://localhost:5173',
-      }),
-    ).toBe('http://localhost:5173/app/salon/');
+    expect(() => buildPublicDeployUrl({ slug: 'salon', requestOrigin: 'http://localhost:5173' })).toThrow(
+      /CODEART_PUBLISH_DOMAIN/,
+    );
   });
 
   it('publishes static workspace files, authorizes subdomain for On-Demand TLS, and unpublishes cleanly', async () => {
@@ -60,7 +57,7 @@ describe('Wave 3: 1-Click Publish, Custom Domain & On-Demand SSL', () => {
     const env = {
       CODEART_PUBLISH_ROOT: publishRoot,
       CODEART_PUBLISH_DOMAIN: 'codeart.ir',
-      CODEART_WORKSPACES_ROOT: workspacesRoot,
+      CODEART_WORKSPACES_DIR: workspacesRoot,
     };
 
     const deployed = await publishWorkspaceApp({
@@ -126,5 +123,57 @@ describe('Wave 3: 1-Click Publish, Custom Domain & On-Demand SSL', () => {
     });
     expect(removed).toBe(true);
     expect(await checkDomainForOnDemandTls('rose-salon.codeart.ir', env)).toBe(false);
+  });
+
+  it('builds from an isolated snapshot, excludes secrets/source, and cleans the snapshot', async () => {
+    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'codeart-pub-isolation-'));
+    tempDirs.push(tmp);
+
+    const publishRoot = path.join(tmp, 'published');
+    const workspacesRoot = path.join(tmp, 'workspaces');
+    const workspace = path.join(workspacesRoot, 'owner-secure', 'ws-secure');
+    await fs.mkdir(path.join(workspace, 'src'), { recursive: true });
+    await fs.writeFile(path.join(workspace, 'package.json'), JSON.stringify({ scripts: { build: 'build' } }));
+    await fs.writeFile(path.join(workspace, '.env'), 'SECRET_CANARY=do-not-publish');
+    await fs.writeFile(path.join(workspace, 'src', 'private.ts'), 'export const secret = "source-canary";');
+
+    const seenSnapshots: string[] = [];
+
+    const executor = {
+      async run(snapshotDir: string, command: string[]) {
+        seenSnapshots.push(snapshotDir);
+        expect(snapshotDir).not.toBe(workspace);
+        await expect(fs.access(path.join(snapshotDir, '.env'))).rejects.toThrow();
+
+        if (command.includes('build')) {
+          await fs.mkdir(path.join(snapshotDir, 'dist'), { recursive: true });
+          await fs.writeFile(path.join(snapshotDir, 'dist', 'index.html'), '<html>safe</html>');
+          await fs.writeFile(path.join(snapshotDir, 'dist', 'server.pem'), 'SECRET_CANARY');
+          await fs.writeFile(path.join(snapshotDir, 'dist', 'app.js'), 'console.log("ok")');
+        }
+
+        return { exitCode: 0, log: 'ok' };
+      },
+    };
+
+    await publishWorkspaceApp({
+      ownerKey: 'owner-secure',
+      workspaceId: 'ws-secure',
+      requestedSlug: 'secure-app',
+      env: {
+        CODEART_PUBLISH_ROOT: publishRoot,
+        CODEART_PUBLISH_DOMAIN: 'apps.test',
+        CODEART_WORKSPACES_DIR: workspacesRoot,
+      },
+      buildExecutor: executor,
+    });
+
+    expect(await fs.readFile(path.join(publishRoot, 'secure-app', 'index.html'), 'utf8')).toContain('safe');
+    await expect(fs.access(path.join(publishRoot, 'secure-app', 'server.pem'))).rejects.toThrow();
+    await expect(fs.access(path.join(publishRoot, 'secure-app', 'src', 'private.ts'))).rejects.toThrow();
+
+    for (const snapshot of seenSnapshots) {
+      await expect(fs.access(snapshot)).rejects.toThrow();
+    }
   });
 });

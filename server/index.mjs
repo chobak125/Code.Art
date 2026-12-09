@@ -94,6 +94,7 @@ export function applySecurityHeaders(req, res) {
   if (!pathname.startsWith('/preview/')) {
     res.setHeader('X-Frame-Options', 'SAMEORIGIN');
   }
+
 }
 
 export function handleDesktopCors(req, res) {

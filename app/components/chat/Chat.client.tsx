@@ -17,6 +17,7 @@ import type { ElementInfo } from '~/components/workbench/Inspector';
 import { API_KEYS_UPDATED_EVENT, type ApiKeysUpdatedDetail } from '~/lib/api/apiKeys';
 import { removeSecureCookie, setSecureCookie } from '~/lib/api/secure-cookies';
 import { getChatRequestFiles } from '~/lib/common/chatRequestFiles';
+import { buildPlanWorkspaceContext, buildProjectContextMetadata } from '~/lib/common/project-context';
 import { STARTER_BUILD_FLAG } from '~/lib/common/starterBuild';
 import {
   CODEX_CLI_PROVIDER,
@@ -322,6 +323,9 @@ export const ChatImpl = memo(
           files: fileTextMap,
           workspaceId: getIsolatedWorkspaceId(),
           previewPort,
+          rtlExpected: Object.values(fileTextMap).some(
+            (content) => /[\u0600-\u06ff]/.test(content) && /(?:dir=["']rtl["']|direction\s*:\s*rtl)/i.test(content),
+          ),
         });
 
         if (audit.passed) {
@@ -410,6 +414,7 @@ export const ChatImpl = memo(
       apiKeys,
       promptId,
       projectId: activeChatId || 'default',
+      workspaceId: getIsolatedWorkspaceId(),
       contextOptimization: contextOptimizationEnabled,
       chatMode: chatMode === 'build' ? 'build' : 'discuss',
       agentMode,
@@ -443,13 +448,12 @@ export const ChatImpl = memo(
           // Read the latest project files on send without subscribing the chat UI to file updates.
           body: () => {
             const settings = requestSettingsRef.current;
+            const workspaceFiles = workbenchStore.files.get();
 
             return {
               ...settings,
-              files: getChatRequestFiles(
-                workbenchStore.files.get(),
-                settings.chatMode === 'build' && settings.agentMode,
-              ),
+              files: getChatRequestFiles(workspaceFiles, settings.chatMode === 'build' && settings.agentMode),
+              projectContext: buildProjectContextMetadata(workspaceFiles),
               rulesSkills: rulesSkillsStore.get().items,
             };
           },
@@ -1111,6 +1115,8 @@ export const ChatImpl = memo(
         let planError: string | null = null;
 
         try {
+          const workspaceFiles = workbenchStore.files.get();
+
           const resp = await fetchWithRetry(
             '/api/plan',
             {
@@ -1128,6 +1134,9 @@ export const ChatImpl = memo(
                 conversationSummary: conversationSummary || undefined,
                 webSearchEnabled: mcpSettings.webSearchEnabled,
                 currentPlan: currentPlanForRevision,
+                workspaceId: getIsolatedWorkspaceId(),
+                projectContext: buildProjectContextMetadata(workspaceFiles),
+                workspaceContext: buildPlanWorkspaceContext(workspaceFiles, messageContent),
               }),
             },
             { retries: 0 },

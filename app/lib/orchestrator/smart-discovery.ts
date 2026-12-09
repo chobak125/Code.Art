@@ -52,6 +52,10 @@ export function shouldAskDiscoveryQuestions(prompt: string, mode: 'build' | 'pla
     return false;
   }
 
+  if (/^(?:باشه|اوکی|ادامه بده|تأیید|تایید|yes|ok|okay|continue)[.!\s]*$/iu.test(clean)) {
+    return false;
+  }
+
   if (clean.startsWith('[APPROVED') || clean.startsWith('[CODEART SILENT AUTO-HEAL')) {
     return false;
   }

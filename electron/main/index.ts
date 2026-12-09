@@ -15,6 +15,7 @@ import {
   loginCodexCliWithBrowser,
   logoutCodexCli,
   readLocalWorkspaceSnapshot,
+  replayDesktopCodexRun,
   resolveSafeLocalPath,
   spawnCodexExec,
 } from './utils/codex-bridge';
@@ -219,6 +220,7 @@ function registerDesktopIpcHandlers(getMainWindow: () => BrowserWindow | null) {
         fullAuto: payload.fullAuto,
         chatMode: payload.chatMode,
         imagePaths: savedImagePaths.length > 0 ? savedImagePaths : undefined,
+        journalDir: path.join(app.getPath('userData'), 'execution-runs'),
         onEvent: (evt) => {
           const win = getMainWindow();
 
@@ -234,6 +236,14 @@ function registerDesktopIpcHandlers(getMainWindow: () => BrowserWindow | null) {
 
   ipcMain.handle('codeart:codex:abort', (_event, requestId: string) => {
     return abortCodexExec(requestId);
+  });
+
+  ipcMain.handle('codeart:codex:replay', (_event, payload: { runId: string; afterSequence?: number }) => {
+    return replayDesktopCodexRun(
+      path.join(app.getPath('userData'), 'execution-runs'),
+      payload.runId,
+      payload.afterSequence ?? 0,
+    );
   });
 
   ipcMain.handle(

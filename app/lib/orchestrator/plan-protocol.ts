@@ -15,6 +15,7 @@ export function buildPlanGenerationPrompt(input: {
   userPrompt: string;
   conversationSummary?: string;
   webResearchContext?: string;
+  workspaceContext?: string;
 }): string {
   return [
     'You are CodeArt Principal Product & Software Architect operating in **Adaptive Plan Mode** (Lovable / Cursor Plan Mode standard).',
@@ -31,20 +32,31 @@ export function buildPlanGenerationPrompt(input: {
     '- Be concrete, domain-specific, and actionable — name real entities, flows, components, and trade-offs instead of generic filler.',
     '- Start with a clear `# <عنوان دقیق>` heading and organize the rest using whatever `##` headings, tables, or checklists best serve THIS exact request.',
     '- Output ONLY the final Markdown plan document (no meta-commentary like "در حال بررسی هستم...").',
+    input.workspaceContext
+      ? '- This is an existing project. Ground every proposed change in the supplied read-only workspace context, cite real relevant paths, preserve unaffected behavior, and do not invent files or contracts that were not observed.'
+      : '',
     input.webResearchContext ? `\n<verified_web_research>\n${input.webResearchContext}\n</verified_web_research>` : '',
     input.conversationSummary ? `\n<prior_conversation>\n${input.conversationSummary}\n</prior_conversation>` : '',
+    input.workspaceContext || '',
     `\n<user_request>\n${input.userPrompt.trim()}\n</user_request>`,
   ]
     .filter(Boolean)
     .join('\n');
 }
 
-export function buildPlanRevisionPrompt(input: { currentPlan: StructuredPlan; revisionFeedback: string }): string {
+export function buildPlanRevisionPrompt(input: {
+  currentPlan: StructuredPlan;
+  revisionFeedback: string;
+  workspaceContext?: string;
+}): string {
   return [
     'You are CodeArt Principal Product & Software Architect revising an existing implementation plan based on user feedback.',
     'Update and refine the Markdown plan below to incorporate EVERY change, addition, or removal requested by the user while keeping all unaffected sections clean and consistent.',
     'Speak naturally as **CodeArt** in the user’s language and keep **سرور ابری CodeArt (PostgreSQL + Node.js/TypeScript)** as the default infrastructure whenever backend/database is used.',
     'Output ONLY the complete updated Markdown plan document (no meta-commentary).',
+    input.workspaceContext
+      ? 'Ground the revision in the supplied read-only workspace context, cite real paths, and preserve every unaffected requirement and project contract.'
+      : '',
     '',
     '<current_plan>',
     input.currentPlan.markdown,
@@ -53,6 +65,7 @@ export function buildPlanRevisionPrompt(input: { currentPlan: StructuredPlan; re
     '<user_revision_feedback>',
     input.revisionFeedback.trim(),
     '</user_revision_feedback>',
+    input.workspaceContext || '',
   ].join('\n');
 }
 

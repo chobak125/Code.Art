@@ -139,7 +139,9 @@ describe('runtime-gateway preview routing and COEP headers', () => {
     expect(htmlRes.headers.get('cross-origin-embedder-policy')).toBe('credentialless');
     expect(htmlRes.headers.get('cross-origin-resource-policy')).toBe('cross-origin');
     expect(htmlRes.headers.get('x-frame-options')).toBeNull();
-    expect(htmlRes.headers.get('content-security-policy')).toBe("default-src 'self';");
+    expect(htmlRes.headers.get('content-security-policy')).toContain("object-src 'none'");
+    expect(htmlRes.headers.get('content-security-policy')).toContain("base-uri 'self'");
+    expect(htmlRes.headers.get('content-security-policy')).not.toContain('frame-ancestors');
 
     const html = await htmlRes.text();
     expect(html).toContain('<base href="/preview/ws-1/5173/">');

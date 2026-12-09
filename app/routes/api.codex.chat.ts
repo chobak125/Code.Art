@@ -9,15 +9,19 @@ import {
 } from '~/lib/.server/codex/server-codex';
 import type { RuntimeEnv } from '~/lib/.server/db/client';
 import { parseNanoClassifierVerdict, routeTaskHybrid } from '~/lib/.server/llm/hybrid-model-router';
+import { loadExecutionRun } from '~/lib/.server/orchestration/run-journal';
 import { listRulesAndSkills } from '~/lib/.server/rules-skills/store';
 import { resolveWorkspaceOwner } from '~/lib/.server/runtime/workspace-auth';
 import { getWorkspaceHostDir } from '~/lib/.server/runtime/workspace-paths';
 import { buildCodexOrchestratedPrompt } from '~/lib/desktop/codex-protocol';
 import { AUTO_MODEL_ID } from '~/lib/modules/llm/model-router';
+import { replayExecutionEvents } from '~/lib/orchestrator/execution-product-contract';
 import { resolveUnifiedStarterFiles } from '~/lib/orchestrator/unified-build-pipeline';
 import { compileRulesAndSkillsPrompt, type RuleSkillItem } from '~/lib/rules-skills/types';
 
 const codexChatSchema = z.object({
+  runId: z.string().trim().min(8).max(160).optional(),
+  afterSequence: z.number().int().min(0).optional().default(0),
   prompt: z.string().trim().min(1).max(200_000),
   model: z.string().trim().max(120).optional().default('codex-auto'),
   workspaceId: z.string().trim().min(1).max(80).optional().default('default'),
@@ -93,6 +97,33 @@ export async function action({ request, context }: ActionFunctionArgs) {
       { error: true, message: error instanceof Error ? error.message : 'خطا در خواندن درخواست' },
       { status: 400 },
     );
+  }
+
+  if (parsedBody.runId) {
+    const existingRun = await loadExecutionRun(owner.ownerKey, parsedBody.runId, env);
+
+    if (existingRun) {
+      const encoder = new TextEncoder();
+
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (const event of replayExecutionEvents(existingRun, parsedBody.afterSequence)) {
+            controller.enqueue(
+              encoder.encode(`${JSON.stringify({ type: 'contract', runId: parsedBody.runId, event })}\n`),
+            );
+          }
+          controller.close();
+        },
+      });
+
+      return new Response(stream, {
+        headers: {
+          'Content-Type': 'application/x-ndjson; charset=utf-8',
+          'Cache-Control': 'no-cache, no-transform',
+          'X-CodeArt-Run-Id': parsedBody.runId,
+        },
+      });
+    }
   }
 
   const rulesProjectId = parsedBody.projectId?.trim() || parsedBody.workspaceId || 'default';
@@ -188,6 +219,8 @@ export async function action({ request, context }: ActionFunctionArgs) {
     images: parsedBody.images,
     env,
     signal: request.signal,
+    runId: parsedBody.runId,
+    afterSequence: parsedBody.afterSequence,
   });
 
   return new Response(stream, {

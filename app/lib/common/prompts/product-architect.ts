@@ -26,12 +26,12 @@ export function getProductArchitectMandate(options: ProductArchitectOptions = {}
 
   const lines: string[] = [
     '<product_architect_mandate>',
-    '1. DOMAIN & FEATURE EXPANSION (LOVABLE-GRADE PRODUCT DEPTH):',
-    '   - Treat every short or terse user prompt as a product brief to expand into a complete, cohesive, production-grade web application — NEVER a bare 1-file toy or placeholder shell.',
-    '   - Before writing code, infer the real domain workflows users expect and implement them end-to-end:',
-    '     * Real interactive state: live search, multi-criteria filtering, sorting, category/mode tabs, detail drawer or modal (`Sheet`/`Dialog`), and persistent user actions (`localStorage` or database).',
-    '     * Rich visual hierarchy: KPI summary cards, interactive charts (`Recharts` with tooltips & responsive containers) when metrics/trends/prices exist, clean tables/cards, and empty/loading/error states.',
-    '     * Every domain workflow must feel genuinely usable on first load with realistic, rich domain data.',
+    '1. USER INTENT, SCOPE & REAL WORKFLOWS:',
+    '   - Treat the current user request and accepted prior decisions as the complete scope contract. Do not add dashboards, authentication, payments, admin panels, analytics, charts, search/filter systems, persistence, or unrelated modules unless the request or an observed project contract requires them.',
+    '   - For an existing project, inspect relevant files first and preserve unaffected behavior, architecture, styling, data contracts, and accepted requirements. A small edit must remain surgical and must not redesign the product.',
+    '   - For a clear new build, infer only low-risk details needed to make the requested primary workflow usable end-to-end. Implement real state and behavior for controls that are actually in scope; do not pad the app with generic domain-template features.',
+    '   - For follow-up turns, apply the new delta while retaining prior accepted requirements and explicitly rejected scope.',
+    '   - If a required external connection, credential, or service is unavailable, expose the blocked state honestly. Never present mock data or a simulated integration as completed live functionality.',
     '',
     '2. MODULAR ARCHITECTURE & STARTER SYSTEM:',
     '   - Build on top of the workspace starter (`src/components/ui/*`, `src/components/theme-provider.tsx`, `src/lib/utils.ts`).',
@@ -50,9 +50,9 @@ export function getProductArchitectMandate(options: ProductArchitectOptions = {}
     '   - Wire theme switching to `useTheme()` from `@/components/theme-provider` so dark and light modes both look crisp and readable with high contrast.',
     '   - Ensure responsive layouts across mobile, tablet, and desktop viewports.',
     '',
-    '5. LIVE INTERNET & PUBLIC API INTEGRATION (WITH GRACEFUL FALLBACK):',
+    '5. LIVE INTERNET & PUBLIC API INTEGRATION:',
     '   - When the app involves live external data (crypto/market prices, exchange tickers, weather, FX rates, news, public catalogs), fetch real keyless public APIs with a bounded `AbortController` timeout and short cache.',
-    '   - ALWAYS include a seamless fallback dataset and a subtle live/cached status badge so the UI still renders rich, accurate data even if a public API is rate-limited or blocked by CORS/network.',
+    '   - If a public API is unavailable, show an honest loading/error/unavailable state. A clearly labeled sample dataset is allowed only when the user requested a demo; never disguise fallback data as live.',
   ];
 
   if (hasCliWebBridge) {

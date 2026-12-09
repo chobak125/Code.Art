@@ -1,8 +1,8 @@
-import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import dns from 'node:dns/promises';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import { DockerPublishBuildExecutor, type PublishBuildExecutor } from './publish-executor';
 import { ensureDatabaseReady, isDatabaseConfigured, resolveEnvVar, type RuntimeEnv } from '~/lib/.server/db/client';
 import { getWorkspaceHostDir } from '~/lib/.server/runtime/workspace-paths';
 
@@ -99,9 +99,7 @@ export function buildPublicDeployUrl(input: {
     return `https://${input.slug}.${input.publishBaseDomain}`;
   }
 
-  const origin = (input.requestOrigin || 'http://localhost:5173').replace(/\/+$/, '');
-
-  return `${origin}/app/${encodeURIComponent(input.slug)}/`;
+  throw new Error('CODEART_PUBLISH_DOMAIN is required to keep published applications on an isolated origin.');
 }
 
 function getRegistryPath(env?: RuntimeEnv): string {
@@ -142,62 +140,47 @@ async function writeFileRegistry(records: Record<string, PublishedDeploymentReco
   await fs.writeFile(getDomainsMapPath(env), JSON.stringify(domainsMap, null, 2), 'utf8');
 }
 
-async function runBuildCommand(
-  cwd: string,
-  command: string,
-  timeoutMs = 120_000,
-): Promise<{ exitCode: number; log: string }> {
-  return new Promise((resolve) => {
-    const child = spawn(command, {
-      cwd,
-      shell: true,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      windowsHide: true,
-      env: { ...process.env, CI: 'true' },
-    });
+const SOURCE_EXCLUDED_DIRS = new Set(['node_modules', '.git', '.codeart', 'dist', 'build', 'out']);
 
-    let out = '';
+const PUBLISHABLE_STATIC_EXTENSIONS = new Set([
+  '.html',
+  '.js',
+  '.mjs',
+  '.css',
+  '.json',
+  '.svg',
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.webp',
+  '.gif',
+  '.ico',
+  '.woff',
+  '.woff2',
+  '.ttf',
+  '.txt',
+  '.map',
+  '.webmanifest',
+  '.xml',
+  '.wasm',
+]);
 
-    const append = (chunk: Buffer | string) => {
-      out += chunk.toString();
-
-      if (out.length > 24_000) {
-        out = out.slice(-24_000);
-      }
-    };
-
-    child.stdout?.on('data', append);
-    child.stderr?.on('data', append);
-
-    const timer = setTimeout(() => {
-      try {
-        child.kill('SIGTERM');
-      } catch {
-        /* ignore */
-      }
-
-      resolve({ exitCode: 124, log: `${out}\n[Timeout after ${Math.round(timeoutMs / 1000)}s]` });
-    }, timeoutMs);
-
-    child.on('close', (code) => {
-      clearTimeout(timer);
-      resolve({ exitCode: code ?? 1, log: out });
-    });
-
-    child.on('error', (err) => {
-      clearTimeout(timer);
-      resolve({ exitCode: 1, log: `${out}\n${err.message}` });
-    });
-  });
-}
-
-async function copyDirectoryRecursive(src: string, dest: string): Promise<void> {
+async function copyDirectoryRecursive(
+  src: string,
+  dest: string,
+  options?: { sourceSnapshot?: boolean },
+): Promise<void> {
   await fs.mkdir(dest, { recursive: true });
 
   const entries = await fs.readdir(src, { withFileTypes: true });
 
   for (const entry of entries) {
-    if (entry.name === 'node_modules' || entry.name === '.git' || entry.name === '.codeart') {
+    if (
+      (options?.sourceSnapshot &&
+        (SOURCE_EXCLUDED_DIRS.has(entry.name) || entry.name === '.env' || entry.name.startsWith('.env.'))) ||
+      (!options?.sourceSnapshot &&
+        (entry.name === 'node_modules' || entry.name === '.git' || entry.name === '.codeart'))
+    ) {
       continue;
     }
 
@@ -205,8 +188,29 @@ async function copyDirectoryRecursive(src: string, dest: string): Promise<void> 
     const destPath = path.join(dest, entry.name);
 
     if (entry.isDirectory()) {
-      await copyDirectoryRecursive(srcPath, destPath);
+      await copyDirectoryRecursive(srcPath, destPath, options);
     } else if (entry.isFile()) {
+      await fs.copyFile(srcPath, destPath);
+    }
+  }
+}
+
+async function copyValidatedStaticArtifacts(src: string, dest: string): Promise<void> {
+  await fs.mkdir(dest, { recursive: true });
+
+  const entries = await fs.readdir(src, { withFileTypes: true });
+
+  for (const entry of entries) {
+    if (entry.isSymbolicLink() || entry.name === '.env' || entry.name.startsWith('.env.')) {
+      continue;
+    }
+
+    const srcPath = path.join(src, entry.name);
+    const destPath = path.join(dest, entry.name);
+
+    if (entry.isDirectory()) {
+      await copyValidatedStaticArtifacts(srcPath, destPath);
+    } else if (entry.isFile() && PUBLISHABLE_STATIC_EXTENSIONS.has(path.extname(entry.name).toLowerCase())) {
       await fs.copyFile(srcPath, destPath);
     }
   }
@@ -338,6 +342,7 @@ export async function publishWorkspaceApp(input: {
   filesSnapshot?: Array<{ relativePath: string; content: string }>;
   requestOrigin?: string;
   env?: RuntimeEnv;
+  buildExecutor?: PublishBuildExecutor;
 }): Promise<PublishedDeploymentRecord> {
   const existing = await getWorkspaceDeployment({
     ownerKey: input.ownerKey,
@@ -372,20 +377,23 @@ export async function publishWorkspaceApp(input: {
   const workspaceDir = getWorkspaceHostDir(input.ownerKey, input.workspaceId, input.env);
   await fs.mkdir(workspaceDir, { recursive: true });
 
-  // Sync client files snapshot if provided (ensures WebContainer projects publish seamlessly too!)
-  if (Array.isArray(input.filesSnapshot) && input.filesSnapshot.length > 0) {
-    const resolvedRoot = path.resolve(workspaceDir);
+  const publishRoot = getPublishRootDir(input.env);
+  const buildRoot = path.join(publishRoot, '_builds');
+  const snapshotDir = path.join(buildRoot, `${slug}-${randomUUID()}`);
+  await fs.mkdir(buildRoot, { recursive: true });
+  await copyDirectoryRecursive(workspaceDir, snapshotDir, { sourceSnapshot: true });
 
+  if (Array.isArray(input.filesSnapshot)) {
     for (const file of input.filesSnapshot) {
       const cleanRel = file.relativePath.replace(/\\/g, '/').replace(/^\/+/, '');
 
-      if (!cleanRel || cleanRel.includes('..') || cleanRel.startsWith('node_modules/')) {
+      if (!cleanRel || cleanRel.includes('..') || cleanRel.startsWith('node_modules/') || cleanRel.startsWith('.env')) {
         continue;
       }
 
-      const full = path.resolve(resolvedRoot, cleanRel);
+      const full = path.resolve(snapshotDir, cleanRel);
 
-      if (!full.startsWith(resolvedRoot + path.sep)) {
+      if (!full.startsWith(path.resolve(snapshotDir) + path.sep)) {
         continue;
       }
 
@@ -395,99 +403,128 @@ export async function publishWorkspaceApp(input: {
   }
 
   let buildLog = '';
-  let sourceOutputDir = workspaceDir;
+  let sourceOutputDir = snapshotDir;
 
-  const pkgPath = path.join(workspaceDir, 'package.json');
+  const pkgPath = path.join(snapshotDir, 'package.json');
 
-  if (await pathExists(pkgPath)) {
-    const pkgRaw = await fs.readFile(pkgPath, 'utf8').catch(() => '{}');
-    const pkg = JSON.parse(pkgRaw) as { scripts?: Record<string, string> };
+  try {
+    if (await pathExists(pkgPath)) {
+      const pkgRaw = await fs.readFile(pkgPath, 'utf8').catch(() => '{}');
+      const pkg = JSON.parse(pkgRaw) as { scripts?: Record<string, string> };
+      const executor = input.buildExecutor || new DockerPublishBuildExecutor();
 
-    if (!(await pathExists(path.join(workspaceDir, 'node_modules')))) {
-      const installRes = await runBuildCommand(workspaceDir, 'npm install --no-audit --no-fund', 120_000);
-      buildLog += `$ npm install\n${installRes.log}\n`;
+      const configuredTimeout = Number(
+        input.env?.CODEART_PUBLISH_BUILD_TIMEOUT_MS || process.env.CODEART_PUBLISH_BUILD_TIMEOUT_MS,
+      );
+
+      const buildTimeoutMs = Number.isFinite(configuredTimeout)
+        ? Math.min(10 * 60_000, Math.max(1_000, configuredTimeout))
+        : 120_000;
+
+      const installCommand = (await pathExists(path.join(snapshotDir, 'package-lock.json')))
+        ? ['npm', 'ci', '--no-audit', '--no-fund']
+        : ['npm', 'install', '--no-audit', '--no-fund'];
+
+      const installRes = await executor.run(snapshotDir, installCommand, buildTimeoutMs, input.env);
+      buildLog += `$ ${installCommand.join(' ')}\n${installRes.log}\n`;
 
       if (installRes.exitCode !== 0) {
         throw new Error(`نصب وابستگی‌ها ناموفق بود:\n${installRes.log.slice(-800)}`);
       }
-    }
 
-    if (pkg.scripts?.build) {
-      const buildRes = await runBuildCommand(workspaceDir, 'npm run build', 120_000);
-      buildLog += `$ npm run build\n${buildRes.log}\n`;
+      if (pkg.scripts?.build) {
+        const buildRes = await executor.run(snapshotDir, ['npm', 'run', 'build'], buildTimeoutMs, input.env);
+        buildLog += `$ npm run build\n${buildRes.log}\n`;
 
-      if (buildRes.exitCode !== 0) {
-        throw new Error(`بیلد پروژه برای انتشار ناموفق بود:\n${buildRes.log.slice(-1000)}`);
+        if (buildRes.exitCode !== 0) {
+          throw new Error(`بیلد پروژه برای انتشار ناموفق بود:\n${buildRes.log.slice(-1000)}`);
+        }
+      }
+
+      const candidates = [
+        path.join(snapshotDir, 'dist'),
+        path.join(snapshotDir, 'build', 'client'),
+        path.join(snapshotDir, 'build'),
+        path.join(snapshotDir, 'out'),
+      ];
+
+      for (const candidate of candidates) {
+        if (await pathExists(path.join(candidate, 'index.html'))) {
+          sourceOutputDir = candidate;
+          break;
+        }
+      }
+
+      if (sourceOutputDir === snapshotDir) {
+        throw new Error('بیلد پروژه خروجی استاتیک پشتیبانی‌شده شامل index.html تولید نکرد.');
       }
     }
 
-    const candidates = [
-      path.join(workspaceDir, 'dist'),
-      path.join(workspaceDir, 'build', 'client'),
-      path.join(workspaceDir, 'build'),
-      path.join(workspaceDir, 'out'),
-    ];
+    const targetDir = path.join(publishRoot, slug);
+    const prevBackupDir = `${targetDir}.prev`;
+    const stagingDir = `${targetDir}.staging-${Date.now()}`;
 
-    for (const candidate of candidates) {
-      if (await pathExists(path.join(candidate, 'index.html'))) {
-        sourceOutputDir = candidate;
-        break;
-      }
+    await fs.mkdir(publishRoot, { recursive: true });
+    await copyValidatedStaticArtifacts(sourceOutputDir, stagingDir);
+
+    if (!(await pathExists(path.join(stagingDir, 'index.html')))) {
+      await fs.rm(stagingDir, { recursive: true, force: true }).catch(() => undefined);
+      throw new Error('خروجی انتشار باید شامل index.html معتبر باشد.');
     }
-  }
 
-  const publishRoot = getPublishRootDir(input.env);
-  const targetDir = path.join(publishRoot, slug);
-  const prevBackupDir = `${targetDir}.prev`;
-  const stagingDir = `${targetDir}.staging-${Date.now()}`;
+    // Preserve previous live release in `.prev` for safe rollback before atomic swap
+    if (await pathExists(targetDir)) {
+      await safeReplaceDir(targetDir, prevBackupDir).catch(() => undefined);
+    }
 
-  await fs.mkdir(publishRoot, { recursive: true });
-  await copyDirectoryRecursive(sourceOutputDir, stagingDir);
+    try {
+      await safeReplaceDir(stagingDir, targetDir);
+    } catch (error) {
+      if (await pathExists(prevBackupDir)) {
+        await safeReplaceDir(prevBackupDir, targetDir).catch(() => undefined);
+      }
 
-  // Preserve previous live release in `.prev` for safe rollback before atomic swap
-  if (await pathExists(targetDir)) {
-    await safeReplaceDir(targetDir, prevBackupDir).catch(() => undefined);
-  }
+      await fs.rm(stagingDir, { recursive: true, force: true }).catch(() => undefined);
+      throw error;
+    }
 
-  await safeReplaceDir(stagingDir, targetDir);
+    const nowIso = new Date().toISOString();
+    const nextVersion = (existing?.version ?? 0) + 1;
+    const publishBaseDomain = getPublishBaseDomain(input.env);
 
-  const nowIso = new Date().toISOString();
-  const nextVersion = (existing?.version ?? 0) + 1;
-  const publishBaseDomain = getPublishBaseDomain(input.env);
-
-  const record: PublishedDeploymentRecord = {
-    id: existing?.id || randomUUID(),
-    ownerKey: input.ownerKey,
-    userId: input.userId ?? existing?.userId ?? null,
-    workspaceId: input.workspaceId,
-    slug,
-    customDomain: existing?.customDomain ?? null,
-    domainVerificationToken: existing?.domainVerificationToken ?? null,
-    domainStatus: existing?.domainStatus ?? 'none',
-    deployMode: 'static',
-    buildDir: targetDir,
-    status: 'live',
-    version: nextVersion,
-    lastBuildLog: buildLog.trim() || 'انتشار فایل‌های استاتیک با موفقیت انجام شد.',
-    publicUrl: buildPublicDeployUrl({
+    const record: PublishedDeploymentRecord = {
+      id: existing?.id || randomUUID(),
+      ownerKey: input.ownerKey,
+      userId: input.userId ?? existing?.userId ?? null,
+      workspaceId: input.workspaceId,
       slug,
-      customDomain: existing?.customDomain,
-      domainStatus: existing?.domainStatus,
-      requestOrigin: input.requestOrigin,
-      publishBaseDomain,
-    }),
-    publishedAt: nowIso,
-    updatedAt: nowIso,
-  };
+      customDomain: existing?.customDomain ?? null,
+      domainVerificationToken: existing?.domainVerificationToken ?? null,
+      domainStatus: existing?.domainStatus ?? 'none',
+      deployMode: 'static',
+      buildDir: targetDir,
+      status: 'live',
+      version: nextVersion,
+      lastBuildLog: buildLog.trim() || 'انتشار فایل‌های استاتیک با موفقیت انجام شد.',
+      publicUrl: buildPublicDeployUrl({
+        slug,
+        customDomain: existing?.customDomain,
+        domainStatus: existing?.domainStatus,
+        requestOrigin: input.requestOrigin,
+        publishBaseDomain,
+      }),
+      publishedAt: nowIso,
+      updatedAt: nowIso,
+    };
 
-  const registry = await readFileRegistry(input.env);
-  registry[slug] = record;
-  await writeFileRegistry(registry, input.env);
+    const registry = await readFileRegistry(input.env);
+    registry[slug] = record;
+    await writeFileRegistry(registry, input.env);
 
-  if (isDatabaseConfigured(input.env)) {
-    const db = await ensureDatabaseReady(input.env);
-    await db.query(
-      `INSERT INTO published_deployments (
+    if (isDatabaseConfigured(input.env)) {
+      const db = await ensureDatabaseReady(input.env);
+      await db.query(
+        `INSERT INTO published_deployments (
          id, owner_key, user_id, workspace_id, slug, custom_domain, domain_verification_token,
          domain_status, deploy_mode, build_dir, status, version, last_build_log, published_at, updated_at
        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,NOW(),NOW())
@@ -499,25 +536,28 @@ export async function publishWorkspaceApp(input: {
          last_build_log = EXCLUDED.last_build_log,
          published_at = NOW(),
          updated_at = NOW()`,
-      [
-        record.id,
-        record.ownerKey,
-        record.userId,
-        record.workspaceId,
-        record.slug,
-        record.customDomain,
-        record.domainVerificationToken,
-        record.domainStatus,
-        record.deployMode,
-        record.buildDir,
-        record.status,
-        record.version,
-        record.lastBuildLog,
-      ],
-    );
-  }
+        [
+          record.id,
+          record.ownerKey,
+          record.userId,
+          record.workspaceId,
+          record.slug,
+          record.customDomain,
+          record.domainVerificationToken,
+          record.domainStatus,
+          record.deployMode,
+          record.buildDir,
+          record.status,
+          record.version,
+          record.lastBuildLog,
+        ],
+      );
+    }
 
-  return record;
+    return record;
+  } finally {
+    await fs.rm(snapshotDir, { recursive: true, force: true }).catch(() => undefined);
+  }
 }
 
 export async function attachAndVerifyCustomDomain(input: {

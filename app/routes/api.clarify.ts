@@ -33,7 +33,7 @@ const NO_CLARIFICATION: DiscoveryPlan = {
   questions: [],
 };
 
-function parseDynamicDiscoveryJson(raw: string): DiscoveryPlan | null {
+export function parseDynamicDiscoveryJson(raw: string): DiscoveryPlan | null {
   const match = raw.match(/\{[\s\S]*\}/);
 
   if (!match) {
@@ -53,7 +53,7 @@ function parseDynamicDiscoveryJson(raw: string): DiscoveryPlan | null {
 
     const questions: DiscoveryQuestion[] = parsed.questions
       .filter((q) => q && typeof q.question === 'string' && Array.isArray(q.options) && q.options.length >= 2)
-      .slice(0, 4)
+      .slice(0, 1)
       .map((q, idx) => ({
         id: String(q.id || `q-${idx + 1}`),
         category:
@@ -114,7 +114,7 @@ function parseDynamicDiscoveryJson(raw: string): DiscoveryPlan | null {
   }
 }
 
-function buildClarifyLlmPrompt(userPrompt: string, conversationSummary?: string): string {
+export function buildClarifyLlmPrompt(userPrompt: string, conversationSummary?: string): string {
   return [
     'You are CodeArt Senior Product & Design Architect (operating like Lovable Plan Mode).',
     'Carefully analyze the user request (and any prior conversation context below) and decide whether there are genuine ambiguities or high-impact product, visual design, or architecture decisions that should be clarified before planning or building.',
@@ -123,8 +123,8 @@ function buildClarifyLlmPrompt(userPrompt: string, conversationSummary?: string)
     '- READ `<prior_conversation>` CAREFULLY FIRST! NEVER ask about anything already stated, researched, or decided in the prior conversation (for example, never ask "what kind of system is this?" if the prior conversation already established it is a salon booking system!).',
     '- If the prior conversation + current request already give enough clarity to produce a great plan/build, return `{ "needsClarification": false, "understanding": "", "questions": [] }`.',
     '- NEVER ask obvious questions about the app language or target country/region! Infer it automatically from the prompt language (if the prompt is in Persian, assume Persian UI / Jalali / Toman / Iran market by default unless the user mentions another market; if English, assume English).',
-    '- If clarification IS valuable, generate 2 to 4 sharp, non-obvious questions tailored 100% specifically to THIS exact product (workflows, business rules, visual direction, data/integrations).',
-    '- INCLUDE a visual design & palette question (`category: "design"`) where each option is an object `{ "label": "نام سبک بصری", "description": "حس و چیدمان پیشنهادی", "swatches": ["#bgHex", "#primaryHex", "#accentHex"] }` with 3 real harmonious hex colors so the user sees actual color palettes!',
+    '- Ask ONLY when one unresolved decision would materially change the requested product, workflow, data model, integration boundary, or irreversible architecture. Harmless visual or technical choices must be inferred using safe defaults.',
+    '- If clarification is required, generate exactly ONE short, focused question for the highest-impact unresolved decision. Never ask a generic questionnaire and never force a design/palette question unless visual direction is itself the material ambiguity.',
     '- Use `multiSelect: true` when selecting multiple features/modules makes sense.',
     '- Write all text in natural Persian (unless the user wrote in English).',
     '- Return ONLY valid JSON matching:',

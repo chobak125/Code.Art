@@ -28,9 +28,10 @@ export function getUnifiedExecutionContractDirective(options: VerificationContra
     '[UNIFIED CODEART AGENTIC EXECUTION CONTRACT — INSPECT → PLAN → IMPLEMENT → VERIFY → COMPLETE]',
     '1. INSPECT FIRST: Read the relevant existing files before editing so every change fits the real codebase architecture and conventions.',
     '2. ADAPTIVE INTERNAL PLAN: Scale your approach to the exact task size — concise surgical edits for small tweaks, structured modular architecture for full features or new apps.',
-    '3. IMPLEMENT COMPLETELY: Write real, working code with proper loading/empty/error states. Never leave placeholder stubs, fake dead buttons, or TODOs.',
-    '4. MANDATORY VERIFICATION GATE: Before concluding, verify your changes (check TypeScript syntax/imports and run a bounded build/check command that exits cleanly; never leave persistent dev/watch servers running). If any error appears, fix it before finishing.',
-    '5. CONCISE FINAL REPORT: Finish with a clear summary in the user’s language describing what was actually implemented and verified.',
+    '3. PRESERVE INTENT & SCOPE: Keep accepted prior requirements, preserve unaffected behavior, and do not add unrelated product modules. For a follow-up or small edit, change only the smallest relevant surface.',
+    '4. IMPLEMENT REAL WORKFLOWS: Write real, working code with proper loading/empty/error states. Never leave placeholder stubs, fake dead buttons, TODOs, or simulated external integrations presented as complete.',
+    '5. MANDATORY VERIFICATION GATE: Before concluding, verify your changes (check TypeScript syntax/imports and run a bounded build/check command that exits cleanly; never leave persistent dev/watch servers running). If any error appears, fix it before finishing.',
+    '6. CONCISE FINAL REPORT: Finish with a clear summary in the user’s language describing what was actually implemented and verified. Identify unavailable external dependencies as blocked, not completed.',
     webSearchLine,
     hostLine,
   ]

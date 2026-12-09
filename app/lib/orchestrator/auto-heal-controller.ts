@@ -12,7 +12,7 @@ export interface AutoHealDecision {
   reason?: string;
 }
 
-export const DEFAULT_MAX_AUTO_HEAL_ATTEMPTS = 3;
+export const DEFAULT_MAX_AUTO_HEAL_ATTEMPTS = 2;
 
 export function createAutoHealState(maxAttempts = DEFAULT_MAX_AUTO_HEAL_ATTEMPTS): AutoHealState {
   return {

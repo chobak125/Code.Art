@@ -4,7 +4,12 @@ import path from 'node:path';
 import type { WebContainer } from '@webcontainer/api';
 import { afterEach, describe, expect, it } from 'vitest';
 // eslint-disable-next-line no-restricted-imports
-import { buildDeterministicContainerName, parsePreviewRoute } from '../../server/runtime-gateway.mjs';
+import {
+  buildDeterministicContainerName,
+  parsePreviewRoute,
+  sanitizePreviewRequestHeaders,
+  sanitizePreviewResponseHeaders,
+} from '../../server/runtime-gateway.mjs';
 import {
   dockerOrchestrator,
   buildContainerName,
@@ -89,6 +94,27 @@ describe('Phase 3 Docker Runtime Security & Gateway', () => {
 
     const store = new PreviewsStore(new Promise(() => undefined) as Promise<WebContainer>);
     expect(store.getPreviewId('/preview/chat-1/5173')).toBe('docker-chat-1-5173');
+  });
+
+  it('strips product credentials before hostile preview code and suppresses preview cookies', () => {
+    expect(
+      sanitizePreviewRequestHeaders({
+        host: 'preview.example.test',
+        cookie: 'codeart_session=secret',
+        authorization: 'Bearer secret',
+        'x-codeart-preview-audit': 'audit-secret',
+        'x-codeart-preview-owner': 'tenant-a',
+        accept: 'text/html',
+      }),
+    ).toEqual({ accept: 'text/html' });
+
+    expect(
+      sanitizePreviewResponseHeaders({
+        'set-cookie': ['stolen=1; Path=/'],
+        'x-frame-options': 'DENY',
+        'content-type': 'text/html',
+      }),
+    ).toEqual({ 'content-type': 'text/html' });
   });
 
   it('preserves Docker workspace files on disk during FilesStore.reset() and allows quota-safe overwrites', async () => {

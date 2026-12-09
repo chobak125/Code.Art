@@ -2,13 +2,14 @@ import type { ActionFunctionArgs } from 'react-router';
 import { z } from 'zod';
 import { readJsonBody } from '~/lib/.server/api/read-body';
 import type { RuntimeEnv } from '~/lib/.server/db/client';
-import { auditPreviewUrl } from '~/lib/.server/runtime/preview-auditor';
+import { auditPreviewUrl, PreviewAuditUnavailableError } from '~/lib/.server/runtime/preview-auditor';
 import { resolveWorkspaceOwner } from '~/lib/.server/runtime/workspace-auth';
 
 const auditSchema = z.object({
   workspaceId: z.string().trim().min(1).max(80),
   port: z.number().int().min(1024).max(65535),
   path: z.string().max(200).optional().default('/'),
+  rtlExpected: z.boolean().optional().default(false),
 });
 
 export async function action({ request, context }: ActionFunctionArgs) {
@@ -31,26 +32,35 @@ export async function action({ request, context }: ActionFunctionArgs) {
       return Response.json({ error: 'پارامترهای بررسی پیش‌نمایش نامعتبر است.' }, { status: 400 });
     }
 
-    const reqUrl = new URL(request.url);
     const normalizedSubPath = parsed.data.path.startsWith('/') ? parsed.data.path : `/${parsed.data.path}`;
-    const targetPreviewUrl = `${reqUrl.origin}/preview/${encodeURIComponent(parsed.data.workspaceId)}/${parsed.data.port}${normalizedSubPath}`;
+    const previewOrigin = process.env.CODEART_PREVIEW_ORIGIN?.trim().replace(/\/+$/, '');
+    const auditSecret = env?.CODEART_PREVIEW_AUDIT_SECRET || process.env.CODEART_PREVIEW_AUDIT_SECRET;
+    const reqUrl = new URL(request.url);
 
-    const forwardHeaders: Record<string, string> = {};
-    const cookieHeader = request.headers.get('cookie');
-    const authHeader = request.headers.get('authorization');
-
-    if (cookieHeader) {
-      forwardHeaders.Cookie = cookieHeader;
+    if (!previewOrigin || new URL(previewOrigin).origin === reqUrl.origin) {
+      throw new PreviewAuditUnavailableError('CODEART_PREVIEW_ORIGIN must be configured to a separate origin.');
     }
 
-    if (authHeader) {
-      forwardHeaders.Authorization = authHeader;
+    if (!auditSecret) {
+      throw new PreviewAuditUnavailableError('CODEART_PREVIEW_AUDIT_SECRET is required for isolated preview auditing.');
     }
 
-    const result = await auditPreviewUrl(targetPreviewUrl, { headers: forwardHeaders });
+    const targetPreviewUrl = `${previewOrigin}/preview/${encodeURIComponent(parsed.data.workspaceId)}/${parsed.data.port}${normalizedSubPath}`;
+
+    const result = await auditPreviewUrl(targetPreviewUrl, {
+      headers: {
+        'x-codeart-preview-audit': auditSecret,
+        'x-codeart-preview-owner': owner.ownerKey,
+      },
+      rtlExpected: parsed.data.rtlExpected,
+    });
 
     return Response.json({ ok: true, audit: result });
   } catch (error) {
+    if (error instanceof PreviewAuditUnavailableError) {
+      return Response.json({ ok: false, state: 'unavailable', error: error.message }, { status: 503 });
+    }
+
     return Response.json(
       { ok: false, error: error instanceof Error ? error.message : 'Preview audit failed' },
       { status: 500 },

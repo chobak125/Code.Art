@@ -22,4 +22,9 @@ describe('smart-discovery', () => {
     expect(shouldAskDiscoveryQuestions('[CODEART SILENT AUTO-HEAL] fix error', 'build')).toBe(false);
     expect(shouldAskDiscoveryQuestions('سیستم رزرو سالن زیبایی', 'plan')).toBe(true);
   });
+
+  it('does not invoke discovery for acknowledgements or low-information continuations', () => {
+    expect(shouldAskDiscoveryQuestions('باشه', 'build')).toBe(false);
+    expect(shouldAskDiscoveryQuestions('ادامه بده', 'plan')).toBe(false);
+  });
 });

@@ -50,6 +50,8 @@ const codeartDesktop = {
       images?: Array<{ label: string; dataUrl: string }>;
     }): Promise<{ started: boolean; error?: string }> => ipcRenderer.invoke('codeart:codex:run', payload),
     abort: (requestId: string): Promise<boolean> => ipcRenderer.invoke('codeart:codex:abort', requestId),
+    replay: (runId: string, afterSequence = 0) =>
+      ipcRenderer.invoke('codeart:codex:replay', { runId, afterSequence }),
     onEvent: (
       callback: (event: {
         requestId: string;
@@ -57,6 +59,8 @@ const codeartDesktop = {
         text?: string;
         exitCode?: number;
         progress?: { label: string; status: 'in-progress' | 'complete'; message: string };
+        runId?: string;
+        event?: unknown;
       }) => void,
     ) => {
       const listener = (_event: IpcRendererEvent, data: any) => callback(data);

@@ -2,6 +2,18 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { promises as fs, realpathSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { appendCodexPermissionArgs } from '../../../shared/codex-permission-policy';
+import {
+  appendExecutionEvent,
+  createExecutionRun,
+  isTerminalExecutionStatus,
+  normalizeLegacyExecutionEvent,
+  replayExecutionEvents,
+  terminalStatusForReport,
+  type ExecutionEvent,
+  type ExecutionRunSnapshot,
+  type LegacyExecutionEvent,
+} from '../../../shared/execution-product-contract';
 
 export interface CodexQuotaWindowInfo {
   usedPercent: number;
@@ -427,14 +439,8 @@ export function buildCodexExecArgs(input: {
     }
   }
 
-  if (input.chatMode === 'discuss') {
-    args.push('-s', 'read-only', '-c', 'approval_policy=never');
-  } else if (input.fullAuto !== false) {
-    if (input.bypassSandbox) {
-      args.push('--dangerously-bypass-approvals-and-sandbox');
-    } else {
-      args.push('-s', 'workspace-write', '-c', 'approval_policy=never');
-    }
+  if (input.chatMode === 'discuss' || input.fullAuto !== false) {
+    appendCodexPermissionArgs(args, input.chatMode === 'discuss' ? 'discuss' : 'build');
   }
 
   if (input.useStdin || !input.prompt) {
@@ -499,7 +505,68 @@ export function extractTextFromCodexJsonLine(line: string): {
   }
 }
 
-const activeCodexProcesses = new Map<string, ChildProcess>();
+const activeCodexProcesses = new Map<
+  string,
+  { child: ChildProcess; cancel: () => void }
+>();
+const desktopRunSnapshots = new Map<string, ExecutionRunSnapshot>();
+const desktopRunWrites = new Map<string, Promise<void>>();
+
+function desktopRunPath(journalDir: string, runId: string): string {
+  const safe = runId.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 180) || 'run';
+  return path.join(journalDir, `${safe}.json`);
+}
+
+async function persistDesktopRun(journalDir: string, snapshot: ExecutionRunSnapshot): Promise<void> {
+  const target = desktopRunPath(journalDir, snapshot.run.runId);
+  const queued = (desktopRunWrites.get(target) ?? Promise.resolve()).then(async () => {
+    await fs.mkdir(journalDir, { recursive: true });
+    const temp = `${target}.${process.pid}.${Date.now()}.tmp`;
+    await fs.writeFile(temp, JSON.stringify(snapshot), 'utf8');
+    try {
+      await fs.rename(temp, target);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== 'EPERM' && code !== 'EEXIST') throw error;
+      await fs.rm(target, { force: true });
+      await fs.rename(temp, target);
+    }
+  });
+  desktopRunWrites.set(target, queued.catch(() => undefined));
+  await queued;
+}
+
+async function loadDesktopRun(journalDir: string, runId: string): Promise<ExecutionRunSnapshot | null> {
+  const cached = desktopRunSnapshots.get(runId);
+  if (cached) return cached;
+  try {
+    const snapshot = JSON.parse(await fs.readFile(desktopRunPath(journalDir, runId), 'utf8')) as ExecutionRunSnapshot;
+    if (snapshot.run.runId !== runId) return null;
+    desktopRunSnapshots.set(runId, snapshot);
+    return snapshot;
+  } catch {
+    return null;
+  }
+}
+
+export async function replayDesktopCodexRun(journalDir: string, runId: string, afterSequence = 0) {
+  let snapshot = await loadDesktopRun(journalDir, runId);
+  if (!snapshot) return null;
+  if (!activeCodexProcesses.has(runId) && !isTerminalExecutionStatus(snapshot.run.status) && snapshot.run.status !== 'queued') {
+    const report = {
+      outcome: 'interrupted' as const,
+      summary: 'The desktop process restarted before completion. Side effects were not replayed.',
+      verified: false,
+    };
+    snapshot = appendExecutionEvent(snapshot, 'completion', report, {
+      status: terminalStatusForReport(report),
+      report,
+    });
+    desktopRunSnapshots.set(runId, snapshot);
+    await persistDesktopRun(journalDir, snapshot);
+  }
+  return { run: snapshot.run, events: replayExecutionEvents(snapshot, afterSequence) };
+}
 
 export function spawnCodexExec(input: {
   requestId: string;
@@ -509,12 +576,17 @@ export function spawnCodexExec(input: {
   fullAuto?: boolean;
   chatMode?: 'build' | 'discuss';
   imagePaths?: string[];
+  journalDir: string;
   onEvent: (event: {
     requestId: string;
-    type: 'chunk' | 'log' | 'error' | 'done' | 'progress';
+    type: 'chunk' | 'log' | 'error' | 'done' | 'progress' | 'usage' | 'files' | 'ping';
     text?: string;
     exitCode?: number;
-    progress?: { label: string; status: 'in-progress' | 'complete'; message: string };
+    usage?: Record<string, unknown>;
+    files?: unknown[];
+    progress?: Record<string, unknown>;
+    runId?: string;
+    event?: ExecutionEvent;
   }) => void;
 }): void {
   const safeDir = path.resolve(input.workspaceDir);
@@ -525,7 +597,6 @@ export function spawnCodexExec(input: {
     chatMode: input.chatMode,
     useStdin: true,
     workspaceDir: safeDir,
-    bypassSandbox: process.platform === 'win32' || process.env.CODEART_CODEX_BYPASS_SANDBOX !== 'false',
     imagePaths: input.imagePaths,
   });
 
@@ -548,11 +619,41 @@ export function spawnCodexExec(input: {
     child.stdin.end();
   }
 
-  activeCodexProcesses.set(input.requestId, child);
+  let snapshot: ExecutionRunSnapshot = {
+    run: createExecutionRun({
+      runId: input.requestId,
+      engine: 'desktop-codex',
+      ownerKey: 'desktop-local',
+      workspaceId: safeDir,
+      mode: input.chatMode ?? 'build',
+    }),
+    events: [],
+  };
+  desktopRunSnapshots.set(input.requestId, snapshot);
+  void persistDesktopRun(input.journalDir, snapshot);
+
+  const emit = (legacy: LegacyExecutionEvent & { requestId?: string }) => {
+    const normalized = normalizeLegacyExecutionEvent(legacy);
+    const next = appendExecutionEvent(snapshot, normalized.type, normalized.payload, normalized.terminal
+      ? { status: terminalStatusForReport(normalized.terminal), report: normalized.terminal }
+      : undefined);
+    if (next === snapshot) return;
+    snapshot = next;
+    desktopRunSnapshots.set(input.requestId, snapshot);
+    void persistDesktopRun(input.journalDir, snapshot);
+    input.onEvent({ ...legacy, requestId: input.requestId, runId: input.requestId, event: snapshot.events.at(-1) });
+  };
+
+  activeCodexProcesses.set(input.requestId, { child, cancel: () => emit({ type: 'done', exitCode: 130 }) });
+  snapshot = appendExecutionEvent(snapshot, 'run.started', { status: 'running' });
+  desktopRunSnapshots.set(input.requestId, snapshot);
+  void persistDesktopRun(input.journalDir, snapshot);
   input.onEvent({
     requestId: input.requestId,
+    runId: input.requestId,
     type: 'progress',
     progress: { label: 'codex-turn', status: 'in-progress', message: 'در حال شروع و بررسی با Codex محلی...' },
+    event: snapshot.events.at(-1),
   });
 
   let lineBuf = '';
@@ -574,7 +675,7 @@ export function spawnCodexExec(input: {
 
           if (rawType === 'item.started' || rawType === 'item.completed') {
             if (itemType === 'file_change') {
-              input.onEvent({
+              emit({
                 requestId: input.requestId,
                 type: 'progress',
                 progress: {
@@ -585,7 +686,7 @@ export function spawnCodexExec(input: {
               });
             } else if (itemType === 'command_execution') {
               const cmd = String(rawItem.command || '').slice(0, 45);
-              input.onEvent({
+              emit({
                 requestId: input.requestId,
                 type: 'progress',
                 progress: {
@@ -608,9 +709,9 @@ export function spawnCodexExec(input: {
       }
 
       if (parsed.kind === 'text') {
-        input.onEvent({ requestId: input.requestId, type: 'chunk', text: parsed.text });
+        emit({ type: 'chunk', text: parsed.text });
       } else {
-        input.onEvent({ requestId: input.requestId, type: 'log', text: parsed.text });
+        emit({ type: 'log', text: parsed.text });
       }
     }
   });
@@ -619,14 +720,14 @@ export function spawnCodexExec(input: {
     const msg = Buffer.from(chunk).toString('utf8').trim();
 
     if (msg) {
-      input.onEvent({ requestId: input.requestId, type: 'log', text: msg });
+      emit({ type: 'log', text: msg });
     }
   });
 
   child.on('error', (error) => {
     activeCodexProcesses.delete(input.requestId);
-    input.onEvent({ requestId: input.requestId, type: 'error', text: error.message });
-    input.onEvent({ requestId: input.requestId, type: 'done', exitCode: 1 });
+    emit({ type: 'error', text: error.message });
+    emit({ type: 'done', exitCode: 1 });
   });
 
   child.on('close', (code) => {
@@ -636,26 +737,27 @@ export function spawnCodexExec(input: {
       const parsed = extractTextFromCodexJsonLine(lineBuf);
 
       if (parsed) {
-        input.onEvent({
-          requestId: input.requestId,
+        emit({
           type: parsed.kind === 'text' ? 'chunk' : 'log',
           text: parsed.text,
         });
       }
     }
 
-    input.onEvent({ requestId: input.requestId, type: 'done', exitCode: code ?? 0 });
+    emit({ type: 'done', exitCode: code ?? 0 });
   });
 }
 
 export function abortCodexExec(requestId: string): boolean {
-  const child = activeCodexProcesses.get(requestId);
+  const active = activeCodexProcesses.get(requestId);
 
-  if (!child) {
+  if (!active) {
     return false;
   }
 
   activeCodexProcesses.delete(requestId);
+  active.cancel();
+  const child = active.child;
 
   try {
     if (process.platform === 'win32' && child.pid) {

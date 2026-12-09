@@ -5,6 +5,7 @@ import {
   parseWebSearchDecisionJson,
   runAiDrivenWebResearch,
 } from './unified-web-research';
+import { getProductArchitectMandate } from '~/lib/common/prompts/product-architect';
 import { buildCodexOrchestratedPrompt } from '~/lib/desktop/codex-protocol';
 import { AUTO_MODEL_ID } from '~/lib/modules/llm/model-router';
 import { buildPlanGenerationPrompt, parseMarkdownPlanResponse } from '~/lib/orchestrator/plan-protocol';
@@ -22,6 +23,22 @@ describe('Lovable & Cursor Benchmark Parity — Behavioral Suite', () => {
       expect(prompt).toContain('INSPECT → PLAN → IMPLEMENT → VERIFY → COMPLETE');
       expect(prompt).toContain('MANDATORY VERIFICATION GATE');
       expect(prompt).toContain('$CODEART_WEB_TOOL');
+    });
+
+    it('preserves small-edit scope and refuses fake external integrations', () => {
+      const mandate = getProductArchitectMandate({ isPersian: true });
+
+      const prompt = buildCodexOrchestratedPrompt({
+        chatMode: 'build',
+        userPrompt: 'فقط متن دکمه ثبت را به ادامه تغییر بده',
+        existingFilePaths: ['src/components/SignupButton.tsx'],
+      });
+
+      expect(mandate).toContain('A small edit must remain surgical');
+      expect(mandate).toContain('Never present mock data or a simulated integration as completed live functionality');
+      expect(mandate).not.toContain('Treat every short or terse user prompt as a product brief to expand');
+      expect(prompt).toContain('change only the smallest relevant surface');
+      expect(prompt).toContain('preserve unaffected behavior');
     });
 
     it('omits web search instructions when webSearchEnabled is false', () => {

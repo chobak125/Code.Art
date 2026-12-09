@@ -24,13 +24,17 @@ import { resolveProviderModelsForRouting } from '~/lib/.server/llm/resolve-routi
 import { getFilePaths, selectContext } from '~/lib/.server/llm/select-context';
 import { streamText, type StreamingOptions } from '~/lib/.server/llm/stream-text';
 import { extractPropertiesFromMessage } from '~/lib/.server/llm/utils';
+import { createExecutionJournal, ExecutionRunJournal, loadExecutionRun } from '~/lib/.server/orchestration/run-journal';
 import { listRulesAndSkills } from '~/lib/.server/rules-skills/store';
+import { resolveWorkspaceOwner } from '~/lib/.server/runtime/workspace-auth';
 import { estimateMessageUsdCost } from '~/lib/billing/cost-format';
 import { getAgentLoopInstructions, getAgentLoopProgress } from '~/lib/common/agentLoop';
+import { formatProjectContextMetadata, resolveProjectFileCount } from '~/lib/common/project-context';
 import { CONTINUE_PROMPT } from '~/lib/common/prompts/prompts';
 import { getStarterBuildProgress } from '~/lib/common/starterBuild';
 import { LLMManager } from '~/lib/modules/llm/manager';
 import { AUTO_MODEL_ID, routeTaskToModel } from '~/lib/modules/llm/model-router';
+import { normalizeExecutionUsage } from '~/lib/orchestrator/execution-product-contract';
 import { createMessage, getMessageText } from '~/lib/persistence/messageMigration';
 import { getPluginToolDescriptions, getPluginTools } from '~/lib/plugins/adapters';
 import { compileRulesAndSkillsPrompt, type RuleSkillItem } from '~/lib/rules-skills/types';
@@ -110,6 +114,35 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
 
   const { apiKeys, serverEnv } = guard;
   const providerSettings: Record<string, IProviderSetting> = guard.providerSettings;
+  const owner = await resolveWorkspaceOwner(request, serverEnv as any);
+  const ownerKey = owner instanceof Response ? guard.userId || 'local-workspace' : owner.ownerKey;
+  const mcpScopeProject = body.projectId?.trim() || body.workspaceId?.trim() || 'default';
+
+  if (body.runId && (await loadExecutionRun(ownerKey, body.runId, serverEnv as any))) {
+    await guard.settle({ promptTokens: 0, completionTokens: 0, totalTokens: 0 });
+    return Response.json(
+      {
+        error: true,
+        code: 'execution_run_exists',
+        message: 'This run ID already exists. Replay its journal instead of executing side effects again.',
+        runId: body.runId,
+      },
+      { status: 409, headers: { Location: `/api/runs/${encodeURIComponent(body.runId)}` } },
+    );
+  }
+
+  const apiJournal = new ExecutionRunJournal(
+    await createExecutionJournal({
+      runId: body.runId,
+      ownerKey,
+      workspaceId: mcpScopeProject,
+      engine: 'api',
+      mode: chatMode === 'discuss' ? 'discuss' : 'build',
+      env: serverEnv as any,
+    }),
+    serverEnv as any,
+  );
+  await apiJournal.append('run.started', { status: 'running' });
 
   const cumulativeUsage = {
     completionTokens: 0,
@@ -134,7 +167,7 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
       availableModels: providerModels,
       prompt: lastText,
       chatMode: chatMode === 'discuss' ? 'discuss' : 'build',
-      existingFileCount: Object.keys(files ?? {}).length,
+      existingFileCount: resolveProjectFileCount(body.projectContext, files),
       isAutoHeal: Boolean(healMatch),
       autoHealAttempt: healMatch ? Number(healMatch[1]) : undefined,
       nanoClassifier: async (classifierPrompt, lightModel) => {
@@ -195,7 +228,12 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
   const initialModelProps = { ...rawModelProps, model: resolvedModel };
 
   try {
-    const mcpService = MCPService.getInstance();
+    const allowedStdio = String((serverEnv as any)?.CODEART_MCP_STDIO_ALLOWLIST || '')
+      .split(',')
+      .map((value) => value.trim())
+      .filter(Boolean);
+
+    const mcpService = MCPService.getInstance(`${ownerKey}:${mcpScopeProject}`, allowedStdio);
     const totalMessageContent = messages.reduce((acc, message) => acc + getMessageText(message), '');
     logger.debug(`Total message length: ${totalMessageContent.split(' ').length}, words`);
 
@@ -206,6 +244,7 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
      * finishReason 'length' could recurse without bound.
      */
     let responseSegments = 1;
+    let finalAgentProgress = agentProgress;
 
     /*
      * Single chunk observer shared by the initial and continuation segments.
@@ -463,6 +502,7 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
               ),
             }),
             getAgentLoopInstructions(agentProgress),
+            formatProjectContextMetadata(body.projectContext),
             compiledRulesPrompt,
           ]
             .filter(Boolean)
@@ -545,6 +585,8 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
               cumulativeUsage.promptTokens += usage.inputTokens || 0;
               cumulativeUsage.totalTokens += usage.totalTokens || 0;
             }
+
+            finalAgentProgress = agentLoop.getProgress();
 
             if (finishReason === 'error') {
               return;
@@ -683,6 +725,25 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
        * that every merged stream has drained.
        */
       onEnd: async () => {
+        const usage = normalizeExecutionUsage({
+          promptTokens: cumulativeUsage.promptTokens,
+          completionTokens: cumulativeUsage.completionTokens,
+          totalTokens: cumulativeUsage.totalTokens,
+          provider: initialModelProps.provider,
+          model: initialModelProps.model,
+        });
+        await apiJournal.append('usage', usage);
+
+        const finalProgress = finalAgentProgress;
+        await apiJournal.finish({
+          outcome: agentLoopEnabled && finalProgress.status !== 'ready' ? 'blocked' : 'complete',
+          summary:
+            agentLoopEnabled && finalProgress.status !== 'ready'
+              ? `API stream ended with agent completion state ${finalProgress.status}.`
+              : 'API execution stream completed.',
+          verified: !agentLoopEnabled || finalProgress.status === 'ready',
+          usage,
+        });
         await guard.settle({
           promptTokens: cumulativeUsage.promptTokens,
           completionTokens: cumulativeUsage.completionTokens,
@@ -690,6 +751,14 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
         });
       },
       onError: (error: any) => {
+        void apiJournal.finish({
+          outcome: request.signal.aborted ? 'cancelled' : 'failed',
+          summary: request.signal.aborted
+            ? 'API execution was cancelled by the client.'
+            : toSafeStreamErrorMessage(error),
+          verified: false,
+          usage: normalizeExecutionUsage(cumulativeUsage),
+        });
         void guard.settle({
           promptTokens: cumulativeUsage.promptTokens,
           completionTokens: cumulativeUsage.completionTokens,
@@ -710,6 +779,7 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
     return createUIMessageStreamResponse({
       stream: uiStream,
       keepAliveMs: 15_000,
+      headers: { 'X-CodeArt-Run-Id': apiJournal.snapshot.run.runId },
     });
   } catch (error: unknown) {
     await guard.settle({

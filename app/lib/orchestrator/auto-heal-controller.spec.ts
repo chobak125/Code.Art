@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { buildSilentAutoHealPrompt, createAutoHealState, evaluateAutoHealAttempt } from './auto-heal-controller';
 
 describe('auto-heal-controller', () => {
-  it('allows up to 3 bounded attempts and escalates on attempt 2+', () => {
-    let state = createAutoHealState(3);
+  it('allows at most the frozen two bounded attempts and escalates on attempt 2', () => {
+    let state = createAutoHealState();
 
     const r1 = evaluateAutoHealAttempt(state, 'Error A in App.tsx:10');
     expect(r1.decision.shouldHeal).toBe(true);
@@ -18,13 +18,8 @@ describe('auto-heal-controller', () => {
     state = r2.nextState;
 
     const r3 = evaluateAutoHealAttempt(state, 'Error C in Chart.tsx:5');
-    expect(r3.decision.shouldHeal).toBe(true);
-    expect(r3.decision.attemptNumber).toBe(3);
-    state = r3.nextState;
-
-    const r4 = evaluateAutoHealAttempt(state, 'Error D');
-    expect(r4.decision.shouldHeal).toBe(false);
-    expect(r4.decision.reason).toBe('max-attempts-reached');
+    expect(r3.decision.shouldHeal).toBe(false);
+    expect(r3.decision.reason).toBe('max-attempts-reached');
   });
 
   it('stops early on repeated identical error loops', () => {
@@ -38,8 +33,8 @@ describe('auto-heal-controller', () => {
   });
 
   it('formats a structured silent auto-heal prompt', () => {
-    const prompt = buildSilentAutoHealPrompt('Unwired <Switch> in App.tsx', 1, 3);
-    expect(prompt).toContain('ATTEMPT 1/3');
+    const prompt = buildSilentAutoHealPrompt('Unwired <Switch> in App.tsx', 1, 2);
+    expect(prompt).toContain('ATTEMPT 1/2');
     expect(prompt).toContain('Unwired <Switch>');
     expect(prompt).toContain('@ts-nocheck');
   });

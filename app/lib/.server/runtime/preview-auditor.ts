@@ -1,6 +1,11 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
+import {
+  evaluatePreviewQuality,
+  formatPreviewQualityFindings,
+  type PreviewQualityReport,
+} from '~/lib/orchestrator/preview-quality';
 
 export interface PreviewAuditResult {
   passed: boolean;
@@ -17,12 +22,20 @@ export interface PreviewAuditResult {
     passedControls: number;
     failedControls: string[];
   };
+  quality?: PreviewQualityReport;
   screenshots?: Array<{
     viewport: 'desktop' | 'mobile';
     label: string;
     dataUrl: string;
   }>;
   summary: string;
+}
+
+export class PreviewAuditUnavailableError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'PreviewAuditUnavailableError';
+  }
 }
 
 const CHROMIUM_CANDIDATES: string[] = [
@@ -91,60 +104,18 @@ async function waitForCdpTarget(port: number, timeoutMs = 8_000): Promise<string
   throw new Error('Timed out waiting for headless browser DevTools target');
 }
 
-async function runHttpFallbackAudit(url: string, headers?: Record<string, string>): Promise<PreviewAuditResult> {
-  try {
-    const resp = await fetch(url, {
-      headers: headers && Object.keys(headers).length > 0 ? headers : undefined,
-      signal: AbortSignal.timeout(8_000),
-    });
-
-    const html = await resp.text();
-    const hasRoot = /id=["']root["']/i.test(html) || /<body[^>]*>[\s\S]{40,}<\/body>/i.test(html);
-    const passed = resp.ok && hasRoot;
-
-    return {
-      passed,
-      mode: 'http-fallback',
-      url,
-      httpStatus: resp.status,
-      rootTextLength: html.length,
-      rootChildCount: hasRoot ? 1 : 0,
-      consoleErrors: [],
-      pageErrors: passed ? [] : [`Preview returned HTTP ${resp.status} or missing root container`],
-      failedAssets: [],
-      summary: passed
-        ? 'پیش‌نمایش با بررسی HTTP سالم است (مرورگر Headless روی این محیط نصب نیست).'
-        : `پیش‌نمایش با خطای HTTP ${resp.status} یا ساختار HTML ناقص مواجه شد.`,
-    };
-  } catch (error) {
-    const msg = error instanceof Error ? error.message : String(error);
-
-    return {
-      passed: false,
-      mode: 'http-fallback',
-      url,
-      rootTextLength: 0,
-      rootChildCount: 0,
-      consoleErrors: [],
-      pageErrors: [msg],
-      failedAssets: [],
-      summary: `اتصال به پیش‌نمایش ناموفق بود: ${msg}`,
-    };
-  }
-}
-
 /**
  * Opens the live preview URL in headless Chrome/Edge/Chromium via CDP (zero extra npm dependencies),
  * verifies rendered DOM content, captures console/page/network errors, and runs interactive smoke clicks.
  */
 export async function auditPreviewUrl(
   url: string,
-  options?: { timeoutMs?: number; headers?: Record<string, string> },
+  options?: { timeoutMs?: number; headers?: Record<string, string>; rtlExpected?: boolean },
 ): Promise<PreviewAuditResult> {
   const browserPath = findHeadlessBrowserBinary();
 
   if (!browserPath || typeof WebSocket === 'undefined') {
-    return runHttpFallbackAudit(url, options?.headers);
+    throw new PreviewAuditUnavailableError('Headless browser verification is unavailable in this environment.');
   }
 
   const timeoutMs = options?.timeoutMs ?? 12_000;
@@ -364,6 +335,32 @@ export async function auditPreviewUrl(
           .map((img) => img.getAttribute('src'))
           .slice(0, 6);
 
+        const accessibilityViolations = [];
+        const unlabeledControls = Array.from(document.querySelectorAll('button, input, select, textarea, [role="button"]'))
+          .filter((el) => {
+            const text = (el.textContent || '').trim();
+            return !text && !el.getAttribute('aria-label') && !el.getAttribute('aria-labelledby') && !el.getAttribute('title');
+          })
+          .slice(0, 12)
+          .map((el) => 'Unlabeled interactive control: ' + el.tagName.toLowerCase());
+        accessibilityViolations.push(...unlabeledControls);
+        const imagesWithoutAlt = Array.from(document.querySelectorAll('img:not([alt])')).slice(0, 12);
+        accessibilityViolations.push(...imagesWithoutAlt.map(() => 'Image is missing alt text.'));
+        const duplicateIds = Array.from(document.querySelectorAll('[id]'))
+          .map((el) => el.id)
+          .filter((id, index, all) => id && all.indexOf(id) !== index)
+          .filter((id, index, all) => all.indexOf(id) === index)
+          .slice(0, 12);
+        accessibilityViolations.push(...duplicateIds.map((id) => 'Duplicate DOM id: ' + id));
+        const documentDirection = document.documentElement.dir || getComputedStyle(document.documentElement).direction || '';
+        const rtlViolations = [];
+        if (${JSON.stringify(Boolean(options?.rtlExpected))}) {
+          const leftAlignedText = Array.from(document.querySelectorAll('main, [role="main"], form'))
+            .filter((el) => getComputedStyle(el).direction !== 'rtl')
+            .slice(0, 6);
+          rtlViolations.push(...leftAlignedText.map((el) => 'Primary RTL surface is not rtl: ' + el.tagName.toLowerCase()));
+        }
+
         return {
           rootTextLength: rootText.length,
           rootChildCount,
@@ -371,6 +368,9 @@ export async function auditPreviewUrl(
           failedControls,
           horizontalOverflowPx,
           brokenImages,
+          accessibilityViolations,
+          documentDirection,
+          rtlViolations,
         };
       })()`,
     });
@@ -393,6 +393,20 @@ export async function auditPreviewUrl(
     const horizontalOverflowPx = Number(probe.horizontalOverflowPx ?? 0);
     const brokenImages: string[] = Array.isArray(probe.brokenImages) ? probe.brokenImages : [];
 
+    const quality = evaluatePreviewQuality({
+      rootTextLength: Number(probe.rootTextLength) || 0,
+      rootChildCount: Number(probe.rootChildCount) || 0,
+      failedControls,
+      horizontalOverflowPx,
+      brokenImages,
+      accessibilityViolations: Array.isArray(probe.accessibilityViolations) ? probe.accessibilityViolations : [],
+      rtlExpected: Boolean(options?.rtlExpected),
+      documentDirection: String(probe.documentDirection || ''),
+      rtlViolations: Array.isArray(probe.rtlViolations) ? probe.rtlViolations : [],
+      desktopScreenshotCaptured: screenshots.some((shot) => shot.viewport === 'desktop'),
+      mobileScreenshotCaptured: screenshots.some((shot) => shot.viewport === 'mobile'),
+    });
+
     if (isBlank) {
       pageErrors.push('Rendered #root container is blank or empty (possible black/white screen crash).');
     }
@@ -407,12 +421,7 @@ export async function auditPreviewUrl(
       failedAssets.push(`Broken <img> (naturalWidth=0): ${src}`);
     }
 
-    const passed =
-      !isBlank &&
-      pageErrors.length === 0 &&
-      consoleErrors.length === 0 &&
-      failedAssets.length === 0 &&
-      failedControls.length === 0;
+    const passed = quality.passed && pageErrors.length === 0 && consoleErrors.length === 0 && failedAssets.length === 0;
 
     return {
       passed,
@@ -429,6 +438,7 @@ export async function auditPreviewUrl(
         passedControls: Math.max(0, (Number(probe.testedCount) || 0) - failedControls.length),
         failedControls,
       },
+      quality,
       screenshots: screenshots.length > 0 ? screenshots : undefined,
       summary: passed
         ? `پیش‌نمایش در مرورگر واقعی تأیید شد (${probe.rootTextLength} کاراکتر رندرشده، بدون خطای کنسول).`
@@ -441,8 +451,10 @@ export async function auditPreviewUrl(
             .filter(Boolean)
             .join(' | '),
     };
-  } catch {
-    return runHttpFallbackAudit(url);
+  } catch (error) {
+    throw new PreviewAuditUnavailableError(
+      `Headless browser verification failed: ${error instanceof Error ? error.message : String(error)}`,
+    );
   } finally {
     try {
       child.kill('SIGKILL');
@@ -473,6 +485,13 @@ export function formatPreviewAuditForAutoHeal(audit: PreviewAuditResult): string
 
   if (audit.interactiveCheck?.failedControls.length) {
     lines.push('Non-responsive / Dead UI Controls:', ...audit.interactiveCheck.failedControls.map((e) => `- ${e}`));
+  }
+
+  if (audit.quality && !audit.quality.passed) {
+    lines.push(
+      'Functional / Visual / Responsive / Accessibility / RTL Findings:',
+      ...formatPreviewQualityFindings(audit.quality).map((e) => `- ${e}`),
+    );
   }
 
   return lines.join('\n');

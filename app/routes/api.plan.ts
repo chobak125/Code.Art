@@ -4,10 +4,12 @@ import { readJsonBody } from '~/lib/.server/api/read-body';
 import { prepareGuardedLlmExecution } from '~/lib/.server/billing/request-guard';
 import { getServerCodexStatus, runServerCodexQuickCompletion } from '~/lib/.server/codex/server-codex';
 import type { RuntimeEnv } from '~/lib/.server/db/client';
+import { loadPlanWorkspaceContext } from '~/lib/.server/llm/plan-workspace-context';
 import { resolveProviderModelsForRouting } from '~/lib/.server/llm/resolve-routing-models';
 import { streamText } from '~/lib/.server/llm/stream-text';
 import { runAiDrivenWebResearch } from '~/lib/.server/llm/unified-web-research';
 import { resolveWorkspaceOwner } from '~/lib/.server/runtime/workspace-auth';
+import { formatPlanWorkspaceContext, type PlanWorkspaceContext } from '~/lib/common/project-context';
 import { LLMManager } from '~/lib/modules/llm/manager';
 import { AUTO_MODEL_ID, routeTaskToModel } from '~/lib/modules/llm/model-router';
 import {
@@ -24,6 +26,24 @@ const planRequestSchema = z.object({
   model: z.string().max(120).optional(),
   conversationSummary: z.string().max(12_000).optional(),
   webSearchEnabled: z.boolean().optional().default(true),
+  workspaceId: z.string().trim().min(1).max(80).optional(),
+  projectContext: z
+    .object({
+      version: z.literal(1),
+      exists: z.boolean(),
+      fileCount: z.number().int().min(0).max(100_000),
+      paths: z.array(z.string().max(1024)).max(300),
+      manifestPaths: z.array(z.string().max(1024)).max(24),
+      frameworks: z.array(z.string().max(64)).max(24),
+    })
+    .optional(),
+  workspaceContext: z
+    .object({
+      version: z.literal(1),
+      files: z.array(z.object({ path: z.string().max(1024), content: z.string().max(12_000) })).max(12),
+      truncated: z.boolean(),
+    })
+    .optional(),
   currentPlan: z
     .object({
       id: z.string().max(120),
@@ -63,6 +83,26 @@ async function planAction({ request, context }: ActionFunctionArgs) {
 
   const wantsNdjson = (request.headers.get('accept') || '').includes('application/x-ndjson');
 
+  let workspaceContext: PlanWorkspaceContext | undefined;
+
+  if (body.workspaceId) {
+    const owner = await resolveWorkspaceOwner(request, env);
+
+    if (owner instanceof Response) {
+      return owner;
+    }
+
+    workspaceContext = await loadPlanWorkspaceContext({
+      ownerKey: owner.ownerKey,
+      workspaceId: body.workspaceId,
+      prompt: body.prompt,
+      clientFallback: body.workspaceContext,
+      env,
+    });
+  }
+
+  const formattedWorkspaceContext = formatPlanWorkspaceContext(workspaceContext);
+
   const executePlanPipeline = async (
     emitProgress?: (evt: {
       label: string;
@@ -101,15 +141,17 @@ async function planAction({ request, context }: ActionFunctionArgs) {
       const basePrompt = isRevision
         ? buildPlanRevisionPrompt({
             currentPlan: body.currentPlan as StructuredPlan,
+            workspaceContext: formattedWorkspaceContext,
             revisionFeedback: body.prompt,
           })
         : buildPlanGenerationPrompt({
             userPrompt: body.prompt,
             conversationSummary: body.conversationSummary,
             webResearchContext,
+            workspaceContext: formattedWorkspaceContext,
           });
 
-      return `${basePrompt}\n\nIMPORTANT EXECUTION RULE: Do NOT run shell commands and do NOT inspect local workspace files. Directly output the complete, deep Markdown implementation plan right now.`;
+      return `${basePrompt}\n\nIMPORTANT EXECUTION RULE: This route is read-only. Do NOT run shell commands and do NOT modify files. Use only the bounded workspace context supplied above, then directly output the complete Markdown implementation plan.`;
     };
 
     // 1. Codex CLI (Web / VPS)
