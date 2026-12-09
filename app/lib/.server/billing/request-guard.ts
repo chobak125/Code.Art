@@ -23,6 +23,7 @@ export interface PreparedLlmExecution {
     completionTokens: number;
     totalTokens?: number;
     failed?: boolean;
+    runId?: string | null;
   }) => Promise<number | undefined>;
 }
 
@@ -145,6 +146,7 @@ export async function prepareGuardedLlmExecution(input: {
     completionTokens: number;
     totalTokens?: number;
     failed?: boolean;
+    runId?: string | null;
   }): Promise<number | undefined> => {
     if (settled) {
       return undefined;
@@ -163,6 +165,7 @@ export async function prepareGuardedLlmExecution(input: {
           completionTokens: usage.completionTokens,
           totalTokens: usage.totalTokens,
           failed: usage.failed,
+          runId: usage.runId,
         },
         input.env,
       );

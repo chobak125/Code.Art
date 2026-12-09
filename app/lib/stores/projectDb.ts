@@ -5,10 +5,8 @@ export interface ProjectDbClientSummary {
   workspaceId: string;
   dbName: string;
   dbUser: string;
-  apiKey: string;
   status: 'active' | 'disabled';
   maskedDsn: string;
-  containerDsn?: string;
   createdAt: string;
   updatedAt: string;
 }

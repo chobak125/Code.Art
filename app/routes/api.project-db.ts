@@ -10,16 +10,14 @@ import {
 } from '~/lib/.server/project-db/manager';
 import { resolveWorkspaceOwner } from '~/lib/.server/runtime/workspace-auth';
 
-function toClientSummary(db: NonNullable<Awaited<ReturnType<typeof getProjectDatabase>>>, reveal = false) {
+function toClientSummary(db: NonNullable<Awaited<ReturnType<typeof getProjectDatabase>>>) {
   return {
     id: db.id,
     workspaceId: db.workspaceId,
     dbName: db.dbName,
     dbUser: db.dbUser,
-    apiKey: db.apiKey,
     status: db.status,
     maskedDsn: db.maskedDsn,
-    ...(reveal ? { containerDsn: db.containerDsn } : {}),
     createdAt: db.createdAt,
     updatedAt: db.updatedAt,
   };
@@ -42,14 +40,13 @@ export async function loader({ request, context }: LoaderFunctionArgs) {
 
   const url = new URL(request.url);
   const workspaceId = url.searchParams.get('workspaceId') || 'default';
-  const reveal = url.searchParams.get('reveal') === '1';
 
   try {
     const dbRecord = await getProjectDatabase(owner.ownerKey, workspaceId, env);
 
     return Response.json({
       configured: true,
-      database: dbRecord ? toClientSummary(dbRecord, reveal) : null,
+      database: dbRecord ? toClientSummary(dbRecord) : null,
     });
   } catch (error) {
     return Response.json(
@@ -106,12 +103,12 @@ export async function action({ request, context }: ActionFunctionArgs) {
 
       await syncDatabaseEnvToWorkspace(owner.ownerKey, workspaceId, existing, env);
 
-      return Response.json({ ok: true, database: toClientSummary(existing, true) });
+      return Response.json({ ok: true, database: toClientSummary(existing) });
     }
 
     const record = await provisionProjectDatabase(owner.ownerKey, workspaceId, env);
 
-    return Response.json({ ok: true, database: toClientSummary(record, true) });
+    return Response.json({ ok: true, database: toClientSummary(record) });
   } catch (error) {
     return Response.json(
       { error: true, message: error instanceof Error ? error.message : 'خطا در عملیات دیتابیس داخلی' },

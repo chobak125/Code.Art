@@ -425,7 +425,7 @@ export const ChatImpl = memo(
         credentials: projectDb.database
           ? {
               supabaseUrl: '/api/project-db/rest',
-              anonKey: projectDb.database.apiKey,
+              anonKey: '',
             }
           : undefined,
       },

@@ -41,6 +41,33 @@ const EXPOSE_HEADERS = [
   'x-redirected-url',
 ];
 
+const ALLOWED_GIT_HOSTS = new Set(['github.com', 'www.github.com', 'gitlab.com', 'www.gitlab.com', 'bitbucket.org']);
+
+export function isAllowedGitHost(hostname: string): boolean {
+  const normalized = hostname.trim().toLowerCase().replace(/\.$/, '');
+
+  return ALLOWED_GIT_HOSTS.has(normalized);
+}
+
+export function sanitizeGitProxyHeaders(requestHeaders: Headers, domain: string): Headers {
+  const headers = new Headers();
+
+  for (const header of ALLOW_HEADERS) {
+    if (header === 'authorization') {
+      continue;
+    }
+
+    if (requestHeaders.has(header)) {
+      headers.set(header, requestHeaders.get(header)!);
+    }
+  }
+
+  headers.set('Host', domain);
+  headers.set('User-Agent', 'git/@isomorphic-git/cors-proxy');
+
+  return headers;
+}
+
 // Handle all HTTP methods
 export async function action({ request, params }: ActionFunctionArgs) {
   return handleProxyRequest(request, params['*']);
@@ -80,31 +107,15 @@ async function handleProxyRequest(request: Request, path: string | undefined) {
     const domain = parts[1];
     const remainingPath = parts[2] || '';
 
+    if (!isAllowedGitHost(domain)) {
+      return Response.json({ error: 'Git remote host is not allowlisted.' }, { status: 403 });
+    }
+
     // Reconstruct the target URL with query parameters
     const url = new URL(request.url);
     const targetURL = `https://${domain}/${remainingPath}${url.search}`;
 
-    console.log('Target URL:', targetURL);
-
-    // Filter and prepare headers
-    const headers = new Headers();
-
-    // Only forward allowed headers
-    for (const header of ALLOW_HEADERS) {
-      if (request.headers.has(header)) {
-        headers.set(header, request.headers.get(header)!);
-      }
-    }
-
-    // Set the host header
-    headers.set('Host', domain);
-
-    // Set Git user agent if not already present
-    if (!headers.has('user-agent') || !headers.get('user-agent')?.startsWith('git/')) {
-      headers.set('User-Agent', 'git/@isomorphic-git/cors-proxy');
-    }
-
-    console.log('Request headers:', Object.fromEntries(headers.entries()));
+    const headers = sanitizeGitProxyHeaders(request.headers, domain);
 
     /*
      * `duplex` is required by undici/Node when streaming a request body, but it is
@@ -124,8 +135,6 @@ async function handleProxyRequest(request: Request, path: string | undefined) {
 
     // Forward the request to the target URL
     const response = await fetch(targetURL, fetchOptions);
-
-    console.log('Response status:', response.status);
 
     // Create response headers
     const responseHeaders = new Headers();
@@ -152,8 +161,6 @@ async function handleProxyRequest(request: Request, path: string | undefined) {
     if (response.redirected) {
       responseHeaders.set('x-redirected-url', response.url);
     }
-
-    console.log('Response headers:', Object.fromEntries(responseHeaders.entries()));
 
     // Return the response with the target's body stream piped directly
     return new Response(response.body, {

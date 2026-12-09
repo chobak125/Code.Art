@@ -27,12 +27,12 @@ ${LANGUAGE_SEPARATION_POLICY}
 
   IMPORTANT NOTE: Internal database status: ${
     supabase?.isConnected && supabase?.hasSelectedProject
-      ? 'Provisioned and active (DATABASE_URL and VITE_CODEART_DB_* variables are already injected in .env).'
+      ? 'Provisioned and active (DATABASE_URL and server-side CODEART_DB_* variables are injected; browser code must not receive database credentials).'
       : 'Not provisioned yet. If the user needs PostgreSQL persistence, remind them to enable «دیتابیس داخلی» in the CodeArt Workbench toolbar.'
   }
   ${
     supabase?.isConnected && supabase?.hasSelectedProject
-      ? `Use existing .env variables (DATABASE_URL, VITE_CODEART_DB_URL=/api/project-db/rest, VITE_CODEART_DB_PROJECT_ID, VITE_CODEART_DB_ANON_KEY).`
+      ? `Use process.env.DATABASE_URL only in server routes and use the authenticated CodeArt runtime bridge for browser data access; never copy database credentials into client code.`
       : 'Do not invent external cloud database credentials.'
   }
   NEVER overwrite database credentials in \`.env\`.

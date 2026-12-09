@@ -10,6 +10,7 @@ import { AUTH_RATE_LIMITS, getClientKey, phase2RateLimiter } from '~/lib/.server
 const checkoutSchema = z.object({
   planSlug: z.string().min(1).max(64).optional(),
   topupPackId: z.string().min(1).max(64).optional(),
+  idempotencyKey: z.string().min(1).max(191).optional(),
 });
 
 export async function action({ request, context }: ActionFunctionArgs) {
@@ -52,6 +53,7 @@ export async function action({ request, context }: ActionFunctionArgs) {
         planSlug: parsed.data.planSlug,
         topupPackId: parsed.data.topupPackId,
         callbackBaseUrl,
+        idempotencyKey: parsed.data.idempotencyKey ?? null,
       },
       env,
     );

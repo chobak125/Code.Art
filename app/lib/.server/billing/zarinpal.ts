@@ -13,6 +13,7 @@ export interface CreateOrderResult {
   amountRials: number;
   creditsAmount: number;
   sandboxSimulated: boolean;
+  idempotentReuse?: boolean;
 }
 
 export interface VerifyOrderResult {
@@ -48,10 +49,35 @@ export async function createZarinpalPaymentOrder(
     planSlug?: string;
     topupPackId?: string;
     callbackBaseUrl: string;
+    idempotencyKey?: string | null;
   },
   env?: RuntimeEnv,
 ): Promise<CreateOrderResult> {
   const db = await ensureDatabaseReady(env);
+  const idempotencyKey = input.idempotencyKey?.trim() || null;
+
+  if (idempotencyKey) {
+    const existing = await db.query<PaymentOrderRow>(
+      `SELECT * FROM payment_orders
+       WHERE user_id = $1 AND idempotency_key = $2
+       ORDER BY created_at DESC LIMIT 1`,
+      [input.userId, idempotencyKey],
+    );
+
+    const existingOrder = existing.rows[0];
+
+    if (existingOrder) {
+      return {
+        orderId: existingOrder.id,
+        authority: existingOrder.authority ?? '',
+        paymentUrl: '',
+        amountRials: Number(existingOrder.amount_rials),
+        creditsAmount: existingOrder.credits_amount,
+        sandboxSimulated: false,
+        idempotentReuse: true,
+      };
+    }
+  }
 
   let planId: string | null = null;
   let orderType: 'plan' | 'topup' = 'plan';
@@ -140,9 +166,9 @@ export async function createZarinpalPaymentOrder(
   }
 
   await db.query(
-    `INSERT INTO payment_orders (id, user_id, plan_id, order_type, amount_rials, credits_amount, gateway, authority, status)
-     VALUES ($1, $2, $3, $4, $5, $6, 'zarinpal', $7, 'pending')`,
-    [orderId, input.userId, planId, orderType, amountRials, creditsAmount, authority],
+    `INSERT INTO payment_orders (id, user_id, plan_id, order_type, amount_rials, credits_amount, gateway, authority, status, idempotency_key)
+     VALUES ($1, $2, $3, $4, $5, $6, 'zarinpal', $7, 'pending', $8)`,
+    [orderId, input.userId, planId, orderType, amountRials, creditsAmount, authority, idempotencyKey],
   );
 
   return {

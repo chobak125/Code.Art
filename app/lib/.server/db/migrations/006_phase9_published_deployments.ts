@@ -32,4 +32,23 @@ export async function runPhase9PublishedDeploymentsMigration(db: DbExecutor): Pr
     ON published_deployments (custom_domain)
     WHERE custom_domain IS NOT NULL
   `);
+
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS published_deployment_releases (
+      id TEXT PRIMARY KEY,
+      deployment_id TEXT NOT NULL REFERENCES published_deployments(id) ON DELETE CASCADE,
+      version INTEGER NOT NULL,
+      release_dir TEXT NOT NULL,
+      source_revision TEXT,
+      artifact_manifest JSONB NOT NULL DEFAULT '{}'::jsonb,
+      health_status TEXT NOT NULL DEFAULT 'pending',
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      UNIQUE (deployment_id, version)
+    )
+  `);
+
+  await db.query(`
+    CREATE INDEX IF NOT EXISTS idx_published_releases_deployment_created
+    ON published_deployment_releases (deployment_id, created_at DESC)
+  `);
 }

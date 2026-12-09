@@ -729,3 +729,31 @@ export async function executeProjectRestOperation(input: {
 
   return { rows: res.rows as Record<string, unknown>[], rowCount: Number(res.rowCount ?? res.rows.length) };
 }
+
+export async function executeProjectRestOperationForOwner(input: {
+  ownerKey: string;
+  projectId: string;
+  table: string;
+  operation: 'select' | 'insert' | 'update' | 'delete';
+  filters?: Record<string, unknown>;
+  values?: Record<string, unknown>;
+  limit?: number;
+  env?: RuntimeEnv;
+}): Promise<{ rows: Record<string, unknown>[]; rowCount: number }> {
+  const record = await getProjectDatabaseById(input.projectId, input.env);
+
+  if (!record || record.status !== 'active' || record.ownerKey !== input.ownerKey) {
+    throw new Error('دسترسی یا پروژه دیتابیس نامعتبر است.');
+  }
+
+  return executeProjectRestOperation({
+    projectId: record.id,
+    apiKey: record.apiKey,
+    table: input.table,
+    operation: input.operation,
+    filters: input.filters,
+    values: input.values,
+    limit: input.limit,
+    env: input.env,
+  });
+}

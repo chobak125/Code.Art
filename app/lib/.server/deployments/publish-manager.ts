@@ -25,6 +25,9 @@ export interface PublishedDeploymentRecord {
   publicUrl: string;
   publishedAt: string;
   updatedAt: string;
+  releaseId?: string;
+  sourceRevision?: string;
+  artifactManifest?: { files: string[]; sha256: string };
 }
 
 export function getPublishRootDir(env?: RuntimeEnv): string {
@@ -108,6 +111,91 @@ function getRegistryPath(env?: RuntimeEnv): string {
 
 function getDomainsMapPath(env?: RuntimeEnv): string {
   return path.join(getPublishRootDir(env), '_domains.json');
+}
+
+function getReleaseHistoryPath(slug: string, env?: RuntimeEnv): string {
+  return path.join(getPublishRootDir(env), '_releases', `${slug}.json`);
+}
+
+async function readReleaseHistory(slug: string, env?: RuntimeEnv): Promise<PublishedDeploymentRecord[]> {
+  try {
+    return JSON.parse(await fs.readFile(getReleaseHistoryPath(slug, env), 'utf8')) as PublishedDeploymentRecord[];
+  } catch {
+    return [];
+  }
+}
+
+async function writeReleaseHistory(
+  slug: string,
+  releases: PublishedDeploymentRecord[],
+  env?: RuntimeEnv,
+): Promise<void> {
+  const file = getReleaseHistoryPath(slug, env);
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  await fs.writeFile(file, JSON.stringify(releases.slice(-20), null, 2), 'utf8');
+}
+
+async function buildArtifactManifest(root: string): Promise<{ files: string[]; sha256: string }> {
+  const files: string[] = [];
+
+  async function walk(directory: string): Promise<void> {
+    for (const entry of await fs.readdir(directory, { withFileTypes: true })) {
+      if (entry.isSymbolicLink()) {
+        throw new Error('Artifact contains a symbolic link.');
+      }
+
+      const absolute = path.join(directory, entry.name);
+      const relative = path.relative(root, absolute).replace(/\\/g, '/');
+
+      if (entry.isDirectory()) {
+        await walk(absolute);
+      } else if (entry.isFile()) {
+        if (
+          entry.name === '.env' ||
+          entry.name.startsWith('.env.') ||
+          /(?:\.pem|\.key|\.p12|\.pfx)$/i.test(entry.name)
+        ) {
+          throw new Error(`Artifact contains a secret-like file: ${relative}`);
+        }
+
+        files.push(relative);
+      }
+    }
+  }
+
+  await walk(root);
+  files.sort();
+
+  const hash = createHash('sha256');
+
+  for (const relative of files) {
+    hash.update(relative);
+    hash.update('\0');
+    hash.update(await fs.readFile(path.join(root, relative)));
+    hash.update('\0');
+  }
+
+  return { files, sha256: hash.digest('hex') };
+}
+
+async function validateStagedRelease(root: string): Promise<void> {
+  const indexPath = path.join(root, 'index.html');
+
+  if (!(await pathExists(indexPath))) {
+    throw new Error('خروجی انتشار باید شامل index.html معتبر باشد.');
+  }
+
+  const indexStat = await fs.stat(indexPath);
+
+  if (!indexStat.isFile() || indexStat.size === 0 || indexStat.size > 10 * 1024 * 1024) {
+    throw new Error('فایل index.html خروجی انتشار معتبر نیست.');
+  }
+
+  const manifest = await buildArtifactManifest(root);
+
+  if (!manifest.files.includes('index.html') || manifest.files.length === 0) {
+    throw new Error('manifest خروجی انتشار خالی یا ناقص است.');
+  }
 }
 
 async function readFileRegistry(env?: RuntimeEnv): Promise<Record<string, PublishedDeploymentRecord>> {
@@ -343,6 +431,7 @@ export async function publishWorkspaceApp(input: {
   requestOrigin?: string;
   env?: RuntimeEnv;
   buildExecutor?: PublishBuildExecutor;
+  healthCheck?: (stagedDir: string) => Promise<boolean>;
 }): Promise<PublishedDeploymentRecord> {
   const existing = await getWorkspaceDeployment({
     ownerKey: input.ownerKey,
@@ -472,9 +561,22 @@ export async function publishWorkspaceApp(input: {
       throw new Error('خروجی انتشار باید شامل index.html معتبر باشد.');
     }
 
+    await validateStagedRelease(stagingDir);
+
+    if (input.healthCheck && !(await input.healthCheck(stagingDir))) {
+      await fs.rm(stagingDir, { recursive: true, force: true }).catch(() => undefined);
+      throw new Error('بررسی سلامت release ناموفق بود و نسخه قبلی حفظ شد.');
+    }
+
+    const artifactManifest = await buildArtifactManifest(stagingDir);
+    const releaseId = `${slug}-v${(existing?.version ?? 0) + 1}-${artifactManifest.sha256.slice(0, 12)}`;
+    const immutableDir = path.join(publishRoot, '_releases', releaseId);
+    await fs.mkdir(path.dirname(immutableDir), { recursive: true });
+    await copyDirectoryRecursive(stagingDir, immutableDir);
+
     // Preserve previous live release in `.prev` for safe rollback before atomic swap
     if (await pathExists(targetDir)) {
-      await safeReplaceDir(targetDir, prevBackupDir).catch(() => undefined);
+      await safeReplaceDir(targetDir, prevBackupDir);
     }
 
     try {
@@ -515,11 +617,15 @@ export async function publishWorkspaceApp(input: {
       }),
       publishedAt: nowIso,
       updatedAt: nowIso,
+      releaseId,
+      sourceRevision: artifactManifest.sha256,
+      artifactManifest,
     };
 
     const registry = await readFileRegistry(input.env);
     registry[slug] = record;
     await writeFileRegistry(registry, input.env);
+    await writeReleaseHistory(slug, [...(await readReleaseHistory(slug, input.env)), record], input.env);
 
     if (isDatabaseConfigured(input.env)) {
       const db = await ensureDatabaseReady(input.env);
@@ -704,6 +810,50 @@ export async function rollbackWorkspaceApp(input: {
   }
 
   const prevBackupDir = `${existing.buildDir}.prev`;
+
+  const history = await readReleaseHistory(existing.slug, input.env);
+  const previous = history.filter((release) => release.version < existing.version).at(-1);
+
+  if (previous?.releaseId) {
+    const immutableDir = path.join(getPublishRootDir(input.env), '_releases', previous.releaseId);
+
+    if (await pathExists(immutableDir)) {
+      const stagingDir = `${existing.buildDir}.rollback-${Date.now()}`;
+      await copyDirectoryRecursive(immutableDir, stagingDir);
+      await safeReplaceDir(existing.buildDir, `${existing.buildDir}.rollback-old`).catch(() => undefined);
+      await safeReplaceDir(stagingDir, existing.buildDir);
+
+      const updated: PublishedDeploymentRecord = {
+        ...previous,
+        id: existing.id,
+        ownerKey: existing.ownerKey,
+        userId: existing.userId,
+        workspaceId: existing.workspaceId,
+        customDomain: existing.customDomain,
+        domainVerificationToken: existing.domainVerificationToken,
+        domainStatus: existing.domainStatus,
+        status: 'live',
+        buildDir: existing.buildDir,
+        publicUrl: existing.publicUrl,
+        lastBuildLog: `بازگردانی به نسخه ${previous.version} با موفقیت انجام شد.`,
+        updatedAt: new Date().toISOString(),
+      };
+
+      const registry = await readFileRegistry(input.env);
+      registry[updated.slug] = updated;
+      await writeFileRegistry(registry, input.env);
+
+      if (isDatabaseConfigured(input.env)) {
+        const db = await ensureDatabaseReady(input.env);
+        await db.query(
+          `UPDATE published_deployments SET version = $3, build_dir = $4, last_build_log = $5, updated_at = NOW() WHERE owner_key = $1 AND workspace_id = $2`,
+          [input.ownerKey, input.workspaceId, updated.version, updated.buildDir, updated.lastBuildLog],
+        );
+      }
+
+      return updated;
+    }
+  }
 
   if (!(await pathExists(prevBackupDir))) {
     throw new Error('نسخه قبلی برای بازگردانی موجود نیست.');

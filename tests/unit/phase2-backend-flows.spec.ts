@@ -36,7 +36,13 @@ class InMemoryPgBackend implements DbBackend {
   async query<T = Record<string, unknown>>(text: string, params: unknown[] = []): Promise<DbQueryResult<T>> {
     const sql = text.replace(/\s+/g, ' ').trim();
 
-    if (sql.startsWith('CREATE TABLE') || sql.startsWith('CREATE INDEX') || sql.includes('schema_migrations')) {
+    if (
+      sql.startsWith('CREATE TABLE') ||
+      sql.startsWith('CREATE INDEX') ||
+      sql.startsWith('CREATE UNIQUE INDEX') ||
+      sql.startsWith('ALTER TABLE') ||
+      sql.includes('schema_migrations')
+    ) {
       return { rows: [], rowCount: 0 };
     }
 
@@ -181,8 +187,18 @@ class InMemoryPgBackend implements DbBackend {
     }
 
     if (sql.startsWith('INSERT INTO usage_logs')) {
-      const [id, user_id, chat_id, provider, model, prompt_tokens, completion_tokens, total_tokens, credit_cost, billed_mode] =
-        params as any[];
+      const [
+        id,
+        user_id,
+        chat_id,
+        provider,
+        model,
+        prompt_tokens,
+        completion_tokens,
+        total_tokens,
+        credit_cost,
+        billed_mode,
+      ] = params as any[];
       const row = {
         id,
         user_id,
@@ -198,6 +214,18 @@ class InMemoryPgBackend implements DbBackend {
       };
       this.usageLogs.push(row);
       return { rows: [row] as T[], rowCount: 1 };
+    }
+
+    if (sql.startsWith('SELECT status, actual_cost, net_charged FROM billing_settlements')) {
+      return { rows: [], rowCount: 0 };
+    }
+
+    if (sql.startsWith('INSERT INTO billing_settlements')) {
+      return { rows: [], rowCount: 1 };
+    }
+
+    if (sql.startsWith('UPDATE billing_settlements SET status')) {
+      return { rows: [], rowCount: 1 };
     }
 
     if (sql.startsWith('SELECT id, duration_days FROM plans WHERE slug')) {
@@ -238,7 +266,9 @@ class InMemoryPgBackend implements DbBackend {
     }
 
     if (sql.startsWith('SELECT u.*, s.id AS session_id')) {
-      const sess = this.sessions.find((s) => s.token_hash === params[0] && new Date(s.expires_at).getTime() > Date.now());
+      const sess = this.sessions.find(
+        (s) => s.token_hash === params[0] && new Date(s.expires_at).getTime() > Date.now(),
+      );
 
       if (!sess) {
         return { rows: [], rowCount: 0 };
@@ -251,7 +281,9 @@ class InMemoryPgBackend implements DbBackend {
       }
 
       return {
-        rows: [{ ...user, session_id: sess.id, session_client_type: sess.client_type, session_expires_at: sess.expires_at }] as T[],
+        rows: [
+          { ...user, session_id: sess.id, session_client_type: sess.client_type, session_expires_at: sess.expires_at },
+        ] as T[],
         rowCount: 1,
       };
     }
@@ -298,7 +330,10 @@ class InMemoryPgBackend implements DbBackend {
       return { rows: [], rowCount: o ? 1 : 0 };
     }
 
-    if (sql.startsWith("UPDATE payment_orders SET status = 'cancelled'") || sql.startsWith("UPDATE payment_orders SET status = 'failed'")) {
+    if (
+      sql.startsWith("UPDATE payment_orders SET status = 'cancelled'") ||
+      sql.startsWith("UPDATE payment_orders SET status = 'failed'")
+    ) {
       const o = this.paymentOrders.find((row) => row.id === params[0]);
 
       if (o) {
@@ -424,9 +459,9 @@ describe('Phase 2 Auth, Atomic Credits, Zarinpal, Admin & Chat Persistence Flows
     expect(user.creditBalance).toBe(120);
     expect(user.role).toBe('user');
 
-    await expect(
-      registerUser({ email: 'dev@example.com', password: 'Password123', name: 'تکراری' }),
-    ).rejects.toThrow(AuthError);
+    await expect(registerUser({ email: 'dev@example.com', password: 'Password123', name: 'تکراری' })).rejects.toThrow(
+      AuthError,
+    );
 
     const authUser = await authenticateUser({ email: 'dev@example.com', password: 'Password123' });
     expect(authUser.id).toBe(user.id);
@@ -566,9 +601,7 @@ describe('Phase 2 Auth, Atomic Credits, Zarinpal, Admin & Chat Persistence Flows
 
     // User B cannot read or overwrite User A's chat
     expect(await getUserChat(userB.id, created.id)).toBeNull();
-    await expect(
-      saveUserChat({ userId: userB.id, id: created.id, messages: [] }),
-    ).rejects.toThrow(ChatRepoError);
+    await expect(saveUserChat({ userId: userB.id, id: created.id, messages: [] })).rejects.toThrow(ChatRepoError);
 
     const forked = await forkUserChat(userA.id, created.id, 'm1');
     const forkedChat = await getUserChat(userA.id, forked.id);

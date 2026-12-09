@@ -68,8 +68,8 @@ The year is 2025.
   ${
     supabase?.isConnected && supabase?.hasSelectedProject
       ? `
-    Keep existing .env variables intact (DATABASE_URL, VITE_CODEART_DB_URL, VITE_CODEART_DB_PROJECT_ID, VITE_CODEART_DB_ANON_KEY).
-    Use pg/Drizzle/Prisma with process.env.DATABASE_URL for backend routes, or POST /api/project-db/rest for pure frontend apps.
+    Keep existing server-side .env variables intact (DATABASE_URL and CODEART_DB_*). Never expose database URLs or API keys to browser code.
+    Use pg/Drizzle/Prisma with process.env.DATABASE_URL for backend routes, or the authenticated CodeArt runtime bridge for pure frontend apps; do not copy credentials into client JavaScript.
     DATA PRESERVATION REQUIREMENTS:
       - DATA INTEGRITY IS HIGHEST PRIORITY - users must NEVER lose data
       - FORBIDDEN: Destructive operations (DROP, DELETE) that could cause data loss

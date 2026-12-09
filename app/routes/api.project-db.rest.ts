@@ -2,7 +2,8 @@ import type { ActionFunctionArgs } from 'react-router';
 import { z } from 'zod';
 import { readJsonBody } from '~/lib/.server/api/read-body';
 import type { RuntimeEnv } from '~/lib/.server/db/client';
-import { executeProjectRestOperation } from '~/lib/.server/project-db/manager';
+import { executeProjectRestOperation, getProjectDatabaseById } from '~/lib/.server/project-db/manager';
+import { resolveWorkspaceOwner } from '~/lib/.server/runtime/workspace-auth';
 
 const restSchema = z.object({
   projectId: z.string().uuid().optional(),
@@ -20,6 +21,12 @@ export async function action({ request, context }: ActionFunctionArgs) {
   }
 
   const env = context.cloudflare?.env as RuntimeEnv | undefined;
+  const runtimeRequest = request.headers.get('x-codeart-runtime') === 'published-app';
+  const owner = runtimeRequest ? null : await resolveWorkspaceOwner(request, env);
+
+  if (owner instanceof Response) {
+    return owner;
+  }
 
   try {
     const raw = await readJsonBody(request, { maxBytes: 256 * 1024 });
@@ -33,11 +40,35 @@ export async function action({ request, context }: ActionFunctionArgs) {
     }
 
     const projectId = parsed.data.projectId || request.headers.get('x-codeart-project-id') || '';
-    const apiKey = parsed.data.apiKey || request.headers.get('x-codeart-project-key') || '';
+    const suppliedApiKey = parsed.data.apiKey || request.headers.get('x-codeart-project-key') || '';
 
-    if (!projectId || !apiKey) {
-      return Response.json({ error: true, message: 'شناسه و کلید دسترسی پروژه الزامی است.' }, { status: 401 });
+    if (!projectId) {
+      return Response.json({ error: true, message: 'شناسه پروژه الزامی است.' }, { status: 401 });
     }
+
+    const project = await getProjectDatabaseById(projectId, env);
+
+    if (!project || project.status !== 'active') {
+      return Response.json({ error: true, message: 'پروژه دیتابیس یافت نشد.' }, { status: 404 });
+    }
+
+    if (!runtimeRequest && (!owner || project.ownerKey !== owner.ownerKey)) {
+      return Response.json({ error: true, message: 'دسترسی به دیتابیس این پروژه مجاز نیست.' }, { status: 403 });
+    }
+
+    if (
+      runtimeRequest &&
+      request.headers.get('origin') &&
+      request.headers.get('x-codeart-runtime-token') !== project.apiKey
+    ) {
+      return Response.json({ error: true, message: 'درخواست runtime معتبر نیست.' }, { status: 401 });
+    }
+
+    if (!runtimeRequest && suppliedApiKey && suppliedApiKey !== project.apiKey) {
+      return Response.json({ error: true, message: 'کلید پروژه نامعتبر است.' }, { status: 403 });
+    }
+
+    const apiKey = project.apiKey;
 
     const result = await executeProjectRestOperation({
       projectId,

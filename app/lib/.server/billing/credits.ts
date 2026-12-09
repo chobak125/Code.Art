@@ -146,6 +146,7 @@ export async function settleCreditReservation(
     completionTokens: number;
     totalTokens?: number;
     failed?: boolean;
+    runId?: string | null;
   },
   env?: RuntimeEnv,
 ): Promise<SettledUsageResult> {
@@ -154,6 +155,7 @@ export async function settleCreditReservation(
   const promptTokens = Math.max(0, Math.round(input.promptTokens || 0));
   const completionTokens = Math.max(0, Math.round(input.completionTokens || 0));
   const totalTokens = Math.max(0, Math.round(input.totalTokens ?? promptTokens + completionTokens));
+  const settlementId = input.runId?.trim() || reservation.reservationId;
 
   const calculatedCost =
     input.failed && totalTokens === 0
@@ -167,6 +169,43 @@ export async function settleCreditReservation(
         });
 
   return db.withTransaction(async (tx) => {
+    const existingSettlement = await tx.query<{ status: string; actual_cost: number; net_charged: number }>(
+      `SELECT status, actual_cost, net_charged FROM billing_settlements
+       WHERE reservation_id = $1 OR run_id = $2
+       LIMIT 1`,
+      [reservation.reservationId, settlementId],
+    );
+
+    if (existingSettlement.rows[0]?.status === 'settled') {
+      const userResult = await tx.query<UserRow>(`SELECT * FROM users WHERE id = $1`, [reservation.userId]);
+
+      return {
+        actualCost: Number(existingSettlement.rows[0].actual_cost),
+        netCharged: Number(existingSettlement.rows[0].net_charged),
+        balanceAfterSettle: Number(userResult.rows[0]?.credit_balance ?? 0),
+        billedMode: reservation.billedMode,
+      };
+    }
+
+    await tx.query(
+      `INSERT INTO billing_settlements
+       (id, user_id, reservation_id, run_id, status, provider, model, prompt_tokens, completion_tokens, total_tokens, billed_mode)
+       VALUES ($1, $2, $3, $4, 'pending', $5, $6, $7, $8, $9, $10)
+       ON CONFLICT (reservation_id) DO NOTHING`,
+      [
+        settlementId,
+        reservation.userId,
+        reservation.reservationId,
+        settlementId,
+        input.provider,
+        input.model,
+        promptTokens,
+        completionTokens,
+        totalTokens,
+        reservation.billedMode,
+      ],
+    );
+
     const userResult = await tx.query<UserRow>(`SELECT * FROM users WHERE id = $1 FOR UPDATE`, [reservation.userId]);
 
     const user = userResult.rows[0];
@@ -188,6 +227,11 @@ export async function settleCreditReservation(
           reservation.billedMode === 'admin_exempt' ? 0 : calculatedCost,
           reservation.billedMode,
         ],
+      );
+
+      await tx.query(
+        `UPDATE billing_settlements SET status = 'settled', actual_cost = $2, net_charged = 0, settled_at = NOW() WHERE reservation_id = $1`,
+        [reservation.reservationId, calculatedCost],
       );
 
       return {
@@ -278,6 +322,11 @@ export async function settleCreditReservation(
         totalTokens,
         netCharged,
       ],
+    );
+
+    await tx.query(
+      `UPDATE billing_settlements SET status = 'settled', actual_cost = $2, net_charged = $3, settled_at = NOW() WHERE reservation_id = $1`,
+      [reservation.reservationId, calculatedCost, netCharged],
     );
 
     return {

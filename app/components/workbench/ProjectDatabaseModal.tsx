@@ -58,7 +58,6 @@ export function ProjectDatabaseModal({ open, onOpenChange }: { open: boolean; on
 
   const [activeTab, setActiveTab] = useState<DbModalTab>('status');
   const [busy, setBusy] = useState(false);
-  const [revealDsn, setRevealDsn] = useState(false);
   const [confirmDrop, setConfirmDrop] = useState(false);
 
   // Tables state
@@ -146,14 +145,14 @@ export function ProjectDatabaseModal({ open, onOpenChange }: { open: boolean; on
       return;
     }
 
-    void refreshProjectDbStatus(activeWs, revealDsn);
+    void refreshProjectDbStatus(activeWs);
 
     if (activeTab === 'tables') {
       void loadTables();
     } else if (activeTab === 'env') {
       void loadEnvVars(envReveal);
     }
-  }, [open, activeWs, activeTab, revealDsn, envReveal, loadTables, loadEnvVars]);
+  }, [open, activeWs, activeTab, envReveal, loadTables, loadEnvVars]);
 
   const handleProvision = async () => {
     setBusy(true);
@@ -285,15 +284,6 @@ export function ProjectDatabaseModal({ open, onOpenChange }: { open: boolean; on
     }
   };
 
-  const copyText = async (value: string, label: string) => {
-    try {
-      await navigator.clipboard.writeText(value);
-      toast.success(`${label} کپی شد.`);
-    } catch {
-      toast.error('کپی در کلیپ‌بورد انجام نشد.');
-    }
-  };
-
   return (
     <RadixDialog.Root open={open} onOpenChange={onOpenChange}>
       <RadixDialog.Portal>
@@ -399,55 +389,14 @@ export function ProjectDatabaseModal({ open, onOpenChange }: { open: boolean; on
                     </div>
 
                     <div className="p-3.5 rounded-xl border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 space-y-2">
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs text-bolt-elements-textSecondary">
-                          رشته اتصال داخل کانتینر (<span dir="ltr">DATABASE_URL</span>)
-                        </span>
-                        <div className="flex items-center gap-2 text-xs">
-                          <button
-                            type="button"
-                            onClick={() => setRevealDsn((v) => !v)}
-                            className="text-emerald-500 hover:underline"
-                          >
-                            {revealDsn ? 'مخفی‌سازی' : 'نمایش رمز'}
-                          </button>
-                          {projectDb.database.containerDsn && (
-                            <button
-                              type="button"
-                              onClick={() => copyText(projectDb.database!.containerDsn!, 'DATABASE_URL')}
-                              className="text-bolt-elements-textSecondary hover:text-bolt-elements-textPrimary"
-                            >
-                              کپی
-                            </button>
-                          )}
-                        </div>
-                      </div>
+                      <span className="text-xs text-bolt-elements-textSecondary">
+                        اتصال دیتابیس فقط در runtime منتشرشده و سرور CodeArt تزریق می‌شود.
+                      </span>
                       <div
                         dir="ltr"
                         className="p-2.5 rounded-lg bg-bolt-elements-background-depth-3 font-mono text-xs break-all"
                       >
-                        {revealDsn && projectDb.database.containerDsn
-                          ? projectDb.database.containerDsn
-                          : projectDb.database.maskedDsn}
-                      </div>
-                    </div>
-
-                    <div className="p-3.5 rounded-xl border border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 space-y-2">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="text-bolt-elements-textSecondary">کلید دسترسی REST پروژه</span>
-                        <button
-                          type="button"
-                          onClick={() => copyText(projectDb.database!.apiKey, 'کلید REST')}
-                          className="text-emerald-500 hover:underline"
-                        >
-                          کپی کلید
-                        </button>
-                      </div>
-                      <div
-                        dir="ltr"
-                        className="p-2.5 rounded-lg bg-bolt-elements-background-depth-3 font-mono text-xs break-all"
-                      >
-                        {projectDb.database.apiKey}
+                        {projectDb.database.maskedDsn}
                       </div>
                     </div>
 

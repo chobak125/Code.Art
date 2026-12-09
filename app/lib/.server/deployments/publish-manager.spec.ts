@@ -72,6 +72,8 @@ describe('Wave 3: 1-Click Publish, Custom Domain & On-Demand SSL', () => {
     expect(deployed.slug).toBe('rose-salon');
     expect(deployed.status).toBe('live');
     expect(deployed.version).toBe(1);
+    expect(deployed.releaseId).toMatch(/^rose-salon-v1-/);
+    expect(deployed.artifactManifest?.files).toContain('index.html');
     expect(deployed.publicUrl).toBe('https://rose-salon.codeart.ir');
 
     const indexHtml = await fs.readFile(path.join(publishRoot, 'rose-salon', 'index.html'), 'utf8');
@@ -101,6 +103,7 @@ describe('Wave 3: 1-Click Publish, Custom Domain & On-Demand SSL', () => {
       env,
     });
     expect(deployedV2.version).toBe(2);
+    expect(deployedV2.releaseId).toMatch(/^rose-salon-v2-/);
 
     const rolledBack = await rollbackWorkspaceApp({
       ownerKey: 'owner-test-1',
@@ -112,6 +115,7 @@ describe('Wave 3: 1-Click Publish, Custom Domain & On-Demand SSL', () => {
 
     const restoredHtml = await fs.readFile(path.join(publishRoot, 'rose-salon', 'index.html'), 'utf8');
     expect(restoredHtml).toContain('<h1>Rose Salon</h1>');
+    expect(rolledBack.releaseId).toBe(deployed.releaseId);
 
     expect(await checkDomainForOnDemandTls('rose-salon.codeart.ir', env)).toBe(true);
     expect(await checkDomainForOnDemandTls('unknown-app.codeart.ir', env)).toBe(false);
@@ -175,5 +179,38 @@ describe('Wave 3: 1-Click Publish, Custom Domain & On-Demand SSL', () => {
     for (const snapshot of seenSnapshots) {
       await expect(fs.access(snapshot)).rejects.toThrow();
     }
+  });
+
+  it('does not promote a release when the staged health gate fails', async () => {
+    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'codeart-pub-health-'));
+    tempDirs.push(tmp);
+
+    const env = {
+      CODEART_PUBLISH_ROOT: path.join(tmp, 'published'),
+      CODEART_PUBLISH_DOMAIN: 'apps.test',
+      CODEART_WORKSPACES_DIR: path.join(tmp, 'workspaces'),
+    };
+
+    const first = await publishWorkspaceApp({
+      ownerKey: 'owner-health',
+      workspaceId: 'ws-health',
+      requestedSlug: 'health-app',
+      filesSnapshot: [{ relativePath: 'index.html', content: '<h1>stable</h1>' }],
+      env,
+    });
+
+    await expect(
+      publishWorkspaceApp({
+        ownerKey: 'owner-health',
+        workspaceId: 'ws-health',
+        filesSnapshot: [{ relativePath: 'index.html', content: '<h1>broken</h1>' }],
+        env,
+        healthCheck: async () => false,
+      }),
+    ).rejects.toThrow(/بررسی سلامت release/);
+
+    const current = await fs.readFile(path.join(env.CODEART_PUBLISH_ROOT, 'health-app', 'index.html'), 'utf8');
+    expect(current).toContain('stable');
+    expect(first.version).toBe(1);
   });
 });
