@@ -1,5 +1,5 @@
-import { app, BrowserWindow, shell } from 'electron';
 import path from 'node:path';
+import { app, BrowserWindow, shell } from 'electron';
 import { isDev } from '../utils/constants';
 import { store } from '../utils/store';
 
@@ -23,7 +23,7 @@ export function createWindow(rendererURL: string) {
       preload: preloadPath,
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true,
     },
   });
 
@@ -31,10 +31,20 @@ export function createWindow(rendererURL: string) {
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//i.test(url) && !url.startsWith('http://localhost') && !url.startsWith('http://127.0.0.1')) {
       void shell.openExternal(url);
-      return { action: 'deny' };
     }
 
-    return { action: 'allow' };
+    return { action: 'deny' };
+  });
+
+  const rendererOrigin = new URL(rendererURL).origin;
+  win.webContents.on('will-navigate', (event, url) => {
+    if (new URL(url).origin !== rendererOrigin) {
+      event.preventDefault();
+
+      if (/^https?:\/\//i.test(url)) {
+        void shell.openExternal(url);
+      }
+    }
   });
 
   win.loadURL(rendererURL).catch((err) => {

@@ -1,19 +1,22 @@
 /// <reference types="vite/client" />
-import { spawn, type ChildProcess } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import electron, { app, BrowserWindow, dialog, ipcMain, protocol, session } from 'electron';
+import electron, { app, BrowserWindow, dialog, ipcMain, protocol, session, type IpcMainInvokeEvent } from 'electron';
 import log from 'electron-log';
 import { createRequestHandler, RouterContextProvider } from 'react-router';
 import * as pkg from '../../package.json';
+import type { WorkspaceContinuationBinding } from '../../shared/workspace-continuation-contract';
+import { planWorkspaceContinuation } from '../../shared/workspace-continuation-contract';
 import { setupMenu } from './ui/menu';
 import { createWindow } from './ui/window';
 import { setupAutoUpdater } from './utils/auto-update';
 import {
   abortCodexExec,
+  applyLocalWorkspaceContinuation,
   checkCodexCliStatus,
   loginCodexCliWithBrowser,
   logoutCodexCli,
+  readLocalWorkspaceContinuationSnapshot,
   readLocalWorkspaceSnapshot,
   replayDesktopCodexRun,
   resolveSafeLocalPath,
@@ -69,63 +72,132 @@ declare global {
   var __electron__: typeof electron;
 }
 
-const activeLocalShells = new Map<string, ChildProcess>();
+function requireTrustedDesktopSender(event: IpcMainInvokeEvent, getMainWindow: () => BrowserWindow | null): void {
+  const win = getMainWindow();
+
+  if (
+    !win ||
+    win.isDestroyed() ||
+    event.sender !== win.webContents ||
+    event.senderFrame !== win.webContents.mainFrame
+  ) {
+    throw new Error('درخواست IPC از renderer معتبر CodeArt صادر نشده است.');
+  }
+}
+
+function getGrantedWorkspaceDir(): string {
+  const saved = store.get('desktop:workspaceDir');
+
+  if (typeof saved !== 'string' || !path.isAbsolute(saved)) {
+    throw new Error('ابتدا پوشه پروژه محلی را از پنجره انتخاب پوشه CodeArt انتخاب کنید.');
+  }
+
+  return path.resolve(saved);
+}
+
+function normalizeDesktopServerUrl(raw: string): string {
+  const parsed = new URL(raw.trim());
+  const isLoopback = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1' || parsed.hostname === '::1';
+
+  if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && isLoopback)) {
+    throw new Error('سرور دسکتاپ باید HTTPS باشد؛ HTTP فقط برای localhost مجاز است.');
+  }
+
+  return parsed.origin;
+}
 
 function registerDesktopIpcHandlers(getMainWindow: () => BrowserWindow | null) {
-  ipcMain.handle('codeart:desktop:get-version', () => app.getVersion());
+  ipcMain.handle('codeart:desktop:get-version', (event) => {
+    requireTrustedDesktopSender(event, getMainWindow);
+    return app.getVersion();
+  });
 
-  ipcMain.handle('codeart:vault:get-api-keys', () => readLocalApiKeys());
-  ipcMain.handle('codeart:vault:save-api-keys', (_event, keys: Record<string, string>) => {
+  ipcMain.handle('codeart:vault:get-api-keys', (event) => {
+    requireTrustedDesktopSender(event, getMainWindow);
+    return readLocalApiKeys();
+  });
+  ipcMain.handle('codeart:vault:save-api-keys', (event, keys: Record<string, string>) => {
+    requireTrustedDesktopSender(event, getMainWindow);
     saveLocalApiKeys(keys || {});
+
     return true;
   });
 
-  ipcMain.handle('codeart:vault:get-auth', () => {
+  ipcMain.handle('codeart:vault:get-auth', (event) => {
+    requireTrustedDesktopSender(event, getMainWindow);
+
     const serverUrl = (store.get('desktop:serverUrl') as string | undefined) || '';
+
+    return { serverUrl, connected: Boolean(readVaultSecret('desktopToken')) };
+  });
+
+  ipcMain.handle(
+    'codeart:vault:connect',
+    async (event, payload: { serverUrl: string; email: string; password: string }) => {
+      requireTrustedDesktopSender(event, getMainWindow);
+
+      const serverUrl = normalizeDesktopServerUrl(payload?.serverUrl || '');
+
+      const response = await fetch(`${serverUrl}/api/auth/desktop-token`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CodeArt-Client': 'electron' },
+        body: JSON.stringify({ email: payload?.email?.trim(), password: payload?.password }),
+      });
+
+      const data = (await response.json().catch(() => ({}))) as { token?: string; message?: string };
+
+      if (!response.ok || !data.token) {
+        throw new Error(data.message || 'اتصال به حساب کاربری CodeArt ناموفق بود.');
+      }
+
+      saveVaultSecret('desktopToken', data.token);
+      store.set('desktop:serverUrl', serverUrl);
+
+      return { connected: true };
+    },
+  );
+
+  ipcMain.handle('codeart:vault:disconnect', async (event) => {
+    requireTrustedDesktopSender(event, getMainWindow);
+
+    const serverUrl = store.get('desktop:serverUrl');
     const token = readVaultSecret('desktopToken');
 
-    return { serverUrl, token };
-  });
-
-  ipcMain.handle('codeart:vault:save-auth', (_event, payload: { serverUrl?: string; token?: string | null }) => {
-    if (typeof payload?.serverUrl === 'string') {
-      store.set('desktop:serverUrl', payload.serverUrl.trim());
+    if (typeof serverUrl === 'string' && token) {
+      await fetch(`${serverUrl}/api/auth/logout`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'X-CodeArt-Client': 'electron' },
+      }).catch(() => undefined);
     }
 
-    if (payload?.token !== undefined) {
-      saveVaultSecret('desktopToken', payload.token);
-    }
+    saveVaultSecret('desktopToken', null);
 
     return true;
   });
 
-  ipcMain.handle('codeart:codex:status', async () => {
+  ipcMain.handle('codeart:codex:status', async (event) => {
+    requireTrustedDesktopSender(event, getMainWindow);
     return checkCodexCliStatus(process.env);
   });
 
-  ipcMain.handle('codeart:codex:login', async () => {
+  ipcMain.handle('codeart:codex:login', async (event) => {
+    requireTrustedDesktopSender(event, getMainWindow);
     return loginCodexCliWithBrowser();
   });
 
-  ipcMain.handle('codeart:codex:logout', async () => {
+  ipcMain.handle('codeart:codex:logout', async (event) => {
+    requireTrustedDesktopSender(event, getMainWindow);
     return logoutCodexCli();
   });
 
-  ipcMain.handle('codeart:codex:get-workspace-dir', () => {
+  ipcMain.handle('codeart:codex:get-workspace-dir', (event) => {
+    requireTrustedDesktopSender(event, getMainWindow);
     return (store.get('desktop:workspaceDir') as string | undefined) || null;
   });
 
-  ipcMain.handle('codeart:codex:set-workspace-dir', (_event, dir: string | null) => {
-    if (!dir) {
-      store.delete('desktop:workspaceDir');
-    } else {
-      store.set('desktop:workspaceDir', path.resolve(dir));
-    }
+  ipcMain.handle('codeart:codex:select-workspace-dir', async (event) => {
+    requireTrustedDesktopSender(event, getMainWindow);
 
-    return true;
-  });
-
-  ipcMain.handle('codeart:codex:select-workspace-dir', async () => {
     const win = getMainWindow();
 
     const res = win
@@ -148,37 +220,153 @@ function registerDesktopIpcHandlers(getMainWindow: () => BrowserWindow | null) {
     return chosen;
   });
 
-  ipcMain.handle('codeart:codex:read-snapshot', async (_event, dir: string) => {
-    if (!dir) {
-      return [];
+  ipcMain.handle('codeart:continuation:sync', async (event, rawWorkspaceId: string) => {
+    requireTrustedDesktopSender(event, getMainWindow);
+
+    const workspaceId = String(rawWorkspaceId || '').trim();
+
+    if (!workspaceId || workspaceId.length > 80) {
+      throw new Error('شناسه پروژه سرور نامعتبر است.');
     }
 
-    return readLocalWorkspaceSnapshot(dir, 250);
+    const localWorkspaceDir = getGrantedWorkspaceDir();
+    const remote = getConfiguredRemoteServer();
+
+    if (!remote?.token) {
+      throw new Error('ابتدا اپلیکیشن دسکتاپ را به حساب سرور CodeArt متصل کنید.');
+    }
+
+    const localSnapshot = await readLocalWorkspaceContinuationSnapshot(localWorkspaceDir);
+    const existingBinding = store.get('desktop:continuationBinding') as WorkspaceContinuationBinding | undefined;
+
+    const sameBinding =
+      existingBinding?.localWorkspaceDir === localWorkspaceDir && existingBinding.serverWorkspaceId === workspaceId;
+
+    const baseManifest = sameBinding ? existingBinding.baseManifest : null;
+    const headers = { Authorization: `Bearer ${remote.token}`, 'X-CodeArt-Client': 'electron' };
+
+    const snapshotResponse = await fetch(
+      `${remote.origin}/api/runtime/workspace?workspaceId=${encodeURIComponent(workspaceId)}&continuation=1`,
+      { headers },
+    );
+
+    if (!snapshotResponse.ok) {
+      throw new Error('دریافت snapshot پروژه سرور ناموفق بود.');
+    }
+
+    const { snapshot: serverSnapshot } = (await snapshotResponse.json()) as {
+      snapshot: Awaited<ReturnType<typeof readLocalWorkspaceContinuationSnapshot>>;
+    };
+    const plan = planWorkspaceContinuation({
+      base: baseManifest,
+      local: localSnapshot.manifest,
+      server: serverSnapshot.manifest,
+    });
+
+    if (plan.conflicts.length > 0) {
+      return { appliedCount: 0, conflicts: plan.conflicts.map((item) => item.relativePath), deletePaths: [] };
+    }
+
+    const pushResponse = await fetch(`${remote.origin}/api/runtime/workspace`, {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'continue-push', workspaceId, baseManifest, localSnapshot }),
+    });
+    const pushResult = (await pushResponse.json()) as {
+      snapshot?: typeof serverSnapshot;
+      appliedPaths?: string[];
+      conflicts?: Array<{ relativePath: string }>;
+      message?: string;
+    };
+
+    if (pushResponse.status === 409) {
+      return {
+        appliedCount: 0,
+        conflicts: (pushResult.conflicts ?? []).map((item) => item.relativePath),
+        deletePaths: [],
+      };
+    }
+
+    if (!pushResponse.ok || !pushResult.snapshot) {
+      throw new Error(pushResult.message || 'همگام‌سازی امن پروژه با سرور ناموفق بود.');
+    }
+
+    const finalSnapshot = pushResult.snapshot;
+    const finalFiles = new Map(finalSnapshot.files.map((file) => [file.relativePath, file]));
+
+    const filesToLocal = plan.serverChanged
+      .map((relativePath) => finalFiles.get(relativePath))
+      .filter((file): file is NonNullable<typeof file> => Boolean(file));
+    const deletePaths = finalSnapshot.manifest.complete
+      ? plan.serverChanged.filter((relativePath) => !finalFiles.has(relativePath))
+      : [];
+    await applyLocalWorkspaceContinuation({ rootDir: localWorkspaceDir, files: filesToLocal, deletePaths });
+
+    const convergedLocal = await readLocalWorkspaceContinuationSnapshot(localWorkspaceDir);
+
+    const convergence = planWorkspaceContinuation({
+      base: finalSnapshot.manifest,
+      local: convergedLocal.manifest,
+      server: finalSnapshot.manifest,
+    });
+
+    if (convergence.localChanged.length > 0) {
+      throw new Error('همگام‌سازی کامل نشد و binding ذخیره نشد؛ فایل‌های محلی را بررسی کنید.');
+    }
+
+    store.set('desktop:continuationBinding', {
+      version: 1,
+      localWorkspaceDir,
+      serverWorkspaceId: workspaceId,
+      baseManifest: convergedLocal.manifest,
+      updatedAt: new Date().toISOString(),
+    } satisfies WorkspaceContinuationBinding);
+
+    return {
+      appliedCount: (pushResult.appliedPaths?.length ?? 0) + filesToLocal.length + deletePaths.length,
+      conflicts: [],
+      deletePaths,
+    };
   });
 
-  ipcMain.handle('codeart:codex:read-file', async (_event, payload: { workspaceDir: string; relativePath: string }) => {
-    const target = resolveSafeLocalPath(payload.workspaceDir, payload.relativePath);
+  ipcMain.handle('codeart:codex:read-snapshot', async (event) => {
+    requireTrustedDesktopSender(event, getMainWindow);
+    return readLocalWorkspaceSnapshot(getGrantedWorkspaceDir(), 250);
+  });
+
+  ipcMain.handle('codeart:codex:read-file', async (event, payload: { relativePath: string }) => {
+    requireTrustedDesktopSender(event, getMainWindow);
+
+    const target = resolveSafeLocalPath(getGrantedWorkspaceDir(), payload?.relativePath || '');
+
     return fs.readFile(target, 'utf8');
   });
 
-  ipcMain.handle(
-    'codeart:codex:write-file',
-    async (_event, payload: { workspaceDir: string; relativePath: string; content: string }) => {
-      const target = resolveSafeLocalPath(payload.workspaceDir, payload.relativePath);
-      await fs.mkdir(path.dirname(target), { recursive: true });
-      await fs.writeFile(target, payload.content, 'utf8');
+  ipcMain.handle('codeart:codex:write-file', async (event, payload: { relativePath: string; content: string }) => {
+    requireTrustedDesktopSender(event, getMainWindow);
 
-      return true;
-    },
-  );
+    const target = resolveSafeLocalPath(getGrantedWorkspaceDir(), payload?.relativePath || '');
+    await fs.mkdir(path.dirname(target), { recursive: true });
+    await fs.writeFile(target, typeof payload?.content === 'string' ? payload.content : '', 'utf8');
+
+    return true;
+  });
+
+  ipcMain.handle('codeart:codex:delete-file', async (event, payload: { relativePath: string }) => {
+    requireTrustedDesktopSender(event, getMainWindow);
+
+    const target = resolveSafeLocalPath(getGrantedWorkspaceDir(), payload?.relativePath || '');
+    await fs.rm(target, { force: true });
+
+    return true;
+  });
 
   ipcMain.handle(
     'codeart:codex:run',
     async (
-      _event,
+      event,
       payload: {
         requestId: string;
-        workspaceDir: string;
         prompt: string;
         model?: string;
         fullAuto?: boolean;
@@ -186,14 +374,18 @@ function registerDesktopIpcHandlers(getMainWindow: () => BrowserWindow | null) {
         images?: Array<{ label: string; dataUrl: string }>;
       },
     ) => {
-      if (!payload?.workspaceDir || !payload?.prompt) {
+      requireTrustedDesktopSender(event, getMainWindow);
+
+      if (!payload?.requestId || !payload?.prompt) {
         return { started: false, error: 'مسیر پروژه محلی یا متن دستور نامعتبر است.' };
       }
+
+      const workspaceDir = getGrantedWorkspaceDir();
 
       const savedImagePaths: string[] = [];
 
       if (Array.isArray(payload.images) && payload.images.length > 0) {
-        const auditDir = path.join(path.resolve(payload.workspaceDir), '.codeart', 'audit');
+        const auditDir = resolveSafeLocalPath(workspaceDir, '.codeart/audit');
         await fs.mkdir(auditDir, { recursive: true }).catch(() => undefined);
 
         for (let i = 0; i < Math.min(payload.images.length, 4); i++) {
@@ -214,7 +406,7 @@ function registerDesktopIpcHandlers(getMainWindow: () => BrowserWindow | null) {
 
       spawnCodexExec({
         requestId: payload.requestId,
-        workspaceDir: payload.workspaceDir,
+        workspaceDir,
         prompt: payload.prompt,
         model: payload.model,
         fullAuto: payload.fullAuto,
@@ -234,80 +426,18 @@ function registerDesktopIpcHandlers(getMainWindow: () => BrowserWindow | null) {
     },
   );
 
-  ipcMain.handle('codeart:codex:abort', (_event, requestId: string) => {
+  ipcMain.handle('codeart:codex:abort', (event, requestId: string) => {
+    requireTrustedDesktopSender(event, getMainWindow);
     return abortCodexExec(requestId);
   });
 
-  ipcMain.handle('codeart:codex:replay', (_event, payload: { runId: string; afterSequence?: number }) => {
+  ipcMain.handle('codeart:codex:replay', (event, payload: { runId: string; afterSequence?: number }) => {
+    requireTrustedDesktopSender(event, getMainWindow);
     return replayDesktopCodexRun(
       path.join(app.getPath('userData'), 'execution-runs'),
       payload.runId,
       payload.afterSequence ?? 0,
     );
-  });
-
-  ipcMain.handle(
-    'codeart:local-shell:run',
-    (_event, payload: { processId: string; workspaceDir: string; command: string }) => {
-      if (!payload?.workspaceDir || !payload?.command) {
-        return { started: false };
-      }
-
-      const child = spawn(payload.command, {
-        cwd: path.resolve(payload.workspaceDir),
-        shell: true,
-        stdio: ['ignore', 'pipe', 'pipe'],
-        windowsHide: true,
-      });
-
-      activeLocalShells.set(payload.processId, child);
-
-      const emit = (evt: Record<string, unknown>) => {
-        const win = getMainWindow();
-
-        if (win && !win.isDestroyed()) {
-          win.webContents.send('codeart:local-shell:event', evt);
-        }
-      };
-
-      child.stdout?.on('data', (d: Buffer) => {
-        emit({ processId: payload.processId, type: 'stdout', data: Buffer.from(d).toString('utf8') });
-      });
-
-      child.stderr?.on('data', (d: Buffer) => {
-        emit({ processId: payload.processId, type: 'stderr', data: Buffer.from(d).toString('utf8') });
-      });
-
-      child.on('close', (code) => {
-        activeLocalShells.delete(payload.processId);
-        emit({ processId: payload.processId, type: 'exit', code: code ?? 0 });
-      });
-
-      child.on('error', (err) => {
-        activeLocalShells.delete(payload.processId);
-        emit({ processId: payload.processId, type: 'stderr', data: err.message });
-        emit({ processId: payload.processId, type: 'exit', code: 1 });
-      });
-
-      return { started: true };
-    },
-  );
-
-  ipcMain.handle('codeart:local-shell:stop', (_event, processId: string) => {
-    const child = activeLocalShells.get(processId);
-
-    if (!child) {
-      return false;
-    }
-
-    activeLocalShells.delete(processId);
-
-    try {
-      child.kill('SIGTERM');
-      return true;
-    } catch {
-      return false;
-    }
   });
 }
 
@@ -321,11 +451,7 @@ function getConfiguredRemoteServer(): { origin: string; wsOrigin: string; token:
   }
 
   try {
-    const parsed = new URL(rawUrl);
-
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      return null;
-    }
+    const parsed = new URL(normalizeDesktopServerUrl(rawUrl));
 
     const origin = parsed.origin;
     const localOrigin = `http://localhost:${DEFAULT_PORT}`;

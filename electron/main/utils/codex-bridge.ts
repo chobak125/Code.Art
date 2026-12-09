@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { promises as fs, realpathSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -14,6 +15,13 @@ import {
   type ExecutionRunSnapshot,
   type LegacyExecutionEvent,
 } from '../../../shared/execution-product-contract';
+import {
+  createWorkspaceManifest,
+  isSecretWorkspacePath,
+  normalizeWorkspaceRelativePath,
+  type WorkspaceContinuationSnapshot,
+  type WorkspaceFileRevision,
+} from '../../../shared/workspace-continuation-contract';
 
 export interface CodexQuotaWindowInfo {
   usedPercent: number;
@@ -411,6 +419,124 @@ export async function readLocalWorkspaceSnapshot(rootDir: string, maxFiles = 200
   return files;
 }
 
+export async function readLocalWorkspaceContinuationSnapshot(rootDir: string): Promise<WorkspaceContinuationSnapshot> {
+  const root = path.resolve(rootDir);
+  const files: LocalFileEntry[] = [];
+  const revisions: WorkspaceFileRevision[] = [];
+
+  let totalBytes = 0;
+  let complete = true;
+
+  async function walk(dir: string): Promise<void> {
+    const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
+
+    for (const entry of entries) {
+      if (files.length >= 250 || totalBytes >= 3 * 1024 * 1024) {
+        complete = false;
+        return;
+      }
+
+      if (entry.isSymbolicLink() || IGNORED_DIRS.has(entry.name)) {
+        continue;
+      }
+
+      const absolutePath = path.join(dir, entry.name);
+      const relativePath = path.relative(root, absolutePath).replace(/\\/g, '/');
+
+      if (entry.isDirectory()) {
+        await walk(absolutePath);
+        continue;
+      }
+
+      if (!entry.isFile() || isSecretWorkspacePath(relativePath)) {
+        continue;
+      }
+
+      const stat = await fs.stat(absolutePath).catch(() => null);
+
+      if (!stat) {
+        continue;
+      }
+
+      if (stat.size > 512 * 1024 || totalBytes + stat.size > 3 * 1024 * 1024) {
+        complete = false;
+        continue;
+      }
+
+      const buffer = Buffer.from(await fs.readFile(absolutePath));
+      const isBinary = buffer.includes(0);
+      totalBytes += buffer.byteLength;
+      files.push({
+        relativePath,
+        content: isBinary ? buffer.toString('base64') : buffer.toString('utf8'),
+        isBinary,
+      });
+      revisions.push({
+        relativePath,
+        revision: createHash('sha256').update(buffer).digest('hex'),
+        size: buffer.byteLength,
+        isBinary,
+      });
+    }
+  }
+
+  await walk(root);
+
+  return { files, manifest: createWorkspaceManifest(revisions, complete) };
+}
+
+export async function applyLocalWorkspaceContinuation(input: {
+  rootDir: string;
+  files: LocalFileEntry[];
+  deletePaths: string[];
+}): Promise<void> {
+  const root = path.resolve(input.rootDir);
+  const backups = new Map<string, Buffer | null>();
+  const touched = [...new Set([...input.files.map((file) => file.relativePath), ...input.deletePaths])];
+
+  for (const relativePath of touched) {
+    const normalized = normalizeWorkspaceRelativePath(relativePath);
+
+    if (isSecretWorkspacePath(normalized)) {
+      throw new Error(`فایل غیرمجاز در همگام‌سازی: ${relativePath}`);
+    }
+
+    const target = resolveSafeLocalPath(root, normalized);
+    backups.set(target, await fs.readFile(target).catch(() => null));
+  }
+
+  try {
+    for (const file of input.files) {
+      const target = resolveSafeLocalPath(root, normalizeWorkspaceRelativePath(file.relativePath));
+      const buffer = Buffer.from(file.content, file.isBinary ? 'base64' : 'utf8');
+      await fs.mkdir(path.dirname(target), { recursive: true });
+
+      const temp = `${target}.${process.pid}.${Date.now()}.tmp`;
+      await fs.writeFile(temp, buffer);
+      await fs.rename(temp, target).catch(async () => {
+        await fs.rm(target, { force: true });
+        await fs.rename(temp, target);
+      });
+    }
+
+    for (const relativePath of input.deletePaths) {
+      await fs.rm(resolveSafeLocalPath(root, normalizeWorkspaceRelativePath(relativePath)), { force: true });
+    }
+  } catch (error) {
+    await Promise.all(
+      [...backups.entries()].map(async ([target, content]) => {
+        if (content === null) {
+          await fs.rm(target, { force: true });
+        } else {
+          await fs.mkdir(path.dirname(target), { recursive: true });
+          await fs.writeFile(target, content);
+        }
+      }),
+    );
+    throw error;
+  }
+}
+
 export function buildCodexExecArgs(input: {
   prompt?: string;
   model?: string;
@@ -505,10 +631,7 @@ export function extractTextFromCodexJsonLine(line: string): {
   }
 }
 
-const activeCodexProcesses = new Map<
-  string,
-  { child: ChildProcess; cancel: () => void }
->();
+const activeCodexProcesses = new Map<string, { child: ChildProcess; cancel: () => void }>();
 const desktopRunSnapshots = new Map<string, ExecutionRunSnapshot>();
 const desktopRunWrites = new Map<string, Promise<void>>();
 
@@ -519,30 +642,49 @@ function desktopRunPath(journalDir: string, runId: string): string {
 
 async function persistDesktopRun(journalDir: string, snapshot: ExecutionRunSnapshot): Promise<void> {
   const target = desktopRunPath(journalDir, snapshot.run.runId);
+
   const queued = (desktopRunWrites.get(target) ?? Promise.resolve()).then(async () => {
     await fs.mkdir(journalDir, { recursive: true });
+
     const temp = `${target}.${process.pid}.${Date.now()}.tmp`;
     await fs.writeFile(temp, JSON.stringify(snapshot), 'utf8');
+
     try {
       await fs.rename(temp, target);
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
-      if (code !== 'EPERM' && code !== 'EEXIST') throw error;
+
+      if (code !== 'EPERM' && code !== 'EEXIST') {
+        throw error;
+      }
+
       await fs.rm(target, { force: true });
       await fs.rename(temp, target);
     }
   });
-  desktopRunWrites.set(target, queued.catch(() => undefined));
+  desktopRunWrites.set(
+    target,
+    queued.catch(() => undefined),
+  );
   await queued;
 }
 
 async function loadDesktopRun(journalDir: string, runId: string): Promise<ExecutionRunSnapshot | null> {
   const cached = desktopRunSnapshots.get(runId);
-  if (cached) return cached;
+
+  if (cached) {
+    return cached;
+  }
+
   try {
     const snapshot = JSON.parse(await fs.readFile(desktopRunPath(journalDir, runId), 'utf8')) as ExecutionRunSnapshot;
-    if (snapshot.run.runId !== runId) return null;
+
+    if (snapshot.run.runId !== runId) {
+      return null;
+    }
+
     desktopRunSnapshots.set(runId, snapshot);
+
     return snapshot;
   } catch {
     return null;
@@ -551,8 +693,16 @@ async function loadDesktopRun(journalDir: string, runId: string): Promise<Execut
 
 export async function replayDesktopCodexRun(journalDir: string, runId: string, afterSequence = 0) {
   let snapshot = await loadDesktopRun(journalDir, runId);
-  if (!snapshot) return null;
-  if (!activeCodexProcesses.has(runId) && !isTerminalExecutionStatus(snapshot.run.status) && snapshot.run.status !== 'queued') {
+
+  if (!snapshot) {
+    return null;
+  }
+
+  if (
+    !activeCodexProcesses.has(runId) &&
+    !isTerminalExecutionStatus(snapshot.run.status) &&
+    snapshot.run.status !== 'queued'
+  ) {
     const report = {
       outcome: 'interrupted' as const,
       summary: 'The desktop process restarted before completion. Side effects were not replayed.',
@@ -565,6 +715,7 @@ export async function replayDesktopCodexRun(journalDir: string, runId: string, a
     desktopRunSnapshots.set(runId, snapshot);
     await persistDesktopRun(journalDir, snapshot);
   }
+
   return { run: snapshot.run, events: replayExecutionEvents(snapshot, afterSequence) };
 }
 
@@ -601,6 +752,7 @@ export function spawnCodexExec(input: {
   });
 
   const webToolPath = path.resolve(process.cwd(), 'scripts', 'codeart-web.mjs');
+
   const childEnv: NodeJS.ProcessEnv = {
     ...process.env,
     CODEART_WEB_TOOL: webToolPath,
@@ -634,10 +786,20 @@ export function spawnCodexExec(input: {
 
   const emit = (legacy: LegacyExecutionEvent & { requestId?: string }) => {
     const normalized = normalizeLegacyExecutionEvent(legacy);
-    const next = appendExecutionEvent(snapshot, normalized.type, normalized.payload, normalized.terminal
-      ? { status: terminalStatusForReport(normalized.terminal), report: normalized.terminal }
-      : undefined);
-    if (next === snapshot) return;
+
+    const next = appendExecutionEvent(
+      snapshot,
+      normalized.type,
+      normalized.payload,
+      normalized.terminal
+        ? { status: terminalStatusForReport(normalized.terminal), report: normalized.terminal }
+        : undefined,
+    );
+
+    if (next === snapshot) {
+      return;
+    }
+
     snapshot = next;
     desktopRunSnapshots.set(input.requestId, snapshot);
     void persistDesktopRun(input.journalDir, snapshot);
@@ -757,6 +919,7 @@ export function abortCodexExec(requestId: string): boolean {
 
   activeCodexProcesses.delete(requestId);
   active.cancel();
+
   const child = active.child;
 
   try {

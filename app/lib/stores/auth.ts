@@ -67,14 +67,9 @@ function isTestRuntime(): boolean {
 
 export function getClientHeaders(): Record<string, string> {
   const headers: Record<string, string> = {};
-  const desktop = desktopStore.get();
 
   if (isDesktopClient()) {
     headers['X-CodeArt-Client'] = 'electron';
-  }
-
-  if (desktop.desktopToken) {
-    headers.Authorization = `Bearer ${desktop.desktopToken}`;
   }
 
   return headers;

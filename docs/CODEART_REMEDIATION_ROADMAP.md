@@ -4,15 +4,15 @@
 
 ## Document control
 
-| Field | Value |
-|---|---|
-| Last updated | 2026-12-09 10:56 +03:30 |
-| Repository | `D:\1405\Mos\Code.Art` |
-| Baseline branch | `main` |
-| Baseline commit | `17eb6dc5adb632fe2f2d301f3fb741ccde692fe6b` |
-| Current phase | Phase 4 — API/Codex parity and durable orchestration |
-| Implementation status | Phases 0–3 implementation retained; Phase 4 deterministic product contract, adapters, durable journals, replay, cancellation, restart classification, and normalized usage implemented and locally validated; external/live gates remain explicit |
-| Product priority | High-quality request-to-working-product behavior before commercial checkout work |
+| Field                 | Value                                                                                                                                                                                                                                                   |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Last updated          | 2026-12-09 12:05 +03:30                                                                                                                                                                                                                                 |
+| Repository            | `D:\1405\Mos\Code.Art`                                                                                                                                                                                                                                  |
+| Baseline branch       | `main`                                                                                                                                                                                                                                                  |
+| Baseline commit       | `17eb6dc5adb632fe2f2d301f3fb741ccde692fe6b`                                                                                                                                                                                                             |
+| Current phase         | Phase 5 — Unified web/desktop continuation                                                                                                                                                                                                              |
+| Implementation status | Phases 0–4 implementation retained; Phase 5 explicit local/server binding, conflict-safe bidirectional continuation, hardened Electron IPC/vault, and desktop/server convergence implemented and locally validated; external/live gates remain explicit |
+| Product priority      | High-quality request-to-working-product behavior before commercial checkout work                                                                                                                                                                        |
 
 ## Product target
 
@@ -54,20 +54,20 @@ Evidence required to close
 
 ## User-request behavior contract
 
-| User situation | Required behavior |
-|---|---|
-| Question or idea discussion | Explain or analyze without changing project files. |
-| Clear build request | Act using reasonable low-risk decisions; do not force a generic questionnaire. |
-| Material ambiguity | Ask a short question only when the answer meaningfully changes the product. |
-| Plan request | Inspect relevant project context read-only and produce an implementation plan without editing. |
-| New project | Derive product structure, workflows, and visual direction from the actual request, not a canned domain template. |
-| Existing project | Inspect relevant code, preserve existing contracts and healthy behavior, and constrain change scope. |
-| Small edit | Make a surgical change; do not redesign or add unrelated features. |
-| Bug report | Reproduce where practical, diagnose, fix, and verify again. |
-| Visual reference | Translate the reference into testable design decisions and compare the rendered result. |
-| External dependency | State the required connection or secret; do not present mocks as completed integration. |
-| Follow-up turn | Retain accepted requirements, constraints, and decisions without reintroducing rejected scope. |
-| Completion | Report what was implemented and verified, and explicitly identify blocked or unavailable checks. |
+| User situation              | Required behavior                                                                                                |
+| --------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| Question or idea discussion | Explain or analyze without changing project files.                                                               |
+| Clear build request         | Act using reasonable low-risk decisions; do not force a generic questionnaire.                                   |
+| Material ambiguity          | Ask a short question only when the answer meaningfully changes the product.                                      |
+| Plan request                | Inspect relevant project context read-only and produce an implementation plan without editing.                   |
+| New project                 | Derive product structure, workflows, and visual direction from the actual request, not a canned domain template. |
+| Existing project            | Inspect relevant code, preserve existing contracts and healthy behavior, and constrain change scope.             |
+| Small edit                  | Make a surgical change; do not redesign or add unrelated features.                                               |
+| Bug report                  | Reproduce where practical, diagnose, fix, and verify again.                                                      |
+| Visual reference            | Translate the reference into testable design decisions and compare the rendered result.                          |
+| External dependency         | State the required connection or secret; do not present mocks as completed integration.                          |
+| Follow-up turn              | Retain accepted requirements, constraints, and decisions without reintroducing rejected scope.                   |
+| Completion                  | Report what was implemented and verified, and explicitly identify blocked or unavailable checks.                 |
 
 Technical defaults such as secure configuration, loading/error/empty states, validation, accessibility, responsiveness, and language direction are allowed. Unrequested dashboards, authentication, payments, admin panels, fixed themes, or domain features are not allowed defaults.
 
@@ -77,19 +77,19 @@ Captured on 2026-12-08 against baseline commit `7437e60f6e121f8eadbef86b89072d03
 
 Detailed evidence, rerun classification, skip inventory, and the behavior-gap matrix are in [`docs/remediation/PHASE0_EVIDENCE.md`](./remediation/PHASE0_EVIDENCE.md). The frozen live-output corpus and thresholds are in [`docs/remediation/QUALITY_EVALUATION_SET.json`](./remediation/QUALITY_EVALUATION_SET.json). Source-level cards are in [`docs/remediation/PHASE1_PHASE2_WORK_ITEM_CARDS.md`](./remediation/PHASE1_PHASE2_WORK_ITEM_CARDS.md).
 
-| Check | Result | Scope / note |
-|---|---|---|
-| Git working tree before documentation edit | Clean | `git status --porcelain=v1` returned no entries. |
-| TypeScript | Passed, exit `0` | `pnpm exec tsc --noEmit --incremental false --pretty false` |
-| Targeted preservation tests | Passed: 5 files, 70 tests | Agent loop, server agent completion, discovery, shared project tools, project MCP runtime. |
-| Phase 0 gap characterization | Passed: 1 file, 4 tests | Reproduces `CTX-01`, `PLAN-01`, `VER-01`, and `VER-03`; defect-preserving tests must be replaced during remediation. |
-| Full unit/integration suite | Failed, exit `1` | 132 files: 125 passed, 4 failed, 3 skipped. 949 tests: 937 passed, 7 failed, 5 skipped. Two performance failures reproduced; five failures passed in isolation and remain load-sensitive. |
-| Production build | Passed, exit `0` | React Router production build completed in approximately 7.01s. |
-| Docker live sandbox | Passed: 1 file, 1 test | Explicitly enabled with `CODEART_TEST_DOCKER_LIVE=1`; 17.08s total. |
-| PostgreSQL/project DB live suites | Blocked, not passed | `CODEART_TEST_PG_URL` was unavailable; 4 required tests across 2 suites remain unexecuted. |
-| Playwright inventory | 30 tests in 7 files discovered | Inventory only; no E2E execution is claimed. |
-| Live model/provider comparison | Blocked, not passed | Fixed corpus coverage is 0/12. No authenticated disposable CodeArt product/provider fixture with usage capture was available. |
-| Codex connectivity | Inspected only | Installation/login connectivity was checked separately; it is not product-path quality evidence. |
+| Check                                      | Result                         | Scope / note                                                                                                                                                                              |
+| ------------------------------------------ | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Git working tree before documentation edit | Clean                          | `git status --porcelain=v1` returned no entries.                                                                                                                                          |
+| TypeScript                                 | Passed, exit `0`               | `pnpm exec tsc --noEmit --incremental false --pretty false`                                                                                                                               |
+| Targeted preservation tests                | Passed: 5 files, 70 tests      | Agent loop, server agent completion, discovery, shared project tools, project MCP runtime.                                                                                                |
+| Phase 0 gap characterization               | Passed: 1 file, 4 tests        | Reproduces `CTX-01`, `PLAN-01`, `VER-01`, and `VER-03`; defect-preserving tests must be replaced during remediation.                                                                      |
+| Full unit/integration suite                | Failed, exit `1`               | 132 files: 125 passed, 4 failed, 3 skipped. 949 tests: 937 passed, 7 failed, 5 skipped. Two performance failures reproduced; five failures passed in isolation and remain load-sensitive. |
+| Production build                           | Passed, exit `0`               | React Router production build completed in approximately 7.01s.                                                                                                                           |
+| Docker live sandbox                        | Passed: 1 file, 1 test         | Explicitly enabled with `CODEART_TEST_DOCKER_LIVE=1`; 17.08s total.                                                                                                                       |
+| PostgreSQL/project DB live suites          | Blocked, not passed            | `CODEART_TEST_PG_URL` was unavailable; 4 required tests across 2 suites remain unexecuted.                                                                                                |
+| Playwright inventory                       | 30 tests in 7 files discovered | Inventory only; no E2E execution is claimed.                                                                                                                                              |
+| Live model/provider comparison             | Blocked, not passed            | Fixed corpus coverage is 0/12. No authenticated disposable CodeArt product/provider fixture with usage capture was available.                                                             |
+| Codex connectivity                         | Inspected only                 | Installation/login connectivity was checked separately; it is not product-path quality evidence.                                                                                          |
 
 Post-artifact validation on the same date passed TypeScript, 18 targeted/characterization tests, the production build in 4.05s, and Docker live 1/1 in 15.62s. The final full suite remained non-green with the same seven failure classes and five skips: 133 files / 953 tests after adding the four Phase 0 tests; 126 files and 941 tests passed, 4 files and 7 tests failed, 3 files and 5 tests skipped.
 
@@ -103,36 +103,36 @@ pnpm exec vitest --run app/lib/common/agentLoop.spec.ts app/lib/.server/llm/agen
 
 These are preservation decisions based on code review plus the targeted baseline tests above. They are not blanket certification of every integration path.
 
-| Foundation | Initial disposition | Evidence / remaining validation |
-|---|---|---|
-| Agent plan/run/test/complete gates | **Preserve core; targeted fixes only** | Tests cover mandatory plan, post-edit run/test freshness, pending tools, blocked state, and step limits. Criterion-specific evidence remains missing. |
-| Revision-aware project edits | **Preserve and validate across executors** | Shared schemas require revisions for targeted line edits; runtime tests pass. Cross-executor stale-write behavior still needs parity tests. |
-| Dynamic discovery path | **Preserve; evaluate decision quality** | Basic normalization and skip behavior tests pass. Real prompt behavior is not yet proven. |
-| Docker resource hardening | **Preserve; close bypasses and network gaps** | CPU/memory/PID limits, non-root, capability drop, and no-new-privileges exist. Host gateway, egress, secret flow, and all execution paths still require validation. |
-| Project-generation protection for delayed tool results | **Preserve; add regression scenarios** | Code review shows abort/generation checks. Live cross-project race tests are still pending. |
-| Locked-file/context optimization | **Preserve optimization; fix metadata misuse** | Sending only locked paths for native-agent requests is intentional. Project classification must not use that reduced payload as authoritative project metadata. |
+| Foundation                                             | Initial disposition                            | Evidence / remaining validation                                                                                                                                     |
+| ------------------------------------------------------ | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Agent plan/run/test/complete gates                     | **Preserve core; targeted fixes only**         | Tests cover mandatory plan, post-edit run/test freshness, pending tools, blocked state, and step limits. Criterion-specific evidence remains missing.               |
+| Revision-aware project edits                           | **Preserve and validate across executors**     | Shared schemas require revisions for targeted line edits; runtime tests pass. Cross-executor stale-write behavior still needs parity tests.                         |
+| Dynamic discovery path                                 | **Preserve; evaluate decision quality**        | Basic normalization and skip behavior tests pass. Real prompt behavior is not yet proven.                                                                           |
+| Docker resource hardening                              | **Preserve; close bypasses and network gaps**  | CPU/memory/PID limits, non-root, capability drop, and no-new-privileges exist. Host gateway, egress, secret flow, and all execution paths still require validation. |
+| Project-generation protection for delayed tool results | **Preserve; add regression scenarios**         | Code review shows abort/generation checks. Live cross-project race tests are still pending.                                                                         |
+| Locked-file/context optimization                       | **Preserve optimization; fix metadata misuse** | Sending only locked paths for native-agent requests is intentional. Project classification must not use that reduced payload as authoritative project metadata.     |
 
 ## Audit findings and tracked work items
 
 Status legend: `PENDING`, `IN PROGRESS`, `BASELINE VERIFIED`, `BLOCKED`, `DONE`.
 
-| ID | Finding / required outcome | Initial disposition | Phase | Status |
-|---|---|---|---|---|
-| SEC-01 | Authenticate MCP configuration routes; isolate configuration and processes per tenant/project; restrict `stdio` execution. | Targeted fix after route/service tests | 1 | IN PROGRESS |
-| SEC-02 | Run publish install/build in an isolated executor with a minimal explicit environment. | Refactor existing publish path; preserve supported publishing behavior | 1/6 | IN PROGRESS |
-| SEC-03 | Remove default Codex sandbox/approval bypass, including Windows paths. | Targeted fix plus adapter parity tests | 1/4 | IN PROGRESS |
-| SEC-04 | Isolate preview/published-app origin from CodeArt application sessions and private APIs. | Architecture change only where current origin boundary fails tests | 1/6 | IN PROGRESS |
-| DB-01 | Replace browser-authorized broad project DB CRUD with enforceable end-user/row-level policy. | Test current path, then targeted redesign of authorization boundary | 6 | PENDING |
-| VER-01 | Make browser verification fail closed with explicit result states. | Targeted fix | 1/3 | IN PROGRESS |
-| VER-02 | Expand verification from narrow regex/smoke checks to relevant functional, visual, responsive, accessibility, and RTL evidence. | Extend existing pipeline; do not replace working gates | 3 | PENDING |
-| CTX-01 | Separate authoritative project metadata from the reduced locked-file request payload. | Targeted fix; preserve context optimization | 2 | DONE |
-| VER-03 | Attach criterion-specific evidence instead of the same evidence list to every criterion. | Targeted agent completion contract change | 3 | PENDING |
-| PUB-01 | Publish allowlisted artifacts only; define explicit static/full-stack output contracts and eliminate workspace/source/`.env` fallback. | Refactor existing publish manager after tests | 6 | PENDING |
-| BILL-01 | Bill the resolved model and all auxiliary calls; make reservation settlement retryable and idempotent. | Targeted accounting changes | 4/7 | PENDING |
-| PLAN-01 | Let Plan inspect relevant workspace context read-only for existing projects. | Targeted fix to existing plan pipeline | 2 | DONE |
-| ARCH-01 | Reduce browser-owned orchestration and duplicate execution paths only where they block durability/parity. | Incremental refactor; no rewrite based only on file size | 4/5 | PENDING |
-| CI-01 | Align CI Docker target (`bolt-ai-production`) with Dockerfile target (`codeart-production`) and make required live checks explicit. | Targeted fix | 8 or earlier if blocking | PENDING |
-| QUAL-01 | Replace prompt-driven scope expansion, model-name heuristics, and benchmark-parity claims with real behavior/output evaluation. | Preserve useful routing pieces; validate and fix measured gaps | 0/2/3/4 | IN PROGRESS |
+| ID      | Finding / required outcome                                                                                                             | Initial disposition                                                    | Phase                    | Status      |
+| ------- | -------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- | ------------------------ | ----------- |
+| SEC-01  | Authenticate MCP configuration routes; isolate configuration and processes per tenant/project; restrict `stdio` execution.             | Targeted fix after route/service tests                                 | 1                        | IN PROGRESS |
+| SEC-02  | Run publish install/build in an isolated executor with a minimal explicit environment.                                                 | Refactor existing publish path; preserve supported publishing behavior | 1/6                      | IN PROGRESS |
+| SEC-03  | Remove default Codex sandbox/approval bypass, including Windows paths.                                                                 | Targeted fix plus adapter parity tests                                 | 1/4                      | IN PROGRESS |
+| SEC-04  | Isolate preview/published-app origin from CodeArt application sessions and private APIs.                                               | Architecture change only where current origin boundary fails tests     | 1/6                      | IN PROGRESS |
+| DB-01   | Replace browser-authorized broad project DB CRUD with enforceable end-user/row-level policy.                                           | Test current path, then targeted redesign of authorization boundary    | 6                        | PENDING     |
+| VER-01  | Make browser verification fail closed with explicit result states.                                                                     | Targeted fix                                                           | 1/3                      | IN PROGRESS |
+| VER-02  | Expand verification from narrow regex/smoke checks to relevant functional, visual, responsive, accessibility, and RTL evidence.        | Extend existing pipeline; do not replace working gates                 | 3                        | PENDING     |
+| CTX-01  | Separate authoritative project metadata from the reduced locked-file request payload.                                                  | Targeted fix; preserve context optimization                            | 2                        | DONE        |
+| VER-03  | Attach criterion-specific evidence instead of the same evidence list to every criterion.                                               | Targeted agent completion contract change                              | 3                        | PENDING     |
+| PUB-01  | Publish allowlisted artifacts only; define explicit static/full-stack output contracts and eliminate workspace/source/`.env` fallback. | Refactor existing publish manager after tests                          | 6                        | PENDING     |
+| BILL-01 | Bill the resolved model and all auxiliary calls; make reservation settlement retryable and idempotent.                                 | Targeted accounting changes                                            | 4/7                      | PENDING     |
+| PLAN-01 | Let Plan inspect relevant workspace context read-only for existing projects.                                                           | Targeted fix to existing plan pipeline                                 | 2                        | DONE        |
+| ARCH-01 | Reduce browser-owned orchestration and duplicate execution paths only where they block durability/parity.                              | Incremental refactor; no rewrite based only on file size               | 4/5                      | PENDING     |
+| CI-01   | Align CI Docker target (`bolt-ai-production`) with Dockerfile target (`codeart-production`) and make required live checks explicit.    | Targeted fix                                                           | 8 or earlier if blocking | PENDING     |
+| QUAL-01 | Replace prompt-driven scope expansion, model-name heuristics, and benchmark-parity claims with real behavior/output evaluation.        | Preserve useful routing pieces; validate and fix measured gaps         | 0/2/3/4                  | IN PROGRESS |
 
 ## Phased execution plan
 
@@ -197,6 +197,13 @@ Use the same account, permissions, projects, and run status. Clearly separate lo
 
 Exit criteria: switching clients or reconnecting does not lose project state or duplicate side effects.
 
+Phase 5 work-item cards (recorded before implementation on 2026-12-09):
+
+- **P5-IDENTITY — explicit local/server project identity.** Acceptance: a desktop folder is granted only through the native directory picker and is bound to one explicit authenticated server workspace ID; local and server projects are never treated as the same location implicitly. Regression: switching chats cannot push into the previous chat workspace, renderer payloads cannot substitute another local path, and changing either side requires a new binding. Migration: existing selected folders remain selected but have no continuation base until an explicit first sync. Rollback: remove new binding metadata without deleting either project.
+- **P5-CONFLICT — revisioned bidirectional continuation.** Acceptance: both sides produce content-hashed manifests; local-only and server-only changes converge, divergent edits and delete/modify races return conflicts before any write, snapshots marked incomplete cannot imply deletion, and successful sync records the exact common base. Regression: secrets, oversized files, ignored build/dependency directories, symlinks, and truncated snapshots cannot be silently copied or deleted. Migration: first bind uses an empty base and therefore treats same-path divergent content as a conflict. Rollback: keep both projects untouched and discard only the binding/base manifest.
+- **P5-BRIDGE — capability-scoped Electron bridge.** Acceptance: privileged IPC accepts only the main renderer frame, file/Codex operations use the picker-granted workspace instead of a renderer-supplied path, external navigation/popups are denied or opened by the OS, Chromium sandboxing is enabled, and the unused arbitrary local-shell bridge is removed. Regression: traversal and symlink escape remain blocked, Codex cancellation/replay remain available, and preload exposes only typed capabilities. Rollback: disable continuation IPC while retaining safe Codex IPC; never restore arbitrary shell execution.
+- **P5-VAULT — fail-closed desktop credential storage.** Acceptance: desktop login occurs in the main process, bearer tokens never return to renderer state, OS encryption is mandatory for persistence, legacy plaintext fallback is deleted on read, API-key cookies restored from the vault are session-only, and remote HTTP is allowed only for loopback development. Regression: authenticated remote API proxying continues through main-process token injection and disconnect revokes/clears the vault token. Rollback: require login again; never downgrade to plaintext credential storage.
+
 ### Phase 6 — Source export, Git, and real publishing
 
 Deliver secret-free source export, scoped Git integration with explicit conflict policy, isolated build from immutable snapshots, artifact allowlisting, explicit static/full-stack runtimes, app-level DB authorization, subdomains/TLS, health checks, versioning, and tested rollback.
@@ -252,9 +259,18 @@ Controls:
 
 ## Current checkpoint
 
-Phase 0 is complete. Phase 1's locally provisionable containment gates are complete: real PostgreSQL sessions and tenant DB isolation, authenticated/scoped MCP routes, production-image Docker publish with timeout/cleanup/rollback, fail-closed verification, Windows Codex host-escape, and a live Chromium hostile multi-origin boundary. Cross-platform Linux Codex smoke and production wildcard DNS/TLS deployment remain explicit external gates, so `SEC-03` and `SEC-04` are not falsely marked complete. Phase 2's selected existing build path remains accepted for authoritative metadata, workspace-aware read-only planning, material clarification, intent/scope preservation, a surgical edit, and one follow-up. Phase 3 implementation is complete for structured five-dimension preview verification, criterion/revision-specific evidence, and a two-attempt repair bound. Phase 4 now has one versioned API/web-Codex/desktop-Codex execution contract, owner-scoped durable run journals, monotonic sequencing, cursor replay, reconnect without re-execution, explicit cancellation, restart classification, fail-closed completion reporting, and normalized usage. The full 12-scenario quality corpus/provider comparison, Linux live Codex smoke, production DNS/TLS, and a load-isolated performance runner remain incomplete, so no broad production-parity claim is made.
+Phase 0 is complete. Phase 1's locally provisionable containment gates are complete: real PostgreSQL sessions and tenant DB isolation, authenticated/scoped MCP routes, production-image Docker publish with timeout/cleanup/rollback, fail-closed verification, Windows Codex host-escape, and a live Chromium hostile multi-origin boundary. Cross-platform Linux Codex smoke and production wildcard DNS/TLS deployment remain explicit external gates, so `SEC-03` and `SEC-04` are not falsely marked complete. Phase 2's selected existing build path remains accepted for authoritative metadata, workspace-aware read-only planning, material clarification, intent/scope preservation, a surgical edit, and one follow-up. Phase 3 implementation is complete for structured five-dimension preview verification, criterion/revision-specific evidence, and a two-attempt repair bound. Phase 4 has one versioned API/web-Codex/desktop-Codex execution contract, owner-scoped durable run journals, monotonic sequencing, cursor replay, reconnect without re-execution, explicit cancellation, restart classification, fail-closed completion reporting, and normalized usage. Phase 5 implementation is complete for explicit local/server binding, content-hashed continuation manifests, conflict-safe bidirectional convergence, secret exclusion, quota/rollback protection, capability-scoped Electron IPC, main-process-only desktop login/token use, fail-closed OS vault encryption, Chromium sandboxing, and removal of the unused arbitrary local-shell bridge. The full 12-scenario quality corpus/provider comparison, Linux live Codex smoke, production DNS/TLS, server/user acceptance of cross-client continuation, and a load-isolated performance runner remain incomplete, so no broad production-validation claim is made.
 
 ### Completed in the current session
+
+- Recorded and implemented `P5-IDENTITY`, `P5-CONFLICT`, `P5-BRIDGE`, and `P5-VAULT` with acceptance, regression, migration, and rollback notes before implementation.
+- Added a versioned shared workspace-continuation contract with SHA-256 file revisions, complete/incomplete snapshot semantics, explicit local/server binding, first-bind conflict behavior, one-sided change detection, and delete/modify conflict classification.
+- Added authenticated owner-scoped server continuation on the existing workspace route. Incoming snapshots are rehashed server-side; secret/key/certificate/internal files, symlinks, ignored dependency/build trees, oversized files, and over-budget snapshots are rejected or excluded. Conflicts are computed before writes, disk quota is preflighted, and mid-write failures roll back prior writes.
+- Replaced the old one-way overwrite helper with bidirectional convergence: local-only changes are applied to the server, server-only changes are applied locally, divergent paths stop with no side effects, and the common base manifest is persisted only after both sides converge.
+- Hardened Electron IPC so privileged handlers accept only the main renderer frame and all local file/Codex operations use the directory-picker grant. Removed renderer-supplied workspace paths and deleted the unused arbitrary `localShell` capability/handlers.
+- Enabled Electron Chromium sandboxing, denied unmanaged child windows/navigation, restricted remote servers to HTTPS except loopback development, and retained OS-browser handling for external links.
+- Moved desktop account login into the Electron main process. The bearer token is stored/used only in the OS-encrypted vault/main-process proxy, renderer state contains only a connected boolean, plaintext/base64 vault fallback is removed and legacy plaintext is deleted on read, and restored API-key cookies are session-only.
+- Phase 5 focused validation passed 3 files / 15 tests; combined Phase 4/5 regression passed 6 files / 55 tests; TypeScript, full app lint, extended Electron/shared/test lint, Electron main/preload builds, production app build, and `git diff --check` passed.
 
 - Recorded and implemented `P4-CONTRACT`, `P4-ADAPTER`, `P4-RUN`, and `P4-BUDGET` with acceptance, regression, migration, and rollback notes before implementation.
 - Added a versioned shared execution contract for API, web Codex, and desktop Codex covering permissions, budgets, usage, ordered events, terminal reports, run identity, and replay cursors while preserving existing Codex permission policy and UI event payloads.
@@ -323,12 +339,13 @@ Phase 0 is complete. Phase 1's locally provisionable containment gates are compl
 
 ## Next executable work
 
-Continue only with the remaining external or load-runner gates; do not reopen the deterministic Phase 4 contract unless a regression is reproduced:
+Continue only with the remaining external, acceptance, or load-runner gates; do not reopen deterministic Phase 4/5 contracts unless a regression is reproduced:
 
 1. Run web/desktop Codex on Linux under the shared automatic-review/read-only policy, including an explicit attempted host escape and reconnect/restart replay acceptance.
 2. Deploy disposable app/preview/wildcard-publish hosts and prove production DNS/TLS and hostile-preview/published-app boundaries on separate origins.
 3. Run the remaining development corpus scenarios (`QEV-NEW-01`, `QEV-BUG-01`, `QEV-MULTI-01`, `QEV-FS-01`, `QEV-RTL-01`), held-out scenarios, and an API-provider comparison with the same artifact capture.
 4. Create a dedicated load-isolated performance gate so the required full correctness suite is green without weakening frame or highlighting thresholds.
+5. Run real-user cross-client continuation acceptance with one local folder and one authenticated server chat: local-only edit, server-only edit, same-file conflict, delete/modify conflict, reconnect, desktop restart, and account disconnect/reconnect. Record the workspace ID and confirm no duplicate side effects or secret transfer.
 
 ## Session log
 
@@ -404,6 +421,16 @@ Continue only with the remaining external or load-runner gates; do not reopen th
 - Full Vitest: 142 files / 994 tests; 133 files and 976 tests passed, 2 files and 3 tests failed, 7 files and 15 tests skipped. All three failures were performance/load-sensitive and passed in an isolated 2-file / 13-test rerun with thresholds unchanged.
 - Live Codex final invocation: 1 file / 3 tests skipped because the opt-in environment flag was absent; no new live-pass claim was made.
 - Remaining gates: Linux Codex, production wildcard DNS/TLS, remaining quality corpus/API comparison, and a load-isolated performance runner.
+
+### 2026-12-09 — Phase 5 unified web/desktop continuation
+
+- Mode: implementation authorized on clean `main` at `3e3ecefef37bfc3e2976cd051925aee8050629be`.
+- Implemented explicit local/server workspace identity, versioned content-hash manifests, first-bind and ongoing conflict detection, bidirectional convergence, incomplete-snapshot deletion protection, secret exclusion, disk-quota preflight, and write rollback.
+- Hardened Electron IPC to the main renderer frame and picker-granted workspace; removed arbitrary renderer workspace paths and the unused arbitrary local-shell bridge. Continuation orchestration, binding manifests, authenticated server fetches, conflict planning, local apply/rollback, and base settlement now remain in the main process; preload exposes only `sync(workspaceId)` and renderer cannot submit privileged manifests or file-write payloads.
+- Moved desktop login/token handling into the main process, required OS vault encryption, removed plaintext fallback, made restored API-key cookies session-only, restricted remote transport to HTTPS except loopback, enabled Chromium sandboxing, and denied unmanaged navigation/popups.
+- Focused Phase 5 validation: 3 files / 15 tests passed. Combined Phase 4/5 regression: 6 files / 55 tests passed. TypeScript passed; full app lint and extended Electron/shared/test lint passed; Electron main/preload builds passed; production build passed (client 29.95s, server 3.92s); `git diff --check` passed.
+- Full Vitest: exit `1`; 144 files: 134 passed, 3 failed, 7 skipped; 1002 tests: 981 passed, 6 failed, 15 skipped. All six failures were performance/load-sensitive (core/streaming frame budgets and cold Shiki). The three performance files reran with streaming and core journeys green; the remaining cold Shiki check passed 4/4 when run alone at 427ms, with thresholds unchanged.
+- External acceptance still open: Linux Codex, production wildcard DNS/TLS, quality corpus/API comparison, load-isolated performance, and real-user web/desktop continuation on deployed infrastructure. Phase 5 implementation is complete; production validation is not claimed.
 
 ## Maintenance instructions
 

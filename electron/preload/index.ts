@@ -23,26 +23,29 @@ const codeartDesktop = {
     getApiKeys: (): Promise<Record<string, string>> => ipcRenderer.invoke('codeart:vault:get-api-keys'),
     saveApiKeys: (keys: Record<string, string>): Promise<boolean> =>
       ipcRenderer.invoke('codeart:vault:save-api-keys', keys),
-    getAuth: (): Promise<{ serverUrl: string; token: string | null }> => ipcRenderer.invoke('codeart:vault:get-auth'),
-    saveAuth: (payload: { serverUrl?: string; token?: string | null }): Promise<boolean> =>
-      ipcRenderer.invoke('codeart:vault:save-auth', payload),
+    getAuth: (): Promise<{ serverUrl: string; connected: boolean }> => ipcRenderer.invoke('codeart:vault:get-auth'),
+    connect: (payload: { serverUrl: string; email: string; password: string }): Promise<{ connected: boolean }> =>
+      ipcRenderer.invoke('codeart:vault:connect', payload),
+    disconnect: (): Promise<boolean> => ipcRenderer.invoke('codeart:vault:disconnect'),
+  },
+  continuation: {
+    sync: (workspaceId: string) => ipcRenderer.invoke('codeart:continuation:sync', workspaceId),
   },
   codex: {
     checkStatus: () => ipcRenderer.invoke('codeart:codex:status'),
     login: () => ipcRenderer.invoke('codeart:codex:login'),
     logout: () => ipcRenderer.invoke('codeart:codex:logout'),
     getWorkspaceDir: (): Promise<string | null> => ipcRenderer.invoke('codeart:codex:get-workspace-dir'),
-    setWorkspaceDir: (dir: string | null): Promise<boolean> =>
-      ipcRenderer.invoke('codeart:codex:set-workspace-dir', dir),
     selectWorkspaceDir: (): Promise<string | null> => ipcRenderer.invoke('codeart:codex:select-workspace-dir'),
-    readSnapshot: (dir: string) => ipcRenderer.invoke('codeart:codex:read-snapshot', dir),
-    readFile: (workspaceDir: string, relativePath: string): Promise<string> =>
-      ipcRenderer.invoke('codeart:codex:read-file', { workspaceDir, relativePath }),
-    writeFile: (workspaceDir: string, relativePath: string, content: string): Promise<boolean> =>
-      ipcRenderer.invoke('codeart:codex:write-file', { workspaceDir, relativePath, content }),
+    readSnapshot: () => ipcRenderer.invoke('codeart:codex:read-snapshot'),
+    readFile: (relativePath: string): Promise<string> =>
+      ipcRenderer.invoke('codeart:codex:read-file', { relativePath }),
+    writeFile: (relativePath: string, content: string): Promise<boolean> =>
+      ipcRenderer.invoke('codeart:codex:write-file', { relativePath, content }),
+    deleteFile: (relativePath: string): Promise<boolean> =>
+      ipcRenderer.invoke('codeart:codex:delete-file', { relativePath }),
     runPrompt: (payload: {
       requestId: string;
-      workspaceDir: string;
       prompt: string;
       model?: string;
       fullAuto?: boolean;
@@ -50,8 +53,7 @@ const codeartDesktop = {
       images?: Array<{ label: string; dataUrl: string }>;
     }): Promise<{ started: boolean; error?: string }> => ipcRenderer.invoke('codeart:codex:run', payload),
     abort: (requestId: string): Promise<boolean> => ipcRenderer.invoke('codeart:codex:abort', requestId),
-    replay: (runId: string, afterSequence = 0) =>
-      ipcRenderer.invoke('codeart:codex:replay', { runId, afterSequence }),
+    replay: (runId: string, afterSequence = 0) => ipcRenderer.invoke('codeart:codex:replay', { runId, afterSequence }),
     onEvent: (
       callback: (event: {
         requestId: string;
@@ -67,24 +69,6 @@ const codeartDesktop = {
       ipcRenderer.on('codeart:codex:event', listener);
 
       return () => ipcRenderer.removeListener('codeart:codex:event', listener);
-    },
-  },
-  localShell: {
-    runCommand: (payload: { processId: string; workspaceDir: string; command: string }) =>
-      ipcRenderer.invoke('codeart:local-shell:run', payload),
-    stopCommand: (processId: string) => ipcRenderer.invoke('codeart:local-shell:stop', processId),
-    onEvent: (
-      callback: (event: {
-        processId: string;
-        type: 'stdout' | 'stderr' | 'exit';
-        data?: string;
-        code?: number;
-      }) => void,
-    ) => {
-      const listener = (_event: IpcRendererEvent, data: any) => callback(data);
-      ipcRenderer.on('codeart:local-shell:event', listener);
-
-      return () => ipcRenderer.removeListener('codeart:local-shell:event', listener);
     },
   },
   onMenuEvent: (channel: 'select-workspace' | 'about', callback: () => void) => {

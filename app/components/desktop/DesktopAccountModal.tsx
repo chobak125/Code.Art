@@ -6,21 +6,24 @@ import { toast } from 'react-toastify';
 import { CodexQuotaBadge } from '~/components/desktop/CodexQuotaBadge';
 import {
   desktopStore,
+  connectDesktopAccount,
+  continueWorkspaceBetweenDesktopAndServer,
   getDesktopBridge,
+  disconnectDesktopAccount,
   loginCodexDesktop,
   logoutCodexDesktop,
   refreshCodexCliStatus,
-  saveDesktopAuthConfig,
   selectLocalProjectFolder,
   syncLocalWorkspaceToEditor,
-  syncLocalWorkspaceToServer,
 } from '~/lib/desktop/codex-client';
+import { chatId } from '~/lib/persistence/useChatHistory';
 import { authStore, refreshAuthSession } from '~/lib/stores/auth';
 import { classNames } from '~/utils/classNames';
 
 export function DesktopAccountModal({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const auth = useStore(authStore);
   const desktop = useStore(desktopStore);
+  const activeWorkspaceId = useStore(chatId);
 
   const [serverUrl, setServerUrl] = useState(
     desktop.serverUrl || (typeof window !== 'undefined' ? window.location.origin : ''),
@@ -73,23 +76,7 @@ export function DesktopAccountModal({ open, onOpenChange }: { open: boolean; onO
     setConnecting(true);
 
     try {
-      const res = await fetch(`${base}/api/auth/desktop-token`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-CodeArt-Client': 'electron',
-        },
-        body: JSON.stringify({ email: email.trim(), password }),
-      });
-
-      const data = (await res.json()) as { token?: string; message?: string };
-
-      if (!res.ok || !data.token) {
-        toast.error(data.message || 'اتصال به حساب کاربری CodeArt ناموفق بود.');
-        return;
-      }
-
-      await saveDesktopAuthConfig(base, data.token);
+      await connectDesktopAccount(base, email, password);
       await refreshAuthSession(true);
       setPassword('');
       toast.success('اپلیکیشن دسکتاپ با موفقیت به حساب CodeArt متصل شد.');
@@ -101,7 +88,7 @@ export function DesktopAccountModal({ open, onOpenChange }: { open: boolean; onO
   };
 
   const handleDisconnectDesktop = async () => {
-    await saveDesktopAuthConfig(serverUrl, null);
+    await disconnectDesktopAccount();
     await refreshAuthSession(true);
     toast.info('اتصال توکن دسکتاپ قطع شد.');
   };
@@ -180,7 +167,7 @@ export function DesktopAccountModal({ open, onOpenChange }: { open: boolean; onO
                     <span className="text-bolt-elements-textSecondary">
                       امکان ثبت کلید API شخصی: {auth.policy.canUsePersonalApiKeys ? 'فعال (رمزنگاری محلی)' : 'غیرفعال'}
                     </span>
-                    {desktop.desktopToken && (
+                    {desktop.desktopConnected && (
                       <button
                         type="button"
                         onClick={handleDisconnectDesktop}
@@ -329,20 +316,31 @@ export function DesktopAccountModal({ open, onOpenChange }: { open: boolean; onO
                         >
                           همگام‌سازی با ویرایشگر
                         </button>
-                        {auth.authenticated && (
+                        {auth.authenticated && activeWorkspaceId && (
                           <button
                             type="button"
                             onClick={async () => {
                               try {
-                                const uploaded = await syncLocalWorkspaceToServer();
-                                toast.success(`${uploaded} فایل به فضای ابری سرور منتقل شد.`);
+                                const result = await continueWorkspaceBetweenDesktopAndServer({
+                                  workspaceId: activeWorkspaceId,
+                                });
+
+                                if (result.conflicts.length > 0) {
+                                  toast.error(
+                                    `تعارض در ${result.conflicts.length.toLocaleString('fa-IR')} فایل؛ هیچ فایلی بازنویسی نشد.`,
+                                  );
+                                } else {
+                                  toast.success(
+                                    `پروژه محلی و سرور همگام شدند (${result.appliedCount.toLocaleString('fa-IR')} تغییر).`,
+                                  );
+                                }
                               } catch (error) {
                                 toast.error(error instanceof Error ? error.message : 'همگام‌سازی با سرور ناموفق بود.');
                               }
                             }}
                             className="text-sky-500 hover:underline"
                           >
-                            ارسال به حساب وب
+                            ادامه امن روی وب/دسکتاپ
                           </button>
                         )}
                       </>

@@ -94,22 +94,25 @@ export interface CodeArtDesktopBridge {
   vault: {
     getApiKeys: () => Promise<Record<string, string>>;
     saveApiKeys: (keys: Record<string, string>) => Promise<boolean>;
-    getAuth: () => Promise<{ serverUrl: string; token: string | null }>;
-    saveAuth: (payload: { serverUrl?: string; token?: string | null }) => Promise<boolean>;
+    getAuth: () => Promise<{ serverUrl: string; connected: boolean }>;
+    connect: (payload: { serverUrl: string; email: string; password: string }) => Promise<{ connected: boolean }>;
+    disconnect: () => Promise<boolean>;
+  };
+  continuation: {
+    sync: (workspaceId: string) => Promise<{ appliedCount: number; conflicts: string[]; deletePaths: string[] }>;
   };
   codex: {
     checkStatus: () => Promise<CodexStatusInfo>;
     login?: () => Promise<CodexStatusInfo>;
     logout?: () => Promise<CodexStatusInfo>;
     getWorkspaceDir: () => Promise<string | null>;
-    setWorkspaceDir: (dir: string | null) => Promise<boolean>;
     selectWorkspaceDir: () => Promise<string | null>;
-    readSnapshot: (dir: string) => Promise<LocalFileEntry[]>;
-    readFile: (workspaceDir: string, relativePath: string) => Promise<string>;
-    writeFile: (workspaceDir: string, relativePath: string, content: string) => Promise<boolean>;
+    readSnapshot: () => Promise<LocalFileEntry[]>;
+    readFile: (relativePath: string) => Promise<string>;
+    writeFile: (relativePath: string, content: string) => Promise<boolean>;
+    deleteFile: (relativePath: string) => Promise<boolean>;
     runPrompt: (payload: {
       requestId: string;
-      workspaceDir: string;
       prompt: string;
       model?: string;
       fullAuto?: boolean;
@@ -122,22 +125,6 @@ export interface CodeArtDesktopBridge {
       afterSequence?: number,
     ) => Promise<{ run: ExecutionRunDescriptor; events: ExecutionEvent[] } | null>;
     onEvent: (callback: (event: CodexEvent) => void) => () => void;
-  };
-  localShell: {
-    runCommand: (payload: {
-      processId: string;
-      workspaceDir: string;
-      command: string;
-    }) => Promise<{ started: boolean }>;
-    stopCommand: (processId: string) => Promise<boolean>;
-    onEvent: (
-      callback: (event: {
-        processId: string;
-        type: 'stdout' | 'stderr' | 'exit';
-        data?: string;
-        code?: number;
-      }) => void,
-    ) => () => void;
   };
   onMenuEvent?: (channel: 'select-workspace' | 'about', callback: () => void) => () => void;
 }
@@ -224,7 +211,7 @@ export interface DesktopClientState {
   isDesktop: boolean;
   appVersion: string;
   serverUrl: string;
-  desktopToken: string | null;
+  desktopConnected: boolean;
   codexStatus: CodexStatusInfo | null;
   localWorkspaceDir: string | null;
   checkingCodex: boolean;
@@ -261,7 +248,7 @@ export const desktopStore = atom<DesktopClientState>({
   isDesktop: false,
   appVersion: '1.0.0',
   serverUrl: '',
-  desktopToken: null,
+  desktopConnected: false,
   codexStatus: null,
   localWorkspaceDir: null,
   checkingCodex: false,
@@ -303,15 +290,10 @@ export function installDesktopApiFetchInterceptor(): void {
       return originalFetch(input, init);
     }
 
-    const desktop = desktopStore.get();
     const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
 
     if (!headers.has('X-CodeArt-Client')) {
       headers.set('X-CodeArt-Client', 'electron');
-    }
-
-    if (desktop.desktopToken && !headers.has('Authorization')) {
-      headers.set('Authorization', `Bearer ${desktop.desktopToken}`);
     }
 
     return originalFetch(input, { ...init, headers });
@@ -338,7 +320,7 @@ export async function initializeDesktopBridge(): Promise<DesktopClientState> {
     const [version, savedKeys, savedAuth, savedDir, codexStatus] = await Promise.all([
       bridge.getAppVersion().catch(() => '1.0.0'),
       bridge.vault.getApiKeys().catch(() => ({})),
-      bridge.vault.getAuth().catch(() => ({ serverUrl: '', token: null })),
+      bridge.vault.getAuth().catch(() => ({ serverUrl: '', connected: false })),
       bridge.codex.getWorkspaceDir().catch(() => null),
       bridge.codex.checkStatus().catch(() => null),
     ]);
@@ -357,7 +339,7 @@ export async function initializeDesktopBridge(): Promise<DesktopClientState> {
       }
 
       const merged = { ...savedKeys, ...existingCookieKeys };
-      setSecureCookie('apiKeys', JSON.stringify(merged), { expires: 365 });
+      setSecureCookie('apiKeys', JSON.stringify(merged));
       window.dispatchEvent(new CustomEvent(API_KEYS_UPDATED_EVENT, { detail: { apiKeys: merged, providerName: '' } }));
     }
 
@@ -366,7 +348,7 @@ export async function initializeDesktopBridge(): Promise<DesktopClientState> {
       isDesktop: true,
       appVersion: version,
       serverUrl: savedAuth.serverUrl || '',
-      desktopToken: savedAuth.token || null,
+      desktopConnected: savedAuth.connected,
       codexStatus,
       localWorkspaceDir: savedDir,
       checkingCodex: false,
@@ -416,19 +398,31 @@ export async function syncDesktopApiKeysToVault(keys: Record<string, string>): P
   await bridge.vault.saveApiKeys(keys).catch(() => undefined);
 }
 
-export async function saveDesktopAuthConfig(serverUrl: string, token: string | null): Promise<void> {
-  const cleanUrl = serverUrl.trim().replace(/\/+$/, '');
+export async function connectDesktopAccount(serverUrl: string, email: string, password: string): Promise<void> {
   const bridge = getDesktopBridge();
 
-  if (bridge) {
-    await bridge.vault.saveAuth({ serverUrl: cleanUrl, token });
+  if (!bridge) {
+    throw new Error('اتصال حساب دسکتاپ فقط در اپلیکیشن CodeArt Desktop در دسترس است.');
   }
+
+  const cleanUrl = serverUrl.trim().replace(/\/+$/, '');
+  const result = await bridge.vault.connect({ serverUrl: cleanUrl, email: email.trim(), password });
 
   desktopStore.set({
     ...desktopStore.get(),
     serverUrl: cleanUrl,
-    desktopToken: token,
+    desktopConnected: result.connected,
   });
+}
+
+export async function disconnectDesktopAccount(): Promise<void> {
+  const bridge = getDesktopBridge();
+
+  if (bridge) {
+    await bridge.vault.disconnect();
+  }
+
+  desktopStore.set({ ...desktopStore.get(), desktopConnected: false });
 }
 
 export async function selectLocalProjectFolder(): Promise<string | null> {
@@ -487,6 +481,30 @@ async function applyEntriesToEditorAndWebContainer(entries: LocalFileEntry[]): P
   return entries.length;
 }
 
+async function removeEntriesFromEditorAndWebContainer(relativePaths: string[]): Promise<void> {
+  if (relativePaths.length === 0) {
+    return;
+  }
+
+  const workbenchStore = await getWorkbenchStore();
+  const { webcontainer } = await import('~/lib/webcontainer');
+  const wc = await webcontainer.catch(() => null);
+
+  for (const relativePath of relativePaths) {
+    const cleanRel = relativePath.replace(/\\/g, '/').replace(/^\/+/, '');
+
+    if (!cleanRel) {
+      continue;
+    }
+
+    if (wc) {
+      await wc.fs.rm(cleanRel, { force: true }).catch(() => undefined);
+    }
+
+    workbenchStore.files.setKey(`${WORK_DIR}/${cleanRel}`, undefined);
+  }
+}
+
 export async function syncServerWorkspaceToEditor(workspaceId?: string): Promise<number> {
   if (typeof window === 'undefined' || (globalThis as Record<string, unknown>).__vitest_worker__) {
     return 0;
@@ -524,55 +542,32 @@ export async function syncLocalWorkspaceToEditor(dir?: string): Promise<number> 
     return 0;
   }
 
-  const snapshot = await bridge.codex.readSnapshot(targetDir);
+  const snapshot = await bridge.codex.readSnapshot();
 
   return applyEntriesToEditorAndWebContainer(snapshot);
 }
 
-function isLocalSecretFile(relativePath: string): boolean {
-  const baseName = relativePath.split('/').pop() || relativePath;
-  return baseName === '.env' || baseName.startsWith('.env.');
-}
-
-/**
- * Optionally pushes non-binary, non-secret local workspace files to the active
- * cloud/Docker workspace so a user can continue work seamlessly on the server.
- */
-export async function syncLocalWorkspaceToServer(dir?: string): Promise<number> {
+export async function continueWorkspaceBetweenDesktopAndServer(input: {
+  workspaceId: string;
+}): Promise<{ appliedCount: number; conflicts: string[] }> {
   const bridge = getDesktopBridge();
-  const targetDir = dir || desktopStore.get().localWorkspaceDir;
+  const localWorkspaceDir = desktopStore.get().localWorkspaceDir;
+  const workspaceId = input.workspaceId.trim();
 
-  if (!bridge || !targetDir) {
-    return 0;
+  if (!bridge || !localWorkspaceDir || !workspaceId) {
+    throw new Error('پوشه محلی و شناسه پروژه سرور برای ادامه کار الزامی است.');
   }
 
-  const snapshot = await bridge.codex.readSnapshot(targetDir);
-  const { webcontainer } = await import('~/lib/webcontainer');
-  const wc = await webcontainer;
-  const createdDirs = new Set<string>();
+  const result = await bridge.continuation.sync(workspaceId);
 
-  let uploadedCount = 0;
-
-  for (const item of snapshot) {
-    if (item.isBinary || isLocalSecretFile(item.relativePath)) {
-      continue;
-    }
-
-    const parts = item.relativePath.split('/');
-    parts.pop();
-
-    const parentDir = parts.join('/');
-
-    if (parentDir && !createdDirs.has(parentDir)) {
-      await wc.fs.mkdir(parentDir, { recursive: true });
-      createdDirs.add(parentDir);
-    }
-
-    await wc.fs.writeFile(item.relativePath, item.content);
-    uploadedCount += 1;
+  if (result.conflicts.length > 0) {
+    return { appliedCount: 0, conflicts: result.conflicts };
   }
 
-  return uploadedCount;
+  await removeEntriesFromEditorAndWebContainer(result.deletePaths);
+  await syncLocalWorkspaceToEditor(localWorkspaceDir);
+
+  return { appliedCount: result.appliedCount, conflicts: result.conflicts };
 }
 
 export async function executeCodexPromptStreaming(input: {
@@ -664,7 +659,6 @@ export async function executeCodexPromptStreaming(input: {
       void bridge.codex
         .runPrompt({
           requestId,
-          workspaceDir: input.workspaceDir,
           prompt: input.prompt,
           model: input.model,
           fullAuto: input.chatMode !== 'discuss',

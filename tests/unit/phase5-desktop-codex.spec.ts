@@ -14,16 +14,17 @@ import { parseCodexModelsPayload, parseCodexUsagePayload } from '~/lib/.server/c
 import { buildSanitizedCodexEnv, getUserCodexHomeDir } from '~/lib/.server/codex/server-codex';
 import {
   CODEX_CLI_PROVIDER,
+  continueWorkspaceBetweenDesktopAndServer,
   desktopStore,
   executeCodexPromptStreaming,
   initializeDesktopBridge,
-  syncLocalWorkspaceToServer,
   type CodeArtDesktopBridge,
 } from '~/lib/desktop/codex-client';
 import { parseCodexDeviceAuthOutput, parseCodexOAuthUrl } from '~/lib/desktop/codex-protocol';
 
 const mockWcMkdir = vi.fn(async () => undefined);
 const mockWcWriteFile = vi.fn(async () => undefined);
+const mockWcRm = vi.fn(async () => undefined);
 const mockFilesSetKey = vi.fn();
 const mockToggleTerminal = vi.fn();
 const mockWriteToBoltTerminal = vi.fn();
@@ -41,6 +42,7 @@ vi.mock('~/lib/webcontainer', () => ({
     fs: {
       mkdir: mockWcMkdir,
       writeFile: mockWcWriteFile,
+      rm: mockWcRm,
     },
   }),
   webcontainerContext: { loaded: true, mode: 'docker' },
@@ -59,7 +61,7 @@ describe('Phase 5 CodeArt Desktop Electron & Codex CLI Integration', () => {
       isDesktop: false,
       appVersion: '1.0.0',
       serverUrl: '',
-      desktopToken: null,
+      desktopConnected: false,
       codexStatus: null,
       localWorkspaceDir: null,
       checkingCodex: false,
@@ -71,6 +73,8 @@ describe('Phase 5 CodeArt Desktop Electron & Codex CLI Integration', () => {
     const builderYml = readFileSync(path.resolve(process.cwd(), 'electron-builder.yml'), 'utf8');
     const menuTs = readFileSync(path.resolve(process.cwd(), 'electron/main/ui/menu.ts'), 'utf8');
     const windowTs = readFileSync(path.resolve(process.cwd(), 'electron/main/ui/window.ts'), 'utf8');
+    const preloadTs = readFileSync(path.resolve(process.cwd(), 'electron/preload/index.ts'), 'utf8');
+    const mainTs = readFileSync(path.resolve(process.cwd(), 'electron/main/index.ts'), 'utf8');
 
     expect(updaterYml).toContain('codeart-desktop');
     expect(updaterYml).not.toContain('bolt.diy');
@@ -79,6 +83,10 @@ describe('Phase 5 CodeArt Desktop Electron & Codex CLI Integration', () => {
     expect(menuTs).toContain('انتخاب پوشه پروژه محلی');
     expect(windowTs).toContain('CodeArt');
     expect(windowTs).toContain('contextIsolation: true');
+    expect(windowTs).toContain('sandbox: true');
+    expect(preloadTs).not.toContain('localShell');
+    expect(mainTs).not.toContain('codeart:local-shell:run');
+    expect(mainTs).toContain("return { serverUrl, connected: Boolean(readVaultSecret('desktopToken')) }");
   });
 
   it('builds Codex CLI arguments and parses JSONL stream events safely', () => {
@@ -185,8 +193,12 @@ describe('Phase 5 CodeArt Desktop Electron & Codex CLI Integration', () => {
       vault: {
         getApiKeys: async () => savedKeysMock,
         saveApiKeys: async () => true,
-        getAuth: async () => ({ serverUrl: 'http://127.0.0.1:5173', token: 'dtok_test' }),
-        saveAuth: async () => true,
+        getAuth: async () => ({ serverUrl: 'http://127.0.0.1:5173', connected: true }),
+        connect: async () => ({ connected: true }),
+        disconnect: async () => true,
+      },
+      continuation: {
+        sync: async () => ({ appliedCount: 0, conflicts: [], deletePaths: [] }),
       },
       codex: {
         checkStatus: async () => ({
@@ -197,11 +209,11 @@ describe('Phase 5 CodeArt Desktop Electron & Codex CLI Integration', () => {
           hintFa: 'آماده اجرا',
         }),
         getWorkspaceDir: async () => 'D:\\projects\\demo',
-        setWorkspaceDir: async () => true,
         selectWorkspaceDir: async () => 'D:\\projects\\demo',
         readSnapshot: async () => [{ relativePath: 'README.md', content: '# Demo', isBinary: false }],
         readFile: async () => '',
         writeFile: async () => true,
+        deleteFile: async () => true,
         runPrompt: async ({ requestId }) => {
           queueMicrotask(() => {
             eventHandler?.({ requestId, type: 'chunk', text: 'کد در پروژه محلی ایجاد شد.' });
@@ -219,11 +231,6 @@ describe('Phase 5 CodeArt Desktop Electron & Codex CLI Integration', () => {
           };
         },
       },
-      localShell: {
-        runCommand: async () => ({ started: true }),
-        stopCommand: async () => true,
-        onEvent: () => () => undefined,
-      },
     };
 
     (globalThis as Record<string, unknown>).window = {
@@ -235,7 +242,7 @@ describe('Phase 5 CodeArt Desktop Electron & Codex CLI Integration', () => {
 
     const state = await initializeDesktopBridge();
     expect(state.isDesktop).toBe(true);
-    expect(state.desktopToken).toBe('dtok_test');
+    expect(state.desktopConnected).toBe(true);
     expect(state.codexStatus?.installed).toBe(true);
     expect(CODEX_CLI_PROVIDER.staticModels.length).toBeGreaterThanOrEqual(3);
 
@@ -257,6 +264,57 @@ describe('Phase 5 CodeArt Desktop Electron & Codex CLI Integration', () => {
       expect.stringContaining('README.md'),
       expect.objectContaining({ type: 'file', content: '# Demo' }),
     );
+  });
+
+  it('delegates continuation to the main-process capability and refreshes the local editor', async () => {
+    const sync = vi.fn(async () => ({ appliedCount: 2, conflicts: [], deletePaths: ['old.ts'] }));
+
+    const mockBridge = {
+      isDesktop: true,
+      continuation: { sync },
+      codex: {
+        readSnapshot: vi.fn(async () => [{ relativePath: 'src/app.ts', content: 'converged', isBinary: false }]),
+      },
+    } as unknown as CodeArtDesktopBridge;
+
+    (globalThis as Record<string, unknown>).window = {
+      codeartDesktop: mockBridge,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    };
+    desktopStore.set({ ...desktopStore.get(), isDesktop: true, localWorkspaceDir: 'D:\\projects\\demo' });
+
+    const result = await continueWorkspaceBetweenDesktopAndServer({ workspaceId: 'chat-1' });
+
+    expect(result).toEqual({ appliedCount: 2, conflicts: [] });
+    expect(sync).toHaveBeenCalledWith('chat-1');
+    expect(mockWcRm).toHaveBeenCalledWith('old.ts', { force: true });
+    expect(mockFilesSetKey).toHaveBeenCalledWith('/home/project/old.ts', undefined);
+    expect(mockFilesSetKey).toHaveBeenCalledWith(
+      '/home/project/src/app.ts',
+      expect.objectContaining({ type: 'file', content: 'converged' }),
+    );
+  });
+
+  it('returns main-process conflicts without attempting renderer-side network orchestration', async () => {
+    const sync = vi.fn(async () => ({ appliedCount: 0, conflicts: ['src/app.ts'], deletePaths: [] }));
+    const mockBridge = { isDesktop: true, continuation: { sync } } as unknown as CodeArtDesktopBridge;
+
+    (globalThis as Record<string, unknown>).window = {
+      codeartDesktop: mockBridge,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    };
+    desktopStore.set({ ...desktopStore.get(), isDesktop: true, localWorkspaceDir: 'D:\\projects\\demo' });
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+
+    const result = await continueWorkspaceBetweenDesktopAndServer({ workspaceId: 'chat-1' });
+
+    expect(result).toEqual({ appliedCount: 0, conflicts: ['src/app.ts'] });
+    expect(sync).toHaveBeenCalledWith('chat-1');
+    expect(fetchSpy).not.toHaveBeenCalled();
+    fetchSpy.mockRestore();
   });
 
   it('allows personal API keys for authenticated Electron Desktop users while restricting regular web users in credits mode', () => {
@@ -298,35 +356,6 @@ describe('Phase 5 CodeArt Desktop Electron & Codex CLI Integration', () => {
       { ...env, CODEART_ALLOW_WEB_BYOK: 'false' },
     );
     expect(restrictedWebPolicy.canUsePersonalApiKeys).toBe(false);
-  });
-
-  it('pushes non-binary non-secret local workspace files to server container while skipping .env secrets', async () => {
-    mockWcMkdir.mockClear();
-    mockWcWriteFile.mockClear();
-
-    const mockBridge: Partial<CodeArtDesktopBridge> = {
-      isDesktop: true,
-      codex: {
-        readSnapshot: async () => [
-          { relativePath: 'src/index.ts', content: 'export const x = 1;', isBinary: false },
-          { relativePath: '.env', content: 'SECRET_KEY=do_not_upload', isBinary: false },
-          { relativePath: '.env.local', content: 'OPENAI_API_KEY=sk-test', isBinary: false },
-          { relativePath: 'logo.png', content: 'binary', isBinary: true },
-        ],
-      } as unknown as CodeArtDesktopBridge['codex'],
-    };
-
-    (globalThis as Record<string, unknown>).window = {
-      codeartDesktop: mockBridge,
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-    };
-
-    const uploaded = await syncLocalWorkspaceToServer('D:\\projects\\demo');
-    expect(uploaded).toBe(1);
-    expect(mockWcMkdir).toHaveBeenCalledWith('src', { recursive: true });
-    expect(mockWcWriteFile).toHaveBeenCalledTimes(1);
-    expect(mockWcWriteFile).toHaveBeenCalledWith('src/index.ts', 'export const x = 1;');
   });
 
   it('parses standard Codex CLI OAuth URL (no device code) and isolates per-user CODEX_HOME without host secrets', () => {

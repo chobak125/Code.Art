@@ -4,16 +4,13 @@ import { store } from './store';
 const VAULT_PREFIX = 'vault:v1:';
 
 function encryptString(plain: string): string {
-  try {
-    if (safeStorage.isEncryptionAvailable()) {
-      const buf = safeStorage.encryptString(plain);
-      return `enc:${Buffer.from(buf).toString('base64')}`;
-    }
-  } catch {
-    /* fallback below when OS keyring is unavailable in headless/CI */
+  if (!safeStorage.isEncryptionAvailable()) {
+    throw new Error('ذخیره امن سیستم‌عامل در دسترس نیست؛ رمز یا کلید به‌صورت ناامن ذخیره نشد.');
   }
 
-  return `plain:${Buffer.from(plain, 'utf8').toString('base64')}`;
+  const buf = safeStorage.encryptString(plain);
+
+  return `enc:${Buffer.from(buf).toString('base64')}`;
 }
 
 function decryptString(encoded: string): string | null {
@@ -26,10 +23,6 @@ function decryptString(encoded: string): string | null {
     } catch {
       return null;
     }
-  }
-
-  if (encoded.startsWith('plain:')) {
-    return Buffer.from(encoded.slice(6), 'base64').toString('utf8');
   }
 
   return null;
@@ -47,13 +40,20 @@ export function saveVaultSecret(key: string, value: string | null): void {
 }
 
 export function readVaultSecret(key: string): string | null {
-  const raw = store.get(`${VAULT_PREFIX}${key}`);
+  const fullKey = `${VAULT_PREFIX}${key}`;
+  const raw = store.get(fullKey);
 
   if (typeof raw !== 'string') {
     return null;
   }
 
-  return decryptString(raw);
+  const decrypted = decryptString(raw);
+
+  if (decrypted === null && raw.startsWith('plain:')) {
+    store.delete(fullKey);
+  }
+
+  return decrypted;
 }
 
 export function saveLocalApiKeys(apiKeys: Record<string, string>): void {
