@@ -200,6 +200,8 @@ describe('Phase 6 Production Hardening, Proxy & Security Policies', () => {
 
     expect(startLocalBat).toContain('scripts\\start-local.ps1');
     expect(startPs1).toContain('Ensure-DockerRunning');
+    expect(startPs1).toContain('Ensure-CodexCli');
+    expect(startPs1).toContain('@openai/codex@latest');
     expect(installSh).toContain('docker-compose.production.yml');
     expect(sslOverlay).toContain('caddy:2-alpine');
   });

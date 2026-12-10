@@ -53,6 +53,7 @@ function Ensure-EnvLocal {
     'PROJECT_DB_ADMIN_URL'          = 'postgres://codeart:codeart@127.0.0.1:5435/codeart'
     'PROJECT_DB_CONTAINER_HOST'     = 'host.docker.internal'
     'PROJECT_DB_CONTAINER_PORT'     = '5435'
+    'CODEART_CODEX_HOMES_DIR'       = './data/codex-homes'
   }
 
   $toAppend = @()
@@ -71,6 +72,7 @@ function Ensure-EnvLocal {
   }
 
   New-Item -ItemType Directory -Path (Join-Path $RootDir 'data\workspaces') -Force | Out-Null
+  New-Item -ItemType Directory -Path (Join-Path $RootDir 'data\codex-homes') -Force | Out-Null
 }
 
 function Ensure-DockerRunning {
@@ -111,6 +113,44 @@ function Ensure-NodeDeps {
     pnpm install
     if ($LASTEXITCODE -ne 0) { throw "pnpm install failed." }
   }
+}
+
+function Ensure-CodexCli {
+  $codex = Get-Command codex -ErrorAction SilentlyContinue
+
+  if ($codex) {
+    $version = (& $codex.Source --version 2>$null | Select-Object -First 1)
+    Write-Host "[OK] Codex CLI is installed: $version" -ForegroundColor DarkGreen
+    return
+  }
+
+  $npm = Get-Command npm -ErrorAction SilentlyContinue
+
+  if (-not $npm) {
+    throw "Codex CLI is not installed and npm was not found. Install Node.js >= 22.12.0, then run this launcher again."
+  }
+
+  Write-Host "[*] Codex CLI was not found. Installing @openai/codex globally..." -ForegroundColor Yellow
+  & $npm.Source install --global '@openai/codex@latest'
+
+  if ($LASTEXITCODE -ne 0) {
+    throw "Failed to install @openai/codex. Check internet access and npm permissions, then try again."
+  }
+
+  # npm global executables are not always added to PATH in an existing shell.
+  $npmPrefix = (& $npm.Source prefix --global 2>$null | Select-Object -First 1).Trim()
+  if ($npmPrefix -and ($env:Path -notlike "*$npmPrefix*")) {
+    $env:Path = "$npmPrefix;$env:Path"
+  }
+
+  $codex = Get-Command codex -ErrorAction SilentlyContinue
+  if (-not $codex) {
+    throw "@openai/codex was installed but the codex command is not available in PATH. Restart this launcher or add the npm global bin directory to PATH."
+  }
+
+  $version = (& $codex.Source --version 2>$null | Select-Object -First 1)
+  Write-Host "[OK] Codex CLI installed: $version" -ForegroundColor Green
+  Write-Host "     Browser login will be requested from CodeArt when you connect ChatGPT." -ForegroundColor DarkGray
 }
 
 function Ensure-PostgresAndSandbox {
@@ -197,6 +237,7 @@ if ($Mode -eq 'stop') {
 Ensure-EnvLocal
 Ensure-DockerRunning
 Ensure-NodeDeps
+Ensure-CodexCli
 Ensure-PostgresAndSandbox
 
 if ($Mode -eq 'prod') {

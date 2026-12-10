@@ -117,6 +117,7 @@ services:
       - CODEART_RUNTIME_BACKEND=docker
       - CODEART_SANDBOX_IMAGE=${CODEART_SANDBOX_IMAGE:-codeart-sandbox:latest}
       - CODEART_WORKSPACES_DIR=/app/data/workspaces
+      - CODEART_CODEX_HOMES_DIR=/app/data/codex-homes
       - CODEART_WORKSPACES_HOST_DIR=${CODEART_WORKSPACES_HOST_DIR:-}
       - CODEART_SANDBOX_NETWORK=codeart_sandbox
       - CODEART_SANDBOX_BIND_IP=${CODEART_SANDBOX_BIND_IP:-127.0.0.1}
@@ -136,6 +137,7 @@ services:
     volumes:
       - ./data/workspaces:/app/data/workspaces
       - ./data/published:/app/data/published
+      - ./data/codex-homes:/app/data/codex-homes
     expose:
       - '5173'
     networks:

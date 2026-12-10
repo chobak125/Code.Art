@@ -10,7 +10,8 @@
 کافی است روی یکی از دو فایل زیر در ریشه پروژه **دابل‌کلیک** کنید:
 1. **[Start-CodeArt-Local.bat](file:///d:/1405/Mos/Code.Art/Start-CodeArt-Local.bat)**:
    - در صورت خاموش بودن Docker Desktop، آن را به‌صورت خودکار روشن و آماده می‌کند.
-   - تمام متغیرهای لازم در `.env.local` (بدون دست‌کاری کلیدهای AI قبلی شما)، دیتابیس `postgres` و ایمیج `codeart-sandbox:latest` را خودکار می‌سازد/راه‌اندازی می‌کند.
+   - تمام متغیرهای لازم در `.env.local` (بدون دست‌کاری کلیدهای AI قبلی شما)، Codex CLI، دیتابیس `postgres` و ایمیج `codeart-sandbox:latest` را خودکار می‌سازد/راه‌اندازی می‌کند.
+   - اگر Codex CLI روی Windows نصب نباشد، `@openai/codex@latest` را با npm نصب می‌کند؛ ورود به ChatGPT همچنان از داخل پنجره اتصال CodeArt انجام می‌شود.
    - منوی ساده برای انتخاب **نسخه وب (`http://localhost:5173`)**، **نسخه دسکتاپ**، **شبیه‌سازی پروداکشن (`http://localhost`)** یا **توقف کامل** نمایش می‌دهد و مرورگر را خودکار باز می‌کند.
 2. **[Start-CodeArt-Desktop.bat](file:///d:/1405/Mos/Code.Art/Start-CodeArt-Desktop.bat)**:
    - پیش‌نیازها و سرور لوکال را آماده کرده و مستقیماً اپلیکیشن دسکتاپ **CodeArt** (`CodeArt.exe` یا Electron) را اجرا می‌کند.
