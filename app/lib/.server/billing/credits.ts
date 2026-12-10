@@ -40,6 +40,36 @@ export interface SettledUsageResult {
   billedMode: BilledMode;
 }
 
+export interface AuxiliaryUsageCall {
+  provider: string;
+  model: string;
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens?: number;
+  source?: string;
+}
+
+async function withBillingTransaction<T>(
+  db: Awaited<ReturnType<typeof ensureDatabaseReady>>,
+  fn: Parameters<Awaited<ReturnType<typeof ensureDatabaseReady>>['withTransaction']>[0],
+): Promise<T> {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      return (await db.withTransaction(fn)) as T;
+    } catch (error) {
+      const code = (error as { code?: string }).code;
+
+      if ((code !== '40P01' && code !== '40001') || attempt === 2) {
+        throw error;
+      }
+
+      await new Promise((resolve) => setTimeout(resolve, 10 * (attempt + 1)));
+    }
+  }
+
+  throw new Error('Billing transaction retry exhausted.');
+}
+
 export async function reserveCreditsForRequest(
   input: {
     userId: string;
@@ -147,6 +177,9 @@ export async function settleCreditReservation(
     totalTokens?: number;
     failed?: boolean;
     runId?: string | null;
+    idempotencyKey?: string | null;
+    auxiliaryCalls?: AuxiliaryUsageCall[];
+    usageSource?: string;
   },
   env?: RuntimeEnv,
 ): Promise<SettledUsageResult> {
@@ -156,6 +189,28 @@ export async function settleCreditReservation(
   const completionTokens = Math.max(0, Math.round(input.completionTokens || 0));
   const totalTokens = Math.max(0, Math.round(input.totalTokens ?? promptTokens + completionTokens));
   const settlementId = input.runId?.trim() || reservation.reservationId;
+  const idempotencyKey = input.idempotencyKey?.trim() || settlementId;
+
+  const auxiliaryCalls = (input.auxiliaryCalls ?? []).map((call) => ({
+    provider: call.provider,
+    model: call.model,
+    promptTokens: Math.max(0, Math.round(call.promptTokens || 0)),
+    completionTokens: Math.max(0, Math.round(call.completionTokens || 0)),
+    totalTokens: Math.max(0, Math.round(call.totalTokens ?? (call.promptTokens || 0) + (call.completionTokens || 0))),
+    source: call.source || 'auxiliary',
+  }));
+  const auxiliaryCost = auxiliaryCalls.reduce(
+    (sum, call) =>
+      sum +
+      calculateCreditCost({
+        provider: call.provider,
+        model: call.model,
+        promptTokens: call.promptTokens,
+        completionTokens: call.completionTokens,
+        totalTokens: call.totalTokens,
+      }),
+    0,
+  );
 
   const calculatedCost =
     input.failed && totalTokens === 0
@@ -168,30 +223,32 @@ export async function settleCreditReservation(
           totalTokens,
         });
 
-  return db.withTransaction(async (tx) => {
+  return withBillingTransaction<SettledUsageResult>(db, async (tx) => {
+    const userResult = await tx.query<UserRow>(`SELECT * FROM users WHERE id = $1 FOR UPDATE`, [reservation.userId]);
+    const user = userResult.rows[0];
+    const currentBalance = Number(user?.credit_balance ?? 0);
+
     const existingSettlement = await tx.query<{ status: string; actual_cost: number; net_charged: number }>(
       `SELECT status, actual_cost, net_charged FROM billing_settlements
-       WHERE reservation_id = $1 OR run_id = $2
+       WHERE reservation_id = $1 OR run_id = $2 OR idempotency_key = $3
        LIMIT 1`,
-      [reservation.reservationId, settlementId],
+      [reservation.reservationId, settlementId, idempotencyKey],
     );
 
     if (existingSettlement.rows[0]?.status === 'settled') {
-      const userResult = await tx.query<UserRow>(`SELECT * FROM users WHERE id = $1`, [reservation.userId]);
-
       return {
         actualCost: Number(existingSettlement.rows[0].actual_cost),
         netCharged: Number(existingSettlement.rows[0].net_charged),
-        balanceAfterSettle: Number(userResult.rows[0]?.credit_balance ?? 0),
+        balanceAfterSettle: currentBalance,
         billedMode: reservation.billedMode,
       };
     }
 
     await tx.query(
       `INSERT INTO billing_settlements
-       (id, user_id, reservation_id, run_id, status, provider, model, prompt_tokens, completion_tokens, total_tokens, billed_mode)
-       VALUES ($1, $2, $3, $4, 'pending', $5, $6, $7, $8, $9, $10)
-       ON CONFLICT (reservation_id) DO NOTHING`,
+       (id, user_id, reservation_id, run_id, status, provider, model, prompt_tokens, completion_tokens, total_tokens, billed_mode, idempotency_key, auxiliary_calls, usage_source)
+       VALUES ($1, $2, $3, $4, 'pending', $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13)
+       ON CONFLICT DO NOTHING`,
       [
         settlementId,
         reservation.userId,
@@ -203,18 +260,17 @@ export async function settleCreditReservation(
         completionTokens,
         totalTokens,
         reservation.billedMode,
+        idempotencyKey,
+        JSON.stringify(auxiliaryCalls),
+        input.usageSource || 'provider',
       ],
     );
 
-    const userResult = await tx.query<UserRow>(`SELECT * FROM users WHERE id = $1 FOR UPDATE`, [reservation.userId]);
-
-    const user = userResult.rows[0];
-    const currentBalance = Number(user?.credit_balance ?? 0);
-
     if (reservation.exempt) {
       await tx.query(
-        `INSERT INTO usage_logs (id, user_id, chat_id, provider, model, prompt_tokens, completion_tokens, total_tokens, credit_cost, billed_mode)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+        `INSERT INTO usage_logs (id, user_id, chat_id, provider, model, prompt_tokens, completion_tokens, total_tokens, credit_cost, billed_mode, run_id, reservation_id, auxiliary_calls, usage_source)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb, $14)
+           ON CONFLICT DO NOTHING`,
         [
           randomUUID(),
           reservation.userId,
@@ -226,23 +282,28 @@ export async function settleCreditReservation(
           totalTokens,
           reservation.billedMode === 'admin_exempt' ? 0 : calculatedCost,
           reservation.billedMode,
+          input.runId ?? null,
+          reservation.reservationId,
+          JSON.stringify(auxiliaryCalls),
+          input.usageSource || 'provider',
         ],
       );
 
       await tx.query(
         `UPDATE billing_settlements SET status = 'settled', actual_cost = $2, net_charged = 0, settled_at = NOW() WHERE reservation_id = $1`,
-        [reservation.reservationId, calculatedCost],
+        [reservation.reservationId, calculatedCost + auxiliaryCost],
       );
 
       return {
-        actualCost: calculatedCost,
+        actualCost: calculatedCost + auxiliaryCost,
         netCharged: 0,
         balanceAfterSettle: currentBalance,
         billedMode: reservation.billedMode,
       };
     }
 
-    const delta = reservation.reservedAmount - calculatedCost;
+    const totalActualCost = calculatedCost + auxiliaryCost;
+    const delta = reservation.reservedAmount - totalActualCost;
 
     let finalBalance = currentBalance;
     let netCharged = reservation.reservedAmount;
@@ -257,7 +318,7 @@ export async function settleCreditReservation(
         [reservation.userId, delta],
       );
       finalBalance = Number(refunded.rows[0].credit_balance);
-      netCharged = calculatedCost;
+      netCharged = totalActualCost;
 
       await tx.query(
         `INSERT INTO credit_ledger (id, user_id, amount, balance_after, kind, reference_id, description)
@@ -267,7 +328,7 @@ export async function settleCreditReservation(
           reservation.userId,
           delta,
           finalBalance,
-          calculatedCost === 0 ? 'refund' : 'ai_usage_adjust',
+          totalActualCost === 0 ? 'refund' : 'ai_usage_adjust',
           reservation.reservationId,
           calculatedCost === 0
             ? 'بازگشت کامل اعتبار رزروشده به دلیل عدم مصرف توکن'
@@ -309,8 +370,9 @@ export async function settleCreditReservation(
     }
 
     await tx.query(
-      `INSERT INTO usage_logs (id, user_id, chat_id, provider, model, prompt_tokens, completion_tokens, total_tokens, credit_cost, billed_mode)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'credits')`,
+      `INSERT INTO usage_logs (id, user_id, chat_id, provider, model, prompt_tokens, completion_tokens, total_tokens, credit_cost, billed_mode, run_id, reservation_id, auxiliary_calls, usage_source)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'credits', $10, $11, $12::jsonb, $13)
+        ON CONFLICT DO NOTHING`,
       [
         randomUUID(),
         reservation.userId,
@@ -321,16 +383,20 @@ export async function settleCreditReservation(
         completionTokens,
         totalTokens,
         netCharged,
+        input.runId ?? null,
+        reservation.reservationId,
+        JSON.stringify(auxiliaryCalls),
+        input.usageSource || 'provider',
       ],
     );
 
     await tx.query(
       `UPDATE billing_settlements SET status = 'settled', actual_cost = $2, net_charged = $3, settled_at = NOW() WHERE reservation_id = $1`,
-      [reservation.reservationId, calculatedCost, netCharged],
+      [reservation.reservationId, totalActualCost, netCharged],
     );
 
     return {
-      actualCost: calculatedCost,
+      actualCost: totalActualCost,
       netCharged,
       balanceAfterSettle: finalBalance,
       billedMode: 'credits',

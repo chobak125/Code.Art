@@ -1,6 +1,7 @@
+import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createSession, getSessionFromRequest } from '~/lib/.server/auth/session';
-import { authenticateUser, registerUser } from '~/lib/.server/auth/users';
+import { authenticateUser, getActiveUserEntitlements, registerUser } from '~/lib/.server/auth/users';
 import { adminGrantUserCredits, adminUpsertPlan, getAdminOverview } from '~/lib/.server/billing/admin-repo';
 import {
   BillingError,
@@ -165,9 +166,23 @@ describe.skipIf(!LIVE_PG_URL)('Phase 2 Live PostgreSQL 16 Integration', () => {
         userEmail: alice.email,
         planSlug: 'pro',
         callbackBaseUrl: 'http://127.0.0.1:5173',
+        idempotencyKey: `integration-order-${alice.id}`,
       },
       env,
     );
+
+    const reusedOrder = await createZarinpalPaymentOrder(
+      {
+        userId: alice.id,
+        userEmail: alice.email,
+        planSlug: 'pro',
+        callbackBaseUrl: 'http://127.0.0.1:5173',
+        idempotencyKey: `integration-order-${alice.id}`,
+      },
+      env,
+    );
+    expect(reusedOrder.orderId).toBe(order.orderId);
+    expect(reusedOrder.idempotentReuse).toBe(true);
 
     const paid = await verifyZarinpalPaymentOrder({ authority: order.authority, status: 'OK', userId: alice.id }, env);
     expect(paid.status).toBe('paid');
@@ -236,9 +251,11 @@ describe.skipIf(!LIVE_PG_URL)('Phase 2 Live PostgreSQL 16 Integration', () => {
     const admin = await authenticateUser({ email: 'rootadmin@codeart.local', password: 'RootAdminPassword123!' }, env);
     await adminGrantUserCredits({ targetUserId: bob.id, deltaCredits: 25, adminUserId: admin.id }, env);
 
+    const testPlanSlug = `vip-gold-${Date.now()}`;
+
     const createdPlan = await adminUpsertPlan(
       {
-        slug: 'vip-gold',
+        slug: testPlanSlug,
         nameFa: 'طلایی ویژه',
         descriptionFa: 'پلن تست ادمین',
         priceRials: 9900000,
@@ -249,11 +266,11 @@ describe.skipIf(!LIVE_PG_URL)('Phase 2 Live PostgreSQL 16 Integration', () => {
       },
       env,
     );
-    expect(createdPlan.slug).toBe('vip-gold');
+    expect(createdPlan.slug).toBe(testPlanSlug);
 
     const overview = await getAdminOverview(env);
     expect(overview.stats.totalUsers).toBeGreaterThanOrEqual(3);
-    expect(overview.plans.some((p) => p.slug === 'vip-gold')).toBe(true);
+    expect(overview.plans.some((p) => p.slug === testPlanSlug)).toBe(true);
 
     // Admin server provider API key encryption, injection & web BYOK zero-credit exemption
     const testServerOpenAiKey = ['sk', 'live-admin-db', 'abcdef123456'].join('-');
@@ -268,6 +285,13 @@ describe.skipIf(!LIVE_PG_URL)('Phase 2 Live PostgreSQL 16 Integration', () => {
     expect(openAiStatus?.source).toBe('database');
 
     const bobSession = await createSession(bob.id, 'web', env);
+    const db = await ensureDatabaseReady(env);
+    await db.query(
+      `INSERT INTO user_entitlements (id, user_id, entitlement, starts_at, expires_at, source, reference_id)
+       VALUES ($1, $2, 'personal_api', NOW(), NOW() + INTERVAL '1 day', 'test', $3)`,
+      [randomUUID(), bob.id, `byok-${Date.now()}`],
+    );
+
     const webByokReq = new Request('http://127.0.0.1:5173/api/chat', {
       headers: {
         Cookie: `codeart_session=${encodeURIComponent(bobSession.token)}; apiKeys=${encodeURIComponent(JSON.stringify({ OpenAI: 'sk-user-personal-123456' }))}`,
@@ -288,7 +312,42 @@ describe.skipIf(!LIVE_PG_URL)('Phase 2 Live PostgreSQL 16 Integration', () => {
     }
 
     await deleteServerProviderKey('OpenAI', env);
+
     const afterDeleteStatuses = await listServerProviderKeyStatuses(env);
     expect(afterDeleteStatuses.find((s) => s.provider === 'OpenAI')?.source).not.toBe('database');
+  });
+
+  it('enforces owner-scoped and expiry-aware entitlements in real PostgreSQL', async () => {
+    const owner = await registerUser(
+      { email: `entitlement-owner-${Date.now()}@example.com`, password: 'Password123!', name: 'مالک entitlement' },
+      env,
+    );
+    const other = await registerUser(
+      { email: `entitlement-other-${Date.now()}@example.com`, password: 'Password123!', name: 'کاربر دیگر' },
+      env,
+    );
+
+    const db = await ensureDatabaseReady(env);
+
+    await db.query(
+      `INSERT INTO user_entitlements (id, user_id, entitlement, starts_at, expires_at, source, reference_id)
+       VALUES
+         ($1, $2, 'codex', NOW() - INTERVAL '1 hour', NOW() + INTERVAL '1 day', 'test', $3),
+         ($4, $2, 'personal_api', NOW() - INTERVAL '2 days', NOW() - INTERVAL '1 day', 'test', $5),
+         ($6, $7, 'codex', NOW() - INTERVAL '1 hour', NOW() + INTERVAL '1 day', 'test', $8)`,
+      [
+        randomUUID(),
+        owner.id,
+        'ent-owner-codex',
+        randomUUID(),
+        'ent-owner-expired',
+        randomUUID(),
+        other.id,
+        'ent-other-codex',
+      ],
+    );
+
+    await expect(getActiveUserEntitlements(owner.id, env)).resolves.toEqual({ personalApi: false, codex: true });
+    await expect(getActiveUserEntitlements(other.id, env)).resolves.toEqual({ personalApi: false, codex: true });
   });
 });

@@ -13,6 +13,9 @@ export interface PlatformAccessPolicy {
   clientType: ClientType;
   canUsePersonalApiKeys: boolean;
   creditsExempt: boolean;
+  hasActiveSubscription: boolean;
+  personalApiEntitled: boolean;
+  codexEntitled: boolean;
 }
 
 export function getBillingMode(env?: RuntimeEnv): BillingMode {
@@ -29,6 +32,7 @@ export function resolvePlatformPolicy(
   session: AuthSessionContext | null,
   request: Request,
   env?: RuntimeEnv,
+  entitlements?: { hasActiveSubscription?: boolean; personalApi?: boolean; codex?: boolean },
 ): PlatformAccessPolicy {
   const databaseConfigured = isDatabaseConfigured(env);
   const billingMode = getBillingMode(env);
@@ -50,10 +54,12 @@ export function resolvePlatformPolicy(
    *    or leave them empty to spend credits on server-managed Admin API keys.
    * 4. Set CODEART_ALLOW_WEB_BYOK=false to restrict web clients strictly to server keys.
    */
+  const clientAllowsByok =
+    Boolean(session) && ((clientType === 'desktop' && allowDesktopByok) || (clientType === 'web' && allowWebByok));
   const canUsePersonalApiKeys =
     !billingEnforced ||
     isAdmin ||
-    (Boolean(session) && ((clientType === 'desktop' && allowDesktopByok) || (clientType === 'web' && allowWebByok)));
+    (clientAllowsByok && (entitlements === undefined || Boolean(entitlements.personalApi)));
 
   const creditsExempt = !billingEnforced || isAdmin;
 
@@ -66,5 +72,8 @@ export function resolvePlatformPolicy(
     clientType,
     canUsePersonalApiKeys,
     creditsExempt,
+    hasActiveSubscription: Boolean(entitlements?.hasActiveSubscription),
+    personalApiEntitled: Boolean(entitlements?.personalApi),
+    codexEntitled: Boolean(entitlements?.codex),
   };
 }

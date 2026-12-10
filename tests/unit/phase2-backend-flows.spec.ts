@@ -26,6 +26,7 @@ class InMemoryPgBackend implements DbBackend {
   sessions: any[] = [];
   plans: any[] = [];
   subscriptions: any[] = [];
+  userEntitlements: any[] = [];
   creditLedger: any[] = [];
   usageLogs: any[] = [];
   paymentOrders: any[] = [];
@@ -184,6 +185,28 @@ class InMemoryPgBackend implements DbBackend {
       const row = { id, user_id, amount, balance_after, kind, reference_id, description, created_at: new Date() };
       this.creditLedger.push(row);
       return { rows: [row] as T[], rowCount: 1 };
+    }
+
+    if (sql.startsWith('INSERT INTO user_entitlements')) {
+      const [personalId, userId, , referenceId, codexId] = params as any[];
+      this.userEntitlements.push(
+        { id: personalId, user_id: userId, entitlement: 'personal_api', reference_id: referenceId },
+        { id: codexId, user_id: userId, entitlement: 'codex', reference_id: referenceId },
+      );
+      return { rows: [], rowCount: 2 };
+    }
+
+    if (sql.startsWith('INSERT INTO billing_reconciliation')) {
+      return { rows: [], rowCount: 1 };
+    }
+
+    if (sql.startsWith('UPDATE billing_reconciliation')) {
+      return { rows: [], rowCount: 1 };
+    }
+
+    if (sql.startsWith('SELECT entitlement FROM user_entitlements')) {
+      const rows = this.userEntitlements.filter((row) => row.user_id === params[0]);
+      return { rows: rows.map((row) => ({ entitlement: row.entitlement })) as T[], rowCount: rows.length };
     }
 
     if (sql.startsWith('INSERT INTO usage_logs')) {

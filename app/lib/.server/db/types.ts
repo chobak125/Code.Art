@@ -97,6 +97,10 @@ export interface UsageLogRow {
   total_tokens: number;
   credit_cost: number;
   billed_mode: BilledMode;
+  run_id: string | null;
+  reservation_id: string | null;
+  auxiliary_calls: Array<Record<string, unknown>>;
+  usage_source: string;
   created_at: Date | string;
 }
 
@@ -113,6 +117,18 @@ export interface PaymentOrderRow {
   status: PaymentOrderStatus;
   created_at: Date | string;
   verified_at: Date | string | null;
+  idempotency_key?: string | null;
+}
+
+export interface UserEntitlementRow {
+  id: string;
+  user_id: string;
+  entitlement: 'personal_api' | 'codex';
+  starts_at: Date | string;
+  expires_at: Date | string;
+  source: string;
+  reference_id: string | null;
+  created_at: Date | string;
 }
 
 export interface ProjectRow {

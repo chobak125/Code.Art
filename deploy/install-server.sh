@@ -103,6 +103,14 @@ fi
 
 ENV_PROD_PATH="${ROOT_DIR}/.env.production"
 
+# Preserve the currently running installation before replacing configuration or
+# upgrading containers. If no production stack exists yet, there is nothing to dump.
+if docker compose --env-file "$ENV_PROD_PATH" -f docker-compose.production.yml ps -q postgres 2>/dev/null | grep -q .; then
+  echo "[*] گرفتن backup قبل از upgrade ..."
+  CODEART_ENV_FILE="$ENV_PROD_PATH" CODEART_BACKUP_DIR="${CODEART_BACKUP_DIR:-${ROOT_DIR}/data/backups}" \
+    bash "${ROOT_DIR}/deploy/backup.sh"
+fi
+
 if [[ -f "$ENV_PROD_PATH" ]]; then
   cp "$ENV_PROD_PATH" "${ENV_PROD_PATH}.bak.$(date +%Y%m%d%H%M%S)"
 fi
@@ -178,6 +186,21 @@ EOF
 else
   echo "[*] راه‌اندازی سرور با Nginx روی پورت 80 (${APP_BASE}) ..."
   docker compose --env-file "$ENV_PROD_PATH" -f docker-compose.production.yml up -d --build
+fi
+
+READY_URL="${APP_BASE}/api/ready"
+echo "[*] انتظار برای readiness و اجرای migrationها ..."
+for _ in $(seq 1 60); do
+  if curl -fsS --max-time 3 "$READY_URL" >/dev/null 2>&1; then
+    break
+  fi
+  sleep 2
+done
+
+if ! curl -fsS --max-time 5 "$READY_URL" >/dev/null 2>&1; then
+  echo "[!] سرویس پس از استقرار ready نشد؛ وضعیت کانتینرها:" >&2
+  docker compose --env-file "$ENV_PROD_PATH" -f docker-compose.production.yml ps >&2 || true
+  exit 1
 fi
 
 echo ""

@@ -1,13 +1,13 @@
 /**
  * Syntax Highlighting Performance Benchmarks
- * 
+ *
  * Ensures that code highlighting remains fast and doesn't block the main thread
- * 
+ *
  * Run with: pnpm vitest bench tests/performance/syntax-highlighting.bench.ts
  */
 
-import { describe, it, expect, beforeAll } from 'vitest';
 import { createHighlighter, type Highlighter } from 'shiki';
+import { describe, it, expect, beforeAll } from 'vitest';
 
 const SAMPLE_CODE = `
 import React, { useState, useEffect } from 'react';
@@ -77,6 +77,15 @@ describe('Syntax Highlighting Performance', () => {
       themes: ['dark-plus'],
       langs: ['typescript'],
     });
+
+    /*
+     * Prime Shiki's lazy grammar/tokenizer initialization so the benchmark
+     * measures highlighting work rather than one-time runtime setup.
+     */
+    highlighter.codeToHtml('const warmup = true;', {
+      lang: 'typescript',
+      theme: 'dark-plus',
+    });
   });
 
   describe('Shiki Highlighting', () => {
@@ -96,6 +105,7 @@ describe('Syntax Highlighting Performance', () => {
 
       expect(html).toContain('<pre');
       expect(html).toContain('TodoApp');
+
       // CI environment is slower - adjust threshold for GitHub Actions
       expect(duration).toBeLessThan(600);
     });
@@ -137,6 +147,7 @@ describe('Syntax Highlighting Performance', () => {
       // Only do first 10 lines for speed
       for (let i = 1; i <= Math.min(10, lines.length); i++) {
         const chunk = lines.slice(0, i).join('\n');
+
         const html = highlighter.codeToHtml(chunk, {
           lang: 'typescript',
           theme: 'dark-plus',
@@ -157,7 +168,7 @@ describe('Syntax Highlighting Performance', () => {
 
       // First call (cache miss)
       const firstStart = performance.now();
-      
+
       const cacheKey = `typescript:${SAMPLE_CODE}`;
 
       if (!cache.has(cacheKey) && highlighter) {
@@ -167,7 +178,7 @@ describe('Syntax Highlighting Performance', () => {
         });
         cache.set(cacheKey, html);
       }
-      
+
       const firstDuration = performance.now() - firstStart;
 
       // Second call (cache hit)

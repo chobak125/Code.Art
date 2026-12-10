@@ -1,8 +1,15 @@
-import { BillingError, type CreditReservation, reserveCreditsForRequest, settleCreditReservation } from './credits';
+import {
+  BillingError,
+  type AuxiliaryUsageCall,
+  type CreditReservation,
+  reserveCreditsForRequest,
+  settleCreditReservation,
+} from './credits';
 import { estimateReservationCredits } from './pricing';
 import { getEffectiveServerEnvWithDbKeys } from './server-keys';
 import { resolvePlatformPolicy } from '~/lib/.server/auth/platform-policy';
 import { getSessionFromRequest } from '~/lib/.server/auth/session';
+import { getActiveUserEntitlements, getUserWithActiveSubscription } from '~/lib/.server/auth/users';
 import type { RuntimeEnv } from '~/lib/.server/db/client';
 import type { BilledMode } from '~/lib/.server/db/types';
 import { getApiKeysFromCookie, getProviderSettingsFromCookie } from '~/lib/api/cookies';
@@ -24,6 +31,8 @@ export interface PreparedLlmExecution {
     totalTokens?: number;
     failed?: boolean;
     runId?: string | null;
+    auxiliaryCalls?: AuxiliaryUsageCall[];
+    usageSource?: string;
   }) => Promise<number | undefined>;
 }
 
@@ -40,7 +49,14 @@ export async function resolveEffectiveApiKeysForRequest(
   const providerSettings = getProviderSettingsFromCookie(cookieHeader);
 
   const session = await getSessionFromRequest(request, env);
-  const policy = resolvePlatformPolicy(session, request, env);
+  const details = session ? await getUserWithActiveSubscription(session.user.id, env) : null;
+  const entitlements = session ? await getActiveUserEntitlements(session.user.id, env) : undefined;
+
+  const policy = resolvePlatformPolicy(session, request, env, {
+    hasActiveSubscription: Boolean(details?.subscription),
+    personalApi: entitlements?.personalApi,
+    codex: entitlements?.codex,
+  });
 
   return {
     apiKeys: policy.canUsePersonalApiKeys ? rawApiKeys : {},
@@ -63,7 +79,15 @@ export async function prepareGuardedLlmExecution(input: {
   const providerSettings = getProviderSettingsFromCookie(cookieHeader);
 
   const session = await getSessionFromRequest(input.request, input.env);
-  const policy = resolvePlatformPolicy(session, input.request, input.env);
+  const details = session ? await getUserWithActiveSubscription(session.user.id, input.env) : null;
+  const entitlements = session ? await getActiveUserEntitlements(session.user.id, input.env) : undefined;
+
+  const policy = resolvePlatformPolicy(session, input.request, input.env, {
+    hasActiveSubscription: Boolean(details?.subscription),
+    personalApi: entitlements?.personalApi,
+    codex: entitlements?.codex,
+  });
+
   const effectiveApiKeys = policy.canUsePersonalApiKeys ? rawApiKeys : {};
   const serverEnv = await getEffectiveServerEnvWithDbKeys(input.env);
 
@@ -147,6 +171,8 @@ export async function prepareGuardedLlmExecution(input: {
     totalTokens?: number;
     failed?: boolean;
     runId?: string | null;
+    auxiliaryCalls?: AuxiliaryUsageCall[];
+    usageSource?: string;
   }): Promise<number | undefined> => {
     if (settled) {
       return undefined;
@@ -166,6 +192,8 @@ export async function prepareGuardedLlmExecution(input: {
           totalTokens: usage.totalTokens,
           failed: usage.failed,
           runId: usage.runId,
+          auxiliaryCalls: usage.auxiliaryCalls,
+          usageSource: usage.usageSource,
         },
         input.env,
       );

@@ -165,11 +165,36 @@ export async function createZarinpalPaymentOrder(
     sandboxSimulated = true;
   }
 
-  await db.query(
-    `INSERT INTO payment_orders (id, user_id, plan_id, order_type, amount_rials, credits_amount, gateway, authority, status, idempotency_key)
-     VALUES ($1, $2, $3, $4, $5, $6, 'zarinpal', $7, 'pending', $8)`,
-    [orderId, input.userId, planId, orderType, amountRials, creditsAmount, authority, idempotencyKey],
-  );
+  try {
+    await db.query(
+      `INSERT INTO payment_orders (id, user_id, plan_id, order_type, amount_rials, credits_amount, gateway, authority, status, idempotency_key)
+       VALUES ($1, $2, $3, $4, $5, $6, 'zarinpal', $7, 'pending', $8)`,
+      [orderId, input.userId, planId, orderType, amountRials, creditsAmount, authority, idempotencyKey],
+    );
+  } catch (error) {
+    if ((error as { code?: string }).code === '23505' && idempotencyKey) {
+      const existing = await db.query<PaymentOrderRow>(
+        `SELECT * FROM payment_orders WHERE user_id = $1 AND idempotency_key = $2 LIMIT 1`,
+        [input.userId, idempotencyKey],
+      );
+
+      const existingOrder = existing.rows[0];
+
+      if (existingOrder) {
+        return {
+          orderId: existingOrder.id,
+          authority: existingOrder.authority ?? '',
+          paymentUrl: '',
+          amountRials: Number(existingOrder.amount_rials),
+          creditsAmount: existingOrder.credits_amount,
+          sandboxSimulated: false,
+          idempotentReuse: true,
+        };
+      }
+    }
+
+    throw error;
+  }
 
   return {
     orderId,
@@ -208,7 +233,19 @@ export async function verifyZarinpalPaymentOrder(
       throw new BillingError('این تراکنش متعلق به حساب کاربری شما نیست.', 403, 'forbidden');
     }
 
+    await tx.query(
+      `INSERT INTO billing_reconciliation (id, order_id, state, gateway, authority, idempotency_key, attempts)
+       VALUES ($1, $2, 'pending', $3, $4, $5, 1)
+       ON CONFLICT (order_id) DO UPDATE SET attempts = billing_reconciliation.attempts + 1, checked_at = NOW()`,
+      [randomUUID(), order.id, order.gateway, order.authority, order.idempotency_key ?? null],
+    );
+
     if (order.status === 'paid') {
+      await tx.query(
+        `UPDATE billing_reconciliation SET state = 'paid', ref_id = $2, resolved_at = COALESCE(resolved_at, NOW()), checked_at = NOW() WHERE order_id = $1`,
+        [order.id, order.ref_id],
+      );
+
       const userRes = await tx.query<{ credit_balance: number }>(`SELECT credit_balance FROM users WHERE id = $1`, [
         order.user_id,
       ]);
@@ -225,6 +262,10 @@ export async function verifyZarinpalPaymentOrder(
 
     if (input.status && input.status.toUpperCase() !== 'OK') {
       await tx.query(`UPDATE payment_orders SET status = 'cancelled' WHERE id = $1`, [order.id]);
+      await tx.query(
+        `UPDATE billing_reconciliation SET state = 'failed', last_error = $2, resolved_at = NOW(), checked_at = NOW() WHERE order_id = $1`,
+        [order.id, 'gateway_cancelled'],
+      );
 
       const userRes = await tx.query<{ credit_balance: number }>(`SELECT credit_balance FROM users WHERE id = $1`, [
         order.user_id,
@@ -263,6 +304,10 @@ export async function verifyZarinpalPaymentOrder(
 
       if (!response.ok || (code !== 100 && code !== 101)) {
         await tx.query(`UPDATE payment_orders SET status = 'failed' WHERE id = $1`, [order.id]);
+        await tx.query(
+          `UPDATE billing_reconciliation SET state = 'failed', last_error = $2, resolved_at = NOW(), checked_at = NOW() WHERE order_id = $1`,
+          [order.id, 'gateway_verification_failed'],
+        );
 
         const userRes = await tx.query<{ credit_balance: number }>(`SELECT credit_balance FROM users WHERE id = $1`, [
           order.user_id,
@@ -285,6 +330,10 @@ export async function verifyZarinpalPaymentOrder(
       order.id,
       refId,
     ]);
+    await tx.query(
+      `UPDATE billing_reconciliation SET state = 'paid', ref_id = $2, resolved_at = NOW(), checked_at = NOW() WHERE order_id = $1`,
+      [order.id, refId],
+    );
 
     const updatedUser = await tx.query<{ credit_balance: number }>(
       `UPDATE users
@@ -325,6 +374,15 @@ export async function verifyZarinpalPaymentOrder(
         `INSERT INTO subscriptions (id, user_id, plan_id, status, starts_at, expires_at)
          VALUES ($1, $2, $3, 'active', NOW(), NOW() + ($4 || ' days')::interval)`,
         [randomUUID(), order.user_id, order.plan_id, String(durationDays)],
+      );
+
+      await tx.query(
+        `INSERT INTO user_entitlements (id, user_id, entitlement, starts_at, expires_at, source, reference_id)
+         VALUES
+           ($1, $2, 'personal_api', NOW(), NOW() + ($3 || ' days')::interval, 'subscription', $4),
+            ($5, $2, 'codex', NOW(), NOW() + ($3 || ' days')::interval, 'subscription', $4)
+         ON CONFLICT (user_id, entitlement, reference_id) DO NOTHING`,
+        [randomUUID(), order.user_id, String(durationDays), order.id, randomUUID()],
       );
     }
 

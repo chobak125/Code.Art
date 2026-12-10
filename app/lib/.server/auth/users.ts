@@ -189,3 +189,26 @@ export async function getUserWithActiveSubscription(
       : null,
   };
 }
+
+export async function getActiveUserEntitlements(
+  userId: string,
+  env?: RuntimeEnv,
+): Promise<{
+  personalApi: boolean;
+  codex: boolean;
+}> {
+  const db = await ensureDatabaseReady(env);
+
+  const result = await db.query<{ entitlement: 'personal_api' | 'codex' }>(
+    `SELECT entitlement
+     FROM user_entitlements
+     WHERE user_id = $1 AND starts_at <= NOW() AND expires_at > NOW()
+     GROUP BY entitlement`,
+    [userId],
+  );
+
+  return {
+    personalApi: result.rows.some((row) => row.entitlement === 'personal_api'),
+    codex: result.rows.some((row) => row.entitlement === 'codex'),
+  };
+}

@@ -80,7 +80,7 @@ COPY --from=prod-deps /app/package.json /app/package.json
 
 EXPOSE 5173
 
-# Healthcheck for deployment platforms & load balancers
+# Liveness healthcheck for deployment platforms & load balancers
 HEALTHCHECK --interval=10s --timeout=5s --start-period=10s --retries=5 \
   CMD curl -fsS http://localhost:5173/api/health || exit 1
 

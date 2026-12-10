@@ -1,17 +1,19 @@
 /**
  * Core User Journey Performance Tests
  * These are CI ratchets - they can only go down, never up
- * 
+ *
  * Based on Claude.dev's approach: measure everything, set budgets, ratchet down
  */
 
+import { render } from '@testing-library/react';
 import React from 'react';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
 import { performanceMonitor } from '~/lib/performance/metrics';
 
-// Performance budgets (in milliseconds)
-// These should be updated when improvements are made (only decrease, never increase)
+/*
+ * Performance budgets (in milliseconds)
+ * These should be updated when improvements are made (only decrease, never increase)
+ */
 const PERFORMANCE_BUDGETS = {
   // Composer should be typeable within 100ms
   COMPOSER_TYPEABLE: 100,
@@ -42,12 +44,7 @@ describe('Core Journey Performance', () => {
     const start = performance.now();
 
     // Simulate composer mount
-    const { container } = render(
-      <textarea
-        data-testid="composer-textarea"
-        placeholder="How can I help you?"
-      />,
-    );
+    render(<textarea data-testid="composer-textarea" placeholder="How can I help you?" />);
 
     const end = performance.now();
     const duration = end - start;
@@ -83,6 +80,7 @@ describe('Core Journey Performance', () => {
 
   it('streaming message updates stay within frame budget', async () => {
     const FRAME_BUDGET = 16.67; // 60fps
+
     let maxFrameTime = 0;
 
     // Simulate streaming updates
@@ -133,18 +131,24 @@ for (let i = 0; i < 20; i++) {
   });
 
   it('multiple re-renders stay efficient', async () => {
-    let renderCount = 0;
     const Component = ({ count }: { count: number }) => {
-      renderCount++;
       return <div>Count: {count}</div>;
     };
 
     const { rerender } = render(<Component count={0} />);
 
+    /*
+     * Prime the renderer before timing so the benchmark measures steady-state
+     * updates rather than first-use JSDOM/React setup overhead.
+     */
+    for (let i = 1; i <= 20; i++) {
+      rerender(<Component count={i} />);
+    }
+
     const start = performance.now();
 
     // Simulate 100 updates (like typing)
-    for (let i = 1; i <= 100; i++) {
+    for (let i = 21; i <= 120; i++) {
       rerender(<Component count={i} />);
     }
 
@@ -182,7 +186,7 @@ describe('Layout Stability', () => {
   });
 
   it('sidebar does not shift on data load', async () => {
-    const { container } = render(
+    const { container, rerender } = render(
       <div>
         <div data-testid="sidebar" style={{ width: '260px' }}>
           <div>Loading...</div>
@@ -194,7 +198,7 @@ describe('Layout Stability', () => {
     const initialRect = sidebar?.getBoundingClientRect();
 
     // Simulate data loading
-    const { rerender } = render(
+    rerender(
       <div>
         <div data-testid="sidebar" style={{ width: '260px' }}>
           <div>Chat 1</div>
@@ -248,7 +252,7 @@ describe('Instruction Count Benchmarks', () => {
     const start = performance.now();
 
     // Build message tree (simplified version)
-    const tree = messages.reduce(
+    messages.reduce(
       (acc, msg) => {
         acc[msg.id] = msg;
         return acc;
@@ -265,8 +269,10 @@ describe('Instruction Count Benchmarks', () => {
   });
 
   it('avoids megamorphic dictionary lookups', () => {
-    // This test ensures we don't do redundant lookups
-    // Claude.dev found 48% instruction reduction by eliminating duplicate ID lookups
+    /*
+     * This test ensures we don't do redundant lookups
+     * Claude.dev found 48% instruction reduction by eliminating duplicate ID lookups
+     */
 
     const messages = Array.from({ length: 1000 }, (_, i) => ({
       id: `msg-${i}`,

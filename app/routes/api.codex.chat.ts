@@ -1,6 +1,9 @@
 import type { ActionFunctionArgs } from 'react-router';
 import { z } from 'zod';
 import { readJsonBody } from '~/lib/.server/api/read-body';
+import { getBillingMode } from '~/lib/.server/auth/platform-policy';
+import { getSessionFromRequest } from '~/lib/.server/auth/session';
+import { getActiveUserEntitlements } from '~/lib/.server/auth/users';
 import {
   createWebCodexStream,
   getServerCodexStatus,
@@ -65,10 +68,22 @@ export async function action({ request, context }: ActionFunctionArgs) {
   }
 
   const env = context.cloudflare?.env as RuntimeEnv | undefined;
+  const session = await getSessionFromRequest(request, env);
   const owner = await resolveWorkspaceOwner(request, env);
 
   if (owner instanceof Response) {
     return owner;
+  }
+
+  if (getBillingMode(env) === 'credits' && session && session.user.role !== 'admin') {
+    const entitlements = await getActiveUserEntitlements(session.user.id, env);
+
+    if (!entitlements.codex) {
+      return Response.json(
+        { error: true, code: 'codex_not_entitled', message: 'برای استفاده از Codex CLI اشتراک فعال لازم است.' },
+        { status: 402 },
+      );
+    }
   }
 
   const status = await getServerCodexStatus(owner.ownerKey, env);

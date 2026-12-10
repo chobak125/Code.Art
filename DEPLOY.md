@@ -85,3 +85,21 @@ sudo bash deploy/install-server.sh
    - دیتابیس اصلی (`postgres`) و پراکسی سوکت در شبکه داخلی `internal: true` ایزوله هستند و کانتینرهای کاربران (`codeart_sandbox`) هیچ راهی به آن‌ها یا به یکدیگر (`enable_icc=false`) ندارند.
    - متغیرهای حساس هاست (`SESSION_SECRET`, `CODEART_*`, `DOCKER_HOST`, `LD_PRELOAD`, `ZARINPAL_*`, `PROJECT_DB_ADMIN_URL`) پیش از اجرای هر دستور درون کانتینر سندباکس پاک‌سازی می‌شوند.
    - در محیط پرداخت واقعی، مقدار `ZARINPAL_MERCHANT_ID` حقیقی و `ZARINPAL_SANDBOX=false` را تنظیم کنید.
+
+### پشتیبان‌گیری و بازیابی self-hosted (Phase 8)
+
+پس از راه‌اندازی stack، از ریشه repository اجرا کنید:
+
+```bash
+CODEART_ENV_FILE=.env.production ./deploy/backup.sh
+```
+
+این دستور از هر دو PostgreSQL (`primary.dump` و `project.dump`) و storageهای `data/workspaces` و `data/published` نسخه‌ی archive می‌سازد و در `data/backups/<UTC-timestamp>/`، manifest و SHA-256 قرار می‌دهد.
+
+بازیابی مخرب عمداً نیازمند تأیید صریح است:
+
+```bash
+RESTORE_CONFIRM=YES CODEART_ENV_FILE=.env.production ./deploy/restore.sh data/backups/<UTC-timestamp>
+```
+
+`deploy/install-server.sh` قبل از upgrade در صورت وجود PostgreSQL running backup می‌گیرد و پس از استقرار readiness/migration را از `/api/ready` بررسی می‌کند. تست واقعی restore روی VPS، DNS/TLS، gateway و پذیرش کاربر همچنان external gate است.

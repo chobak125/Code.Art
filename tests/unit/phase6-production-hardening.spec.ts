@@ -9,7 +9,7 @@ import {
 } from '~/lib/.server/billing/server-keys';
 import { resetDbBackend, setDbBackendForTesting } from '~/lib/.server/db/client';
 import type { DbBackend } from '~/lib/.server/db/types';
-import { evaluateHealthStatus } from '~/lib/.server/health';
+import { evaluateHealthStatus, evaluateReadinessStatus } from '~/lib/.server/health';
 import {
   buildHardenedDockerRunArgs,
   filterSafeContainerEnv,
@@ -106,6 +106,24 @@ describe('Phase 6 Production Hardening, Proxy & Security Policies', () => {
     expect(pgDown.httpStatus).toBe(503);
     expect(pgDown.report.status).toBe('degraded');
     expect(pgDown.report.database).toBe('error');
+
+    await resetDbBackend();
+  });
+
+  it('keeps production readiness fail-closed when persistence is not configured', async () => {
+    setDbBackendForTesting(null);
+
+    const notReady = await evaluateReadinessStatus({ CODEART_RUNTIME_BACKEND: 'docker' });
+    expect(notReady.httpStatus).toBe(503);
+    expect(notReady.report.status).toBe('degraded');
+    expect(notReady.report.migrations).toBe('not_configured');
+
+    const localReady = await evaluateReadinessStatus({
+      CODEART_RUNTIME_BACKEND: 'docker',
+      CODEART_ALLOW_UNCONFIGURED_DB: 'true',
+    });
+    expect(localReady.httpStatus).toBe(200);
+    expect(localReady.report.status).toBe('healthy');
 
     await resetDbBackend();
   });

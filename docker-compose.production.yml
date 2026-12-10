@@ -142,7 +142,7 @@ services:
       - codeart-internal
       - codeart-edge
     healthcheck:
-      test: ['CMD', 'curl', '-fsS', 'http://localhost:5173/api/health']
+      test: ['CMD', 'curl', '-fsS', 'http://localhost:5173/api/ready']
       interval: 15s
       timeout: 5s
       retries: 5
