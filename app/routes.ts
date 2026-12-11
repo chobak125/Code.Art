@@ -63,6 +63,7 @@ export default [
   { file: 'routes/api.models.$provider.ts', path: '/api/models/:provider' },
   { file: 'routes/api.plan.ts', path: '/api/plan' },
   { file: 'routes/api.projects.ts', path: '/api/projects' },
+  { file: 'routes/api.repository-import.ts', path: '/api/repository-import' },
   { file: 'routes/api.rules-skills.ts', path: '/api/rules-skills' },
   { file: 'routes/api.rules-skills.generate.ts', path: '/api/rules-skills/generate' },
   { file: 'routes/api.project-db.ts', path: '/api/project-db' },

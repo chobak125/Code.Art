@@ -2,14 +2,16 @@ import type { UIMessage } from 'ai';
 import React, { useState } from 'react';
 import { toast } from 'react-toastify';
 import { Button } from '~/components/ui/Button';
+import type { IChatMetadata } from '~/lib/persistence/db';
 import { logStore } from '~/lib/stores/logs'; // Assuming logStore is imported from this location
 import { classNames } from '~/utils/classNames';
 import { MAX_FILES, isBinaryFile, shouldIncludeFile } from '~/utils/fileUtils';
 import { createChatFromFolder } from '~/utils/folderImport';
+import { importRepositoryFiles } from '~/utils/repositoryImportClient';
 
 interface ImportFolderButtonProps {
   className?: string;
-  importChat?: (description: string, messages: UIMessage[]) => Promise<void>;
+  importChat?: (description: string, messages: UIMessage[], metadata?: IChatMetadata) => Promise<void>;
 }
 
 export const ImportFolderButton: React.FC<ImportFolderButtonProps> = ({ className, importChat }) => {
@@ -84,7 +86,26 @@ export const ImportFolderButton: React.FC<ImportFolderButtonProps> = ({ classNam
       const messages = await createChatFromFolder(textFiles, binaryFilePaths, folderName);
 
       if (importChat) {
-        await importChat(folderName, [...messages]);
+        const imported = await importRepositoryFiles({
+          source: 'folder',
+          sourceName: folderName,
+          files: await Promise.all(
+            allFiles
+              .filter((file) => shouldIncludeFile(file.webkitRelativePath.split('/').slice(1).join('/')))
+              .map(async (file) => ({
+                relativePath: file.webkitRelativePath.split('/').slice(1).join('/'),
+                bytes: new Uint8Array(await file.arrayBuffer()),
+              })),
+          ),
+        });
+        const metadata: IChatMetadata = {
+          repositoryWorkspaceId: imported.manifest.workspaceId,
+          repositorySource: 'folder',
+          repositoryManifestRevision: imported.manifest.files
+            .map((file) => `${file.relativePath}:${file.revision}`)
+            .join('|'),
+        };
+        await importChat(folderName, [...messages], metadata);
       }
 
       logStore.logSystem('Folder imported successfully', {

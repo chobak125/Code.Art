@@ -1,14 +1,21 @@
 import type { UIMessage } from 'ai';
+import JSZip from 'jszip';
 import React, { useRef, useState } from 'react';
 import { toast } from 'react-toastify';
 import { Button } from '~/components/ui/Button';
+import type { IChatMetadata } from '~/lib/persistence/db';
 import { logStore } from '~/lib/stores/logs';
 import { classNames } from '~/utils/classNames';
+import {
+  detectRepositoryRootPrefix,
+  importRepositoryFiles,
+  normalizeImportedPath,
+} from '~/utils/repositoryImportClient';
 import { createChatFromZip } from '~/utils/zipImport';
 
 interface ImportZipButtonProps {
   className?: string;
-  importChat?: (description: string, messages: UIMessage[]) => Promise<void>;
+  importChat?: (description: string, messages: UIMessage[], metadata?: IChatMetadata) => Promise<void>;
 }
 
 export const ImportZipButton: React.FC<ImportZipButtonProps> = ({ className, importChat }) => {
@@ -38,6 +45,28 @@ export const ImportZipButton: React.FC<ImportZipButtonProps> = ({ className, imp
       }
 
       if (importChat) {
+        const archive = await JSZip.loadAsync(file);
+        const archiveEntries = Object.entries(archive.files).filter(([, entry]) => !entry.dir);
+        const rootPrefix = detectRepositoryRootPrefix(archiveEntries.map(([relativePath]) => relativePath));
+
+        const imported = await importRepositoryFiles({
+          source: 'zip',
+          sourceName: file.name.replace(/\.zip$/i, ''),
+          files: await Promise.all(
+            archiveEntries.map(async ([relativePath, entry]) => ({
+              relativePath: normalizeImportedPath(relativePath, rootPrefix),
+              bytes: await entry.async('uint8array'),
+            })),
+          ),
+        });
+        const metadata: IChatMetadata = {
+          repositoryWorkspaceId: imported.manifest.workspaceId,
+          repositorySource: 'zip',
+          repositoryManifestRevision: imported.manifest.files
+            .map((entry) => `${entry.relativePath}:${entry.revision}`)
+            .join('|'),
+        };
+
         /*
          * Set the follow-up prompt before navigation so the new chat can pick it
          * up on mount. Do not leave a stale prompt when this button is rendered
@@ -56,7 +85,7 @@ export const ImportZipButton: React.FC<ImportZipButtonProps> = ({ className, imp
           localStorage.setItem('bolt_zip_autorun', 'Install the dependencies and start the development server.');
         }
 
-        await importChat(file.name.replace(/\.zip$/i, ''), result.messages);
+        await importChat(file.name.replace(/\.zip$/i, ''), result.messages, metadata);
       }
 
       logStore.logSystem('ZIP imported successfully', {

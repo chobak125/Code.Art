@@ -15,6 +15,7 @@ import { createMessage } from '~/lib/persistence/messageMigration';
 import { classNames } from '~/utils/classNames';
 import { generateId } from '~/utils/fileUtils';
 import { detectProjectCommands, createCommandsMessage, escapeBoltTags } from '~/utils/projectCommands';
+import { importRepositoryFiles } from '~/utils/repositoryImportClient';
 
 const IGNORE_PATTERNS = [
   'node_modules/**',
@@ -32,9 +33,6 @@ const IGNORE_PATTERNS = [
   '**/npm-debug.log*',
   '**/yarn-debug.log*',
   '**/yarn-error.log*',
-
-  // Include this so npm install runs much faster '**/*lock.json',
-  '**/*lock.yaml',
 ];
 
 const ig = ignore().add(IGNORE_PATTERNS);
@@ -73,6 +71,27 @@ export default function GitCloneButton({ importChat, className }: GitCloneButton
 
         const skippedFiles: string[] = [];
         const fileContents = [];
+
+        const imported = await importRepositoryFiles({
+          source: 'git',
+          sourceName:
+            repoUrl
+              .split('/')
+              .pop()
+              ?.replace(/\.git(?:#.*)?$/i, '') || 'git-repository',
+          files: filePaths.map((filePath) => {
+            const { data: content, encoding } = data[filePath];
+
+            const bytes =
+              content instanceof Uint8Array
+                ? content
+                : encoding === 'utf8'
+                  ? new TextEncoder().encode(String(content))
+                  : new TextEncoder().encode(String(content));
+
+            return { relativePath: filePath, bytes };
+          }),
+        });
 
         for (const filePath of filePaths) {
           const { data: content, encoding } = data[filePath];
@@ -150,7 +169,16 @@ ${escapeBoltTags(file.content)}
           messages.push(commandsMessage);
         }
 
-        await importChat(`Git Project:${repoUrl.split('/').slice(-1)[0]}`, messages);
+        const metadata: IChatMetadata = {
+          gitUrl: repoUrl,
+          repositoryWorkspaceId: imported.manifest.workspaceId,
+          repositorySource: 'git',
+          repositoryManifestRevision: imported.manifest.files
+            .map((file) => `${file.relativePath}:${file.revision}`)
+            .join('|'),
+        };
+
+        await importChat(`Git Project:${repoUrl.split('/').slice(-1)[0]}`, messages, metadata);
       }
     } catch (error) {
       console.error('Error during import:', error);

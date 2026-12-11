@@ -58,4 +58,41 @@ describe('detectProjectCommands', () => {
     expect(commands.setupCommand).toBe('npm install --no-audit --no-fund');
     expect(commands.startCommand).toBe('npm run dev');
   });
+
+  it('detects common non-Node repository entrypoints', async () => {
+    await expect(
+      detectProjectCommands([
+        { path: 'requirements.txt', content: 'fastapi' },
+        { path: 'main.py', content: 'print("ok")' },
+      ]),
+    ).resolves.toMatchObject({
+      type: 'Python',
+      language: 'python',
+      setupCommand: 'python -m pip install -r requirements.txt',
+      startCommand: 'python main.py',
+    });
+
+    await expect(detectProjectCommands([{ path: 'go.mod', content: 'module example' }])).resolves.toMatchObject({
+      type: 'Go',
+      setupCommand: 'go mod download',
+      startCommand: 'go run .',
+    });
+
+    await expect(detectProjectCommands([{ path: 'Cargo.toml', content: '[package]' }])).resolves.toMatchObject({
+      type: 'Rust',
+      setupCommand: 'cargo fetch',
+      startCommand: 'cargo run',
+    });
+
+    await expect(
+      detectProjectCommands([
+        { path: 'composer.json', content: '{}' },
+        { path: 'artisan', content: '<?php' },
+      ]),
+    ).resolves.toMatchObject({
+      type: 'PHP',
+      framework: 'laravel',
+      startCommand: 'php artisan serve --host=0.0.0.0 --port=8000',
+    });
+  });
 });

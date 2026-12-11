@@ -10,6 +10,20 @@ vi.mock('~/utils/fileUtils', async (importOriginal) => ({
   isBinaryFile: async () => false,
 }));
 
+vi.mock('~/utils/repositoryImportClient', () => ({
+  importRepositoryFiles: vi.fn(async () => ({
+    manifest: {
+      workspaceId: 'repo-test',
+      source: 'folder',
+      sourceName: 'fixture',
+      fileCount: 1,
+      totalBytes: 7,
+      files: [{ relativePath: 'src/main.js', size: 7, revision: 'revision', encoding: 'utf8' }],
+    },
+    replacedWorkspace: false,
+  })),
+}));
+
 function selectedFile(relativePath: string): File {
   const file = new File(['fixture'], relativePath.split('/').at(-1)!);
   Object.defineProperty(file, 'webkitRelativePath', { value: relativePath });

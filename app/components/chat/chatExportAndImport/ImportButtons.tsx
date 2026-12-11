@@ -3,6 +3,7 @@ import { toast } from 'react-toastify';
 import { ImportFolderButton } from '~/components/chat/ImportFolderButton';
 import { ImportZipButton } from '~/components/chat/ImportZipButton';
 import { Button } from '~/components/ui/Button';
+import type { IChatMetadata } from '~/lib/persistence/db';
 import { classNames } from '~/utils/classNames';
 
 type ChatData = {
@@ -10,7 +11,9 @@ type ChatData = {
   description?: string; // Optional description
 };
 
-export function ImportButtons(importChat: ((description: string, messages: UIMessage[]) => Promise<void>) | undefined) {
+export function ImportButtons(
+  importChat: ((description: string, messages: UIMessage[], metadata?: IChatMetadata) => Promise<void>) | undefined,
+) {
   return (
     <div className="flex flex-col items-center justify-center w-auto">
       <input

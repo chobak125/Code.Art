@@ -47,6 +47,16 @@ function detectRootPrefix(paths: string[]): string {
   return '';
 }
 
+export function isUnsafeZipEntryPath(relativePath: string): boolean {
+  const normalizedPath = relativePath.replace(/\\/g, '/');
+
+  return (
+    normalizedPath.startsWith('/') ||
+    normalizedPath.split('/').some((segment) => segment === '..') ||
+    /^[a-zA-Z]:\//.test(normalizedPath)
+  );
+}
+
 export interface ZipImportResult {
   messages: UIMessage[];
   skippedBinary: number;
@@ -85,6 +95,10 @@ export const createChatFromZip = async (zipFile: File): Promise<ZipImportResult>
 
   for (const [rawPath, zipEntry] of allEntries) {
     const relativePath = prefix ? rawPath.slice(prefix.length) : rawPath;
+
+    if (isUnsafeZipEntryPath(relativePath)) {
+      throw new Error(`Unsafe ZIP entry path: ${rawPath}`);
+    }
 
     // Skip empty paths that arise when stripping the prefix of the root dir entry itself
     if (!relativePath) {

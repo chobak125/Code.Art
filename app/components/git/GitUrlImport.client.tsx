@@ -11,6 +11,7 @@ import { useGit } from '~/lib/hooks/useGit';
 import { useChatHistory } from '~/lib/persistence';
 import { createMessage } from '~/lib/persistence/messageMigration';
 import { createCommandsMessage, detectProjectCommands, escapeBoltTags } from '~/utils/projectCommands';
+import { importRepositoryFiles } from '~/utils/repositoryImportClient';
 
 const IGNORE_PATTERNS = [
   'node_modules/**',
@@ -59,6 +60,27 @@ export function GitUrlImport() {
           const filePaths = Object.keys(data).filter((filePath) => !ig.ignores(filePath));
           const textDecoder = new TextDecoder('utf-8');
 
+          const imported = await importRepositoryFiles({
+            source: 'git',
+            sourceName:
+              repoUrl
+                .split('/')
+                .pop()
+                ?.replace(/\.git(?:#.*)?$/i, '') || 'git-repository',
+            files: filePaths.map((filePath) => {
+              const { data: content, encoding } = data[filePath];
+
+              const bytes =
+                content instanceof Uint8Array
+                  ? content
+                  : encoding === 'utf8'
+                    ? new TextEncoder().encode(String(content))
+                    : new TextEncoder().encode(String(content));
+
+              return { relativePath: filePath, bytes };
+            }),
+          });
+
           const fileContents = filePaths
             .map((filePath) => {
               const { data: content, encoding } = data[filePath];
@@ -102,7 +124,14 @@ ${escapeBoltTags(file.content)}
             messages.push(commandsMessage);
           }
 
-          await importChat(`Git Project:${repoUrl.split('/').slice(-1)[0]}`, messages, { gitUrl: repoUrl });
+          await importChat(`Git Project:${repoUrl.split('/').slice(-1)[0]}`, messages, {
+            gitUrl: repoUrl,
+            repositoryWorkspaceId: imported.manifest.workspaceId,
+            repositorySource: 'git',
+            repositoryManifestRevision: imported.manifest.files
+              .map((file) => `${file.relativePath}:${file.revision}`)
+              .join('|'),
+          });
         }
       } catch (error) {
         console.error('Error during import:', error);

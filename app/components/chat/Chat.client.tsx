@@ -48,6 +48,7 @@ import {
 } from '~/lib/orchestrator/unified-build-pipeline';
 import { journeys } from '~/lib/performance/metrics';
 import { description, useChatHistory } from '~/lib/persistence';
+import type { IChatMetadata } from '~/lib/persistence/db';
 import { createMessage, getMessageParts, getMessageText, getToolName } from '~/lib/persistence/messageMigration';
 import { chatId } from '~/lib/persistence/useChatHistory';
 import type { PluginManifest } from '~/lib/plugins/schema';
@@ -181,7 +182,7 @@ interface ChatProps {
   chatChanged: boolean;
 
   storeMessageHistory: (messages: UIMessage[], isStreaming?: boolean) => Promise<void>;
-  importChat: (description: string, messages: UIMessage[]) => Promise<void>;
+  importChat: (description: string, messages: UIMessage[], metadata?: IChatMetadata) => Promise<void>;
   exportChat: () => void;
   description?: string;
 }

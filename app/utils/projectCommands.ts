@@ -4,6 +4,11 @@ import { createMessage } from '~/lib/persistence/messageMigration';
 
 export interface ProjectCommands {
   type: string;
+  language?: string;
+  framework?: string;
+  packageManager?: string;
+  workingDirectory?: string;
+  confidence?: number;
   setupCommand?: string;
   startCommand?: string;
   followupMessage: string;
@@ -15,6 +20,8 @@ interface FileContent {
 }
 
 type ProjectFileEntry = { type: string; content?: string } | undefined;
+
+const commandPrefix = (directory: string) => (directory ? `cd ${JSON.stringify(directory)} && ` : '');
 
 export function stripProjectWorkDirPrefix(filePath: string, workDir = '/home/project'): string {
   const normalizedWorkDir = workDir.replace(/\/+$/, '');
@@ -64,9 +71,109 @@ export async function detectProjectCommands(files: FileContent[]): Promise<Proje
 
     if (htmlFile) {
       const projectDirectory = htmlFile.path.split('/').slice(0, -1).join('/');
-      const prefix = projectDirectory ? `cd ${JSON.stringify(projectDirectory)} && ` : '';
+      const prefix = commandPrefix(projectDirectory);
 
-      return { type: 'Static', startCommand: `${prefix}npx --yes serve`, followupMessage: '' };
+      return {
+        type: 'Static',
+        language: 'html',
+        framework: 'static',
+        workingDirectory: projectDirectory || '.',
+        confidence: 0.99,
+        startCommand: `${prefix}npx --yes serve`,
+        followupMessage: '',
+      };
+    }
+
+    const rootFiles = new Set(normalizedFiles.map((file) => file.path));
+
+    if (rootFiles.has('requirements.txt') || rootFiles.has('pyproject.toml') || rootFiles.has('Pipfile')) {
+      const setupCommand = rootFiles.has('Pipfile')
+        ? 'pipenv install'
+        : rootFiles.has('pyproject.toml')
+          ? 'python -m pip install .'
+          : 'python -m pip install -r requirements.txt';
+      const startCommand = rootFiles.has('manage.py')
+        ? 'python manage.py runserver 0.0.0.0:8000'
+        : rootFiles.has('main.py')
+          ? 'python main.py'
+          : rootFiles.has('app.py')
+            ? 'python app.py'
+            : undefined;
+
+      return {
+        type: 'Python',
+        language: 'python',
+        framework: rootFiles.has('manage.py') ? 'django' : 'python',
+        workingDirectory: '.',
+        confidence: startCommand ? 0.9 : 0.7,
+        setupCommand,
+        startCommand,
+        followupMessage: startCommand ? '' : 'Python dependencies were detected, but no safe entrypoint was found.',
+      };
+    }
+
+    if (rootFiles.has('go.mod')) {
+      return {
+        type: 'Go',
+        language: 'go',
+        framework: 'go-module',
+        workingDirectory: '.',
+        confidence: 0.85,
+        setupCommand: 'go mod download',
+        startCommand: 'go run .',
+        followupMessage: '',
+      };
+    }
+
+    if (rootFiles.has('Cargo.toml')) {
+      return {
+        type: 'Rust',
+        language: 'rust',
+        framework: 'cargo',
+        workingDirectory: '.',
+        confidence: 0.85,
+        setupCommand: 'cargo fetch',
+        startCommand: 'cargo run',
+        followupMessage: '',
+      };
+    }
+
+    if (rootFiles.has('composer.json')) {
+      return {
+        type: 'PHP',
+        language: 'php',
+        framework: rootFiles.has('artisan') ? 'laravel' : 'php',
+        workingDirectory: '.',
+        confidence: 0.85,
+        setupCommand: 'composer install --no-interaction',
+        startCommand: rootFiles.has('artisan')
+          ? 'php artisan serve --host=0.0.0.0 --port=8000'
+          : 'php -S 0.0.0.0:8000 -t .',
+        followupMessage: '',
+      };
+    }
+
+    if (rootFiles.has('pom.xml') || rootFiles.has('build.gradle') || rootFiles.has('build.gradle.kts')) {
+      const isMaven = rootFiles.has('pom.xml');
+
+      const wrapper = isMaven
+        ? rootFiles.has('mvnw')
+          ? './mvnw'
+          : 'mvn'
+        : rootFiles.has('gradlew')
+          ? './gradlew'
+          : 'gradle';
+
+      return {
+        type: 'Java',
+        language: 'java',
+        framework: isMaven ? 'maven' : 'gradle',
+        workingDirectory: '.',
+        confidence: 0.75,
+        setupCommand: isMaven ? `${wrapper} -DskipTests package` : `${wrapper} build -x test`,
+        startCommand: isMaven ? `${wrapper} spring-boot:run` : `${wrapper} bootRun`,
+        followupMessage: '',
+      };
     }
 
     return { type: '', followupMessage: '' };
@@ -104,11 +211,22 @@ export async function detectProjectCommands(files: FileContent[]): Promise<Proje
     };
 
     const setupCommand = installCommands[packageManager] || installCommands.npm;
-    const prefix = projectDirectory ? `cd ${JSON.stringify(projectDirectory)} && ` : '';
+    const prefix = commandPrefix(projectDirectory);
     const startCommand = preferredScript ? `${prefix}${packageManager} run ${preferredScript}` : undefined;
 
     return {
       type: 'Node.js',
+      language: 'javascript',
+      framework:
+        typeof packageJson?.dependencies?.next === 'string' || typeof packageJson?.devDependencies?.next === 'string'
+          ? 'next'
+          : typeof packageJson?.dependencies?.vite === 'string' ||
+              typeof packageJson?.devDependencies?.vite === 'string'
+            ? 'vite'
+            : 'node',
+      packageManager,
+      workingDirectory: projectDirectory || '.',
+      confidence: preferredScript ? 0.95 : 0.8,
       setupCommand: `${prefix}${setupCommand}`,
       startCommand,
       followupMessage: '',

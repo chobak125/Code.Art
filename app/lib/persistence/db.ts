@@ -18,9 +18,12 @@ import { ensureAuthSessionLoaded, isServerPersistenceActive } from '~/lib/stores
 import { createScopedLogger } from '~/utils/logger';
 
 export interface IChatMetadata {
-  gitUrl: string;
+  gitUrl?: string;
   gitBranch?: string;
   netlifySiteId?: string;
+  repositoryWorkspaceId?: string;
+  repositorySource?: 'folder' | 'zip' | 'git';
+  repositoryManifestRevision?: string;
 }
 
 const logger = createScopedLogger('ChatHistory');

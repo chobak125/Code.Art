@@ -15,6 +15,7 @@ import LlmErrorAlert from './LLMApiAlert';
 import type { DisplayMessage } from './Messages.client';
 import { ActivePlanHost } from './PlanArtifactCard';
 import ProgressCompilation from './ProgressCompilation';
+import { RepositoryWorkspaceManager } from './RepositoryWorkspaceManager';
 import StarterTemplates from './StarterTemplates';
 import { SuggestionChips } from './SuggestionChips';
 import { SupabaseChatAlert } from './SupabaseAlert';
@@ -37,6 +38,7 @@ const LazyWorkbench = lazy(() =>
 import { StickToBottom, useStickToBottomContext } from '~/lib/hooks';
 import { useNextStepSuggestions } from '~/lib/hooks/useNextStepSuggestions';
 import type { ModelInfo } from '~/lib/modules/llm/types';
+import type { IChatMetadata } from '~/lib/persistence/db';
 import { expoUrlAtom } from '~/lib/stores/qrCodeStore';
 import { workbenchStore } from '~/lib/stores/workbench';
 import type { ActionAlert, DeployAlert, LlmErrorAlertType, SupabaseAlert } from '~/types/actions';
@@ -78,7 +80,7 @@ interface BaseChatProps {
   sendMessage?: (event: React.UIEvent, messageInput?: string) => void;
   handleInputChange?: (event: React.ChangeEvent<HTMLTextAreaElement>) => void;
   enhancePrompt?: () => void;
-  importChat?: (description: string, messages: UIMessage[]) => Promise<void>;
+  importChat?: (description: string, messages: UIMessage[], metadata?: IChatMetadata) => Promise<void>;
   exportChat?: () => void;
   uploadedFiles?: File[];
   setUploadedFiles?: (files: File[]) => void;
@@ -598,31 +600,34 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
             </StickToBottom>
             <div className="flex flex-col justify-center">
               {!chatStarted && (
-                <div className="flex justify-center gap-2">
-                  <ImportFolderButton
-                    importChat={importChat}
-                    className={classNames(
-                      'gap-2 bg-bolt-elements-background-depth-1',
-                      'text-bolt-elements-textPrimary',
-                      'hover:bg-bolt-elements-background-depth-2',
-                      'border border-[rgba(0,0,0,0.08)] dark:border-[rgba(255,255,255,0.08)]',
-                      'h-10 px-4 py-2 min-w-[120px] justify-center',
-                      'transition-all duration-200 ease-in-out rounded-lg',
-                    )}
-                  />
-                  <ImportZipButton
-                    importChat={importChat}
-                    className={classNames(
-                      'gap-2 bg-bolt-elements-background-depth-1',
-                      'text-bolt-elements-textPrimary',
-                      'hover:bg-bolt-elements-background-depth-2',
-                      'border border-[rgba(0,0,0,0.08)] dark:border-[rgba(255,255,255,0.08)]',
-                      'h-10 px-4 py-2 min-w-[120px] justify-center',
-                      'transition-all duration-200 ease-in-out rounded-lg',
-                    )}
-                  />
-                  <GitCloneButton importChat={importChat} />
-                </div>
+                <>
+                  <RepositoryWorkspaceManager />
+                  <div className="flex justify-center gap-2">
+                    <ImportFolderButton
+                      importChat={importChat}
+                      className={classNames(
+                        'gap-2 bg-bolt-elements-background-depth-1',
+                        'text-bolt-elements-textPrimary',
+                        'hover:bg-bolt-elements-background-depth-2',
+                        'border border-[rgba(0,0,0,0.08)] dark:border-[rgba(255,255,255,0.08)]',
+                        'h-10 px-4 py-2 min-w-[120px] justify-center',
+                        'transition-all duration-200 ease-in-out rounded-lg',
+                      )}
+                    />
+                    <ImportZipButton
+                      importChat={importChat}
+                      className={classNames(
+                        'gap-2 bg-bolt-elements-background-depth-1',
+                        'text-bolt-elements-textPrimary',
+                        'hover:bg-bolt-elements-background-depth-2',
+                        'border border-[rgba(0,0,0,0.08)] dark:border-[rgba(255,255,255,0.08)]',
+                        'h-10 px-4 py-2 min-w-[120px] justify-center',
+                        'transition-all duration-200 ease-in-out rounded-lg',
+                      )}
+                    />
+                    <GitCloneButton importChat={importChat} />
+                  </div>
+                </>
               )}
               <div className="flex flex-col gap-5">
                 {!chatStarted &&

@@ -8,6 +8,33 @@ const { createZip, toastSuccess } = vi.hoisted(() => ({
 }));
 
 vi.mock('~/utils/zipImport', () => ({ createChatFromZip: createZip }));
+vi.mock('~/utils/repositoryImportClient', () => ({
+  importRepositoryFiles: vi.fn(async () => ({
+    manifest: {
+      workspaceId: 'repo-test',
+      source: 'zip',
+      sourceName: 'project',
+      fileCount: 1,
+      totalBytes: 3,
+      files: [{ relativePath: 'README.md', size: 3, revision: 'revision', encoding: 'utf8' }],
+    },
+    replacedWorkspace: false,
+  })),
+  detectRepositoryRootPrefix: (paths: string[]) => (paths.length > 0 ? '' : ''),
+  normalizeImportedPath: (relativePath: string) => relativePath,
+}));
+vi.mock('jszip', () => ({
+  default: {
+    loadAsync: vi.fn(async () => ({
+      files: {
+        'README.md': {
+          dir: false,
+          async: async () => new Uint8Array([97, 98, 99]),
+        },
+      },
+    })),
+  },
+}));
 vi.mock('react-toastify', () => ({
   toast: {
     loading: vi.fn(),

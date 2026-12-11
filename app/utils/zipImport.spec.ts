@@ -1,6 +1,6 @@
 import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
-import { createChatFromZip } from './zipImport';
+import { createChatFromZip, isUnsafeZipEntryPath } from './zipImport';
 import { getMessageText } from '~/lib/persistence/messageMigration';
 
 async function zipFileFrom(entries: Record<string, string>): Promise<File> {
@@ -96,5 +96,12 @@ describe('createChatFromZip', () => {
 
   it('rejects an archive with no readable text files', async () => {
     await expect(createChatFromZip(await zipFileFrom({}))).rejects.toThrow(/no files/i);
+  });
+
+  it('rejects ZIP path traversal entries before importing them', async () => {
+    expect(isUnsafeZipEntryPath('../outside.txt')).toBe(true);
+    expect(isUnsafeZipEntryPath('/absolute.txt')).toBe(true);
+    expect(isUnsafeZipEntryPath('C:/absolute.txt')).toBe(true);
+    expect(isUnsafeZipEntryPath('src/index.ts')).toBe(false);
   });
 });
