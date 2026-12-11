@@ -78,7 +78,7 @@ import type { LlmErrorAlertType } from '~/types/actions';
 import type { ProgressAnnotation } from '~/types/context';
 import { defaultDesignScheme, type DesignScheme } from '~/types/design-scheme';
 import type { ProviderInfo } from '~/types/model';
-import { shouldPreserveChatMessagesOnRefresh } from '~/utils/chatHistoryRefresh';
+import { shouldPreserveChatMessagesOnRefresh, shouldStopActiveStream } from '~/utils/chatHistoryRefresh';
 import { DEFAULT_MODEL, DEFAULT_PROVIDER, PROMPT_COOKIE_KEY, PROVIDER_LIST } from '~/utils/constants';
 import { debounce } from '~/utils/debounce';
 import { cubicEasingFn } from '~/utils/easings';
@@ -672,7 +672,7 @@ export const ChatImpl = memo(
         return;
       }
 
-      if (isLoading) {
+      if (shouldStopActiveStream({ chatChanged, isLoading })) {
         stop();
       }
 

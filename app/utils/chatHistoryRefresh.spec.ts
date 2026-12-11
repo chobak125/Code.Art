@@ -1,6 +1,6 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { shouldPreserveChatMessagesOnRefresh } from './chatHistoryRefresh';
+import { shouldPreserveChatMessagesOnRefresh, shouldStopActiveStream } from './chatHistoryRefresh';
 
 describe('shouldPreserveChatMessagesOnRefresh', () => {
   it('preserves live history only when refreshing an already hydrated, nonempty chat (6358436, 61da830)', () => {
@@ -60,5 +60,11 @@ describe('shouldPreserveChatMessagesOnRefresh', () => {
         hasAppliedInitialMessages: false,
       }),
     ).toBe(false);
+  });
+
+  it('only stops an active stream when the user actually switches chats', () => {
+    expect(shouldStopActiveStream({ chatChanged: true, isLoading: true })).toBe(true);
+    expect(shouldStopActiveStream({ chatChanged: false, isLoading: true })).toBe(false);
+    expect(shouldStopActiveStream({ chatChanged: true, isLoading: false })).toBe(false);
   });
 });
