@@ -132,23 +132,59 @@ export async function importRepositoryFiles(input: {
     }),
   );
 
-  const response = await fetch(`${getApiBaseUrl()}/api/repository-import`, {
-    method: 'POST',
-    credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json', ...getClientHeaders() },
-    body: JSON.stringify({
-      workspaceId: input.workspaceId || createWorkspaceId(),
-      source: input.source,
-      sourceName: input.sourceName,
-      files,
-    }),
+  const workspaceId = input.workspaceId || createWorkspaceId();
+  const uploadId = `upload-${crypto.randomUUID().replace(/-/g, '')}`;
+
+  const request = async (body: unknown) => {
+    const response = await fetch(`${getApiBaseUrl()}/api/repository-import`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', ...getClientHeaders() },
+      body: JSON.stringify(body),
+    });
+
+    const bodyResult = (await response.json().catch(() => ({}))) as RepositoryImportClientResult & { message?: string };
+
+    if (!response.ok) {
+      throw new Error(bodyResult.message || `Repository import failed (${response.status})`);
+    }
+
+    return bodyResult;
+  };
+
+  await request({
+    action: 'begin-upload',
+    uploadId,
+    workspaceId,
+    source: input.source,
+    sourceName: input.sourceName,
+    files: files.map(({ relativePath, size, encoding }) => ({ relativePath, size, encoding })),
   });
 
-  const body = (await response.json().catch(() => ({}))) as RepositoryImportClientResult & { message?: string };
+  const chunkBytes = 4 * 1024 * 1024;
 
-  if (!response.ok) {
-    throw new Error(body.message || `Repository import failed (${response.status})`);
+  for (const file of files) {
+    const bytes =
+      file.encoding === 'base64'
+        ? Uint8Array.from(atob(file.content), (char) => char.charCodeAt(0))
+        : new TextEncoder().encode(file.content);
+
+    const totalChunks = Math.max(1, Math.ceil(bytes.byteLength / chunkBytes));
+
+    for (let chunkIndex = 0; chunkIndex < totalChunks; chunkIndex++) {
+      const chunk = bytes.subarray(chunkIndex * chunkBytes, Math.min(bytes.byteLength, (chunkIndex + 1) * chunkBytes));
+      await request({
+        action: 'upload-chunk',
+        uploadId,
+        relativePath: file.relativePath,
+        chunkIndex,
+        totalChunks,
+        contentBase64: bytesToBase64(chunk),
+      });
+    }
   }
+
+  const body = await request({ action: 'finalize-upload', uploadId });
 
   return body;
 }

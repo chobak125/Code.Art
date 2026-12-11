@@ -39,6 +39,24 @@ export interface RepositoryWorkspaceSummary {
 
 const MANIFEST_PATH = '.codeart/repository-import.json';
 const ROLLBACK_DIR = '.codeart/rollback';
+const UPLOADS_DIR = '.codeart/repository-import-uploads';
+const UPLOAD_TTL_MS = 24 * 60 * 60 * 1000;
+
+export interface RepositoryImportUploadFile {
+  relativePath: string;
+  size: number;
+  encoding: 'utf8' | 'base64';
+}
+
+export interface RepositoryImportUploadInput {
+  ownerKey: string;
+  uploadId: string;
+  workspaceId: string;
+  source: RepositoryImportSource;
+  sourceName: string;
+  files: RepositoryImportUploadFile[];
+  env?: RuntimeEnv;
+}
 
 function safeWorkspaceId(workspaceId: string): string {
   if (!/^[a-zA-Z0-9_-]{1,80}$/.test(workspaceId)) {
@@ -46,6 +64,26 @@ function safeWorkspaceId(workspaceId: string): string {
   }
 
   return workspaceId;
+}
+
+function safeUploadId(uploadId: string): string {
+  if (!/^[a-zA-Z0-9_-]{16,100}$/.test(uploadId)) {
+    throw new Error('شناسه upload نامعتبر است.');
+  }
+
+  return uploadId;
+}
+
+function getUploadDir(ownerKey: string, uploadId: string, env?: RuntimeEnv): string {
+  return path.join(path.dirname(getWorkspaceHostDir(ownerKey, 'default', env)), UPLOADS_DIR, safeUploadId(uploadId));
+}
+
+function getUploadsRoot(ownerKey: string, env?: RuntimeEnv): string {
+  return path.join(path.dirname(getWorkspaceHostDir(ownerKey, 'default', env)), UPLOADS_DIR);
+}
+
+function uploadFileKey(relativePath: string): string {
+  return createHash('sha256').update(relativePath).digest('hex');
 }
 
 function getManifestRevision(manifest: RepositoryImportManifest): string {
@@ -177,6 +215,243 @@ export async function importRepository(input: RepositoryImportInput): Promise<Re
     if (!committed) {
       await removeIfExists(backupDir);
     }
+  }
+}
+
+export async function beginRepositoryImportUpload(input: RepositoryImportUploadInput): Promise<void> {
+  await cleanupRepositoryImportUploads(input.ownerKey, input.env);
+
+  const uploadDir = getUploadDir(input.ownerKey, input.uploadId, input.env);
+
+  const normalizedFiles = input.files.map((file) => ({
+    ...file,
+    relativePath: normalizeRepositoryRelativePath(file.relativePath),
+  }));
+
+  const unique = new Set(normalizedFiles.map((file) => file.relativePath));
+
+  if (
+    unique.size !== normalizedFiles.length ||
+    normalizedFiles.length === 0 ||
+    normalizedFiles.length > REPOSITORY_IMPORT_LIMITS.maxFiles
+  ) {
+    throw new Error('فهرست فایل‌های upload نامعتبر یا تکراری است.');
+  }
+
+  const totalBytes = normalizedFiles.reduce((sum, file) => sum + file.size, 0);
+
+  if (
+    normalizedFiles.some(
+      (file) => !Number.isSafeInteger(file.size) || file.size < 0 || file.size > REPOSITORY_IMPORT_LIMITS.maxFileBytes,
+    ) ||
+    totalBytes > REPOSITORY_IMPORT_LIMITS.maxTotalBytes
+  ) {
+    throw new Error('حجم فایل‌های upload از سقف مجاز بیشتر است.');
+  }
+
+  await fs.rm(uploadDir, { recursive: true, force: true });
+  await fs.mkdir(uploadDir, { recursive: true });
+  await fs.writeFile(
+    path.join(uploadDir, 'metadata.json'),
+    JSON.stringify({
+      workspaceId: safeWorkspaceId(input.workspaceId),
+      source: input.source,
+      sourceName: input.sourceName.slice(0, 300),
+      files: normalizedFiles,
+    }),
+    'utf8',
+  );
+}
+
+export async function writeRepositoryImportChunk(input: {
+  ownerKey: string;
+  uploadId: string;
+  relativePath: string;
+  chunkIndex: number;
+  totalChunks: number;
+  contentBase64: string;
+  env?: RuntimeEnv;
+}): Promise<void> {
+  const relativePath = normalizeRepositoryRelativePath(input.relativePath);
+
+  if (
+    !Number.isInteger(input.chunkIndex) ||
+    input.chunkIndex < 0 ||
+    !Number.isInteger(input.totalChunks) ||
+    input.totalChunks < 1 ||
+    input.chunkIndex >= input.totalChunks
+  ) {
+    throw new Error('شماره chunk نامعتبر است.');
+  }
+
+  const bytes = Buffer.from(input.contentBase64, 'base64');
+  const uploadDir = getUploadDir(input.ownerKey, input.uploadId, input.env);
+
+  const metadata = JSON.parse(await fs.readFile(path.join(uploadDir, 'metadata.json'), 'utf8')) as {
+    files: RepositoryImportUploadFile[];
+  };
+
+  const declared = metadata.files.find((file) => file.relativePath === relativePath);
+
+  if (!declared) {
+    throw new Error(`فایل در metadata upload اعلام نشده است: ${relativePath}`);
+  }
+
+  if (
+    bytes.byteLength > 4 * 1024 * 1024 ||
+    bytes.byteLength > declared.size ||
+    input.totalChunks > Math.max(1, Math.min(1024, declared.size))
+  ) {
+    throw new Error('اندازه chunk از سقف مجاز بیشتر است.');
+  }
+
+  const key = uploadFileKey(relativePath);
+  const fileDir = path.join(uploadDir, 'chunks', key);
+
+  const existingMetaRaw = await fs
+    .readFile(path.join(fileDir, 'meta.json'), 'utf8')
+    .catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') {
+        return null;
+      }
+
+      throw error;
+    });
+
+  const existingMeta = existingMetaRaw ? (JSON.parse(existingMetaRaw) as { totalChunks: number }) : null;
+
+  if (existingMeta && existingMeta.totalChunks !== input.totalChunks) {
+    throw new Error(`تعداد chunkهای فایل تغییر کرده است: ${relativePath}`);
+  }
+
+  await fs.mkdir(fileDir, { recursive: true });
+
+  const partPath = path.join(fileDir, `${input.chunkIndex}.part`);
+
+  const existingPart = await fs.readFile(partPath).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') {
+      return null;
+    }
+
+    throw error;
+  });
+
+  if (
+    existingPart &&
+    (existingPart.byteLength !== bytes.byteLength || existingPart.some((byte, index) => byte !== bytes[index]))
+  ) {
+    throw new Error(`ارسال دوباره chunk با محتوای متفاوت مجاز نیست: ${relativePath}`);
+  }
+
+  if (!existingPart) {
+    await fs.writeFile(partPath, bytes, { flag: 'wx' });
+  }
+
+  await fs.writeFile(path.join(fileDir, 'meta.json'), JSON.stringify({ relativePath, totalChunks: input.totalChunks }));
+}
+
+export async function cleanupRepositoryImportUploads(
+  ownerKey: string,
+  env?: RuntimeEnv,
+  maxAgeMs = UPLOAD_TTL_MS,
+): Promise<number> {
+  const uploadsRoot = getUploadsRoot(ownerKey, env);
+  const entries = await fs.readdir(uploadsRoot, { withFileTypes: true }).catch(() => []);
+  const cutoff = Date.now() - maxAgeMs;
+
+  let removed = 0;
+
+  for (const entry of entries) {
+    if (!entry.isDirectory()) {
+      continue;
+    }
+
+    const uploadDir = path.join(uploadsRoot, entry.name);
+    const stats = await fs.stat(uploadDir).catch(() => null);
+
+    if (stats && stats.mtimeMs < cutoff) {
+      await fs.rm(uploadDir, { recursive: true, force: true });
+      removed += 1;
+    }
+  }
+
+  return removed;
+}
+
+export async function finalizeRepositoryImportUpload(
+  ownerKey: string,
+  uploadId: string,
+  env?: RuntimeEnv,
+): Promise<RepositoryImportResult> {
+  const uploadDir = getUploadDir(ownerKey, uploadId, env);
+  const metadataPath = path.join(uploadDir, 'metadata.json');
+
+  const metadata = JSON.parse(await fs.readFile(metadataPath, 'utf8')) as {
+    workspaceId: string;
+    source: RepositoryImportSource;
+    sourceName: string;
+
+    files: RepositoryImportUploadFile[];
+  };
+
+  if (
+    !metadata.workspaceId ||
+    !Array.isArray(metadata.files) ||
+    metadata.files.length === 0 ||
+    metadata.files.length > REPOSITORY_IMPORT_LIMITS.maxFiles
+  ) {
+    throw new Error('metadata upload نامعتبر است.');
+  }
+
+  const files: RepositoryImportFile[] = [];
+
+  try {
+    for (const file of metadata.files) {
+      const fileDir = path.join(uploadDir, 'chunks', uploadFileKey(file.relativePath));
+
+      const chunkMeta = JSON.parse(await fs.readFile(path.join(fileDir, 'meta.json'), 'utf8')) as {
+        relativePath: string;
+        totalChunks: number;
+      };
+
+      if (
+        chunkMeta.relativePath !== file.relativePath ||
+        !Number.isInteger(chunkMeta.totalChunks) ||
+        chunkMeta.totalChunks < 1
+      ) {
+        throw new Error(`metadata chunkهای فایل نامعتبر است: ${file.relativePath}`);
+      }
+
+      const chunks: Buffer[] = [];
+
+      for (let index = 0; index < chunkMeta.totalChunks; index++) {
+        chunks.push(await fs.readFile(path.join(fileDir, `${index}.part`)));
+      }
+
+      const bytes = Buffer.concat(chunks);
+
+      if (bytes.byteLength !== file.size) {
+        throw new Error(`chunkهای فایل کامل نیستند: ${file.relativePath}`);
+      }
+
+      files.push({
+        relativePath: file.relativePath,
+        content: bytes.toString('base64'),
+        encoding: 'base64',
+        size: bytes.byteLength,
+      });
+    }
+
+    return await importRepository({
+      ownerKey,
+      workspaceId: metadata.workspaceId,
+      source: metadata.source,
+      sourceName: metadata.sourceName,
+      files,
+      env,
+    });
+  } finally {
+    await fs.rm(uploadDir, { recursive: true, force: true });
   }
 }
 

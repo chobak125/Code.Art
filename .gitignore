@@ -55,6 +55,7 @@ docs/instructions/Roadmap.md
 *.md
 !docs/mcp-tool-migration.md
 !docs/CODEART_REMEDIATION_ROADMAP.md
+!docs/REPOSITORY_IMPORT_EXECUTE_EDIT_PLAN.md
 !docs/remediation/
 !docs/remediation/*.md
 !DEPLOY.md

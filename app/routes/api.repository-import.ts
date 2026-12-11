@@ -5,10 +5,13 @@ import type { RuntimeEnv } from '~/lib/.server/db/client';
 import { dockerOrchestrator } from '~/lib/.server/runtime/docker-orchestrator';
 import {
   cleanupRepositoryWorkspace,
+  beginRepositoryImportUpload,
+  finalizeRepositoryImportUpload,
   importRepository,
   listRepositoryWorkspaces,
   readRepositoryImportManifest,
   rollbackRepositoryWorkspace,
+  writeRepositoryImportChunk,
 } from '~/lib/.server/runtime/repository-import-service';
 import { resolveWorkspaceOwner } from '~/lib/.server/runtime/workspace-auth';
 
@@ -24,6 +27,35 @@ const importSchema = z.object({
   source: z.enum(['folder', 'zip', 'git']),
   sourceName: z.string().min(1).max(300),
   files: z.array(fileSchema).min(1).max(4_000),
+});
+const uploadBeginSchema = z.object({
+  action: z.literal('begin-upload'),
+  uploadId: z.string().regex(/^[a-zA-Z0-9_-]{16,100}$/),
+  workspaceId: z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/),
+  source: z.enum(['folder', 'zip', 'git']),
+  sourceName: z.string().min(1).max(300),
+  files: z
+    .array(
+      z.object({
+        relativePath: z.string().min(1).max(1_024),
+        size: z.number().int().nonnegative(),
+        encoding: z.enum(['utf8', 'base64']),
+      }),
+    )
+    .min(1)
+    .max(4_000),
+});
+const uploadChunkSchema = z.object({
+  action: z.literal('upload-chunk'),
+  uploadId: z.string().regex(/^[a-zA-Z0-9_-]{16,100}$/),
+  relativePath: z.string().min(1).max(1_024),
+  chunkIndex: z.number().int().nonnegative(),
+  totalChunks: z.number().int().positive(),
+  contentBase64: z.string().max(8 * 1024 * 1024),
+});
+const uploadFinalizeSchema = z.object({
+  action: z.literal('finalize-upload'),
+  uploadId: z.string().regex(/^[a-zA-Z0-9_-]{16,100}$/),
 });
 
 export async function loader({ request, context }: LoaderFunctionArgs) {
@@ -65,7 +97,28 @@ export async function action({ request, context }: ActionFunctionArgs) {
   }
 
   try {
-    const raw = await readJsonBody(request, { maxBytes: 550 * 1024 * 1024 });
+    const raw = await readJsonBody(request, { maxBytes: 12 * 1024 * 1024 });
+
+    const begin = uploadBeginSchema.safeParse(raw);
+
+    if (begin.success) {
+      await beginRepositoryImportUpload({ ownerKey: owner.ownerKey, env, ...begin.data });
+      return Response.json({ ok: true, action: begin.data.action, uploadId: begin.data.uploadId }, { status: 201 });
+    }
+
+    const chunk = uploadChunkSchema.safeParse(raw);
+
+    if (chunk.success) {
+      await writeRepositoryImportChunk({ ownerKey: owner.ownerKey, env, ...chunk.data });
+      return Response.json({ ok: true, action: chunk.data.action, uploadId: chunk.data.uploadId });
+    }
+
+    const finalize = uploadFinalizeSchema.safeParse(raw);
+
+    if (finalize.success) {
+      const result = await finalizeRepositoryImportUpload(owner.ownerKey, finalize.data.uploadId, env);
+      return Response.json({ ok: true, action: finalize.data.action, ...result });
+    }
 
     if (raw && typeof raw === 'object' && 'action' in raw) {
       const control = z
