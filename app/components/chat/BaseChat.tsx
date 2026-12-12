@@ -194,6 +194,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       messages: (messages ?? []) as any,
       isStreaming: Boolean(isStreaming),
       chatStarted: Boolean(chatStarted),
+      chatMode,
       model,
       providerName: provider?.name,
     });

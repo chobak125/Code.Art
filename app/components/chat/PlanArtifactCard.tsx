@@ -15,6 +15,27 @@ export const activePlanStore = atom<ActivePlanState | null>(null);
 
 const PLAN_STORAGE_PREFIX = 'codeart_active_plan:';
 
+function readPlanStorage(key: string): string | null {
+  try {
+    const durable = window.localStorage.getItem(key);
+
+    if (durable) {
+      return durable;
+    }
+
+    const legacy = window.sessionStorage.getItem(key);
+
+    if (legacy) {
+      window.localStorage.setItem(key, legacy);
+      window.sessionStorage.removeItem(key);
+    }
+
+    return legacy;
+  } catch {
+    return null;
+  }
+}
+
 export function persistActivePlan(chatKey: string, plan: StructuredPlan | null): void {
   if (typeof window === 'undefined') {
     return;
@@ -24,9 +45,10 @@ export function persistActivePlan(chatKey: string, plan: StructuredPlan | null):
     const key = `${PLAN_STORAGE_PREFIX}${chatKey || 'default'}`;
 
     if (!plan) {
+      window.localStorage.removeItem(key);
       window.sessionStorage.removeItem(key);
     } else {
-      window.sessionStorage.setItem(key, JSON.stringify(plan));
+      window.localStorage.setItem(key, JSON.stringify(plan));
     }
   } catch {
     /* ignore storage quota errors */
@@ -39,7 +61,7 @@ export function loadPersistedPlan(chatKey: string): StructuredPlan | null {
   }
 
   try {
-    const raw = window.sessionStorage.getItem(`${PLAN_STORAGE_PREFIX}${chatKey || 'default'}`);
+    const raw = readPlanStorage(`${PLAN_STORAGE_PREFIX}${chatKey || 'default'}`);
 
     if (!raw) {
       return null;

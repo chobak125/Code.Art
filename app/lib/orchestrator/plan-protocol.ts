@@ -36,7 +36,7 @@ export function buildPlanGenerationPrompt(input: {
     '- Start with a clear `# <عنوان دقیق>` heading and organize the rest using whatever `##` headings, tables, or checklists best serve THIS exact request.',
     '- Output ONLY the final Markdown plan document (no meta-commentary like "در حال بررسی هستم...").',
     input.workspaceContext
-      ? '- This is an existing project only when the user explicitly asks to change an existing codebase. Otherwise treat the supplied workspace context as incidental and keep the plan product/domain-first.'
+      ? '- This is an existing project only when the user explicitly asks to change an existing codebase. Otherwise treat the supplied workspace context as incidental and keep the plan product/domain-first. preserve unaffected behavior, and cite real relevant paths when the workspace is relevant.'
       : '',
     input.webResearchContext ? `\n<verified_web_research>\n${input.webResearchContext}\n</verified_web_research>` : '',
     input.conversationSummary ? `\n<prior_conversation>\n${input.conversationSummary}\n</prior_conversation>` : '',

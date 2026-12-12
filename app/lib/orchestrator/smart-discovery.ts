@@ -62,3 +62,22 @@ export function shouldAskDiscoveryQuestions(prompt: string, mode: 'build' | 'pla
 
   return true;
 }
+
+/** Prevent casual messages from entering the expensive Build/Agent pipeline. */
+export function isActionableBuildRequest(prompt: string): boolean {
+  const clean = prompt.trim();
+
+  if (!clean) {
+    return false;
+  }
+
+  if (
+    /^(?:سلام|درود|هلو|hello|hi|hey|صبح بخیر|شب بخیر|خوبی|چطوری|چه خبر|ممنون|مرسی|باشه|اوکی|اوکیه|تایید|تأیید|ادامه بده|continue|thanks|thank you|ok|okay)[.!؟?\s]*$/iu.test(
+      clean,
+    )
+  ) {
+    return false;
+  }
+
+  return clean.length >= 8;
+}

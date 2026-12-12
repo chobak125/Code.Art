@@ -117,9 +117,10 @@ function parseJsonSuggestions(raw: string): NextStepSuggestion[] {
       return [];
     }
 
+    const seen = new Set<string>();
+
     return parsed
       .filter((item) => item && typeof item.label === 'string' && typeof item.prompt === 'string')
-      .slice(0, 4)
       .map((item, idx) => ({
         id: String(item.id || `sugg-${idx + 1}`),
         label: item.label.trim().slice(0, 65),
@@ -128,7 +129,19 @@ function parseJsonSuggestions(raw: string): NextStepSuggestion[] {
           item.category === 'data' || item.category === 'ux' || item.category === 'database'
             ? item.category
             : 'feature',
-      }));
+      }))
+      .filter((item) => {
+        const key = `${item.label.toLocaleLowerCase()}\n${item.prompt.toLocaleLowerCase()}`.replace(/\s+/g, ' ').trim();
+
+        if (seen.has(key)) {
+          return false;
+        }
+
+        seen.add(key);
+
+        return true;
+      })
+      .slice(0, 4);
   } catch {
     return [];
   }
@@ -160,6 +173,10 @@ async function suggestionsAction({ request, context }: ActionFunctionArgs) {
     filePaths: body.filePaths,
     internalDbActive: body.internalDbActive,
   });
+
+  if (body.filePaths.length === 0) {
+    return Response.json({ suggestions: [], source: 'empty-workspace' });
+  }
 
   // If pure CodexCLI (zero API keys needed), run a fast read-only completion on the Light Codex model
   if (body.provider === 'CodexCLI') {

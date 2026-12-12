@@ -10,6 +10,7 @@ export function useNextStepSuggestions(input: {
   messages: Array<{ id?: string; role: string; [key: string]: unknown }>;
   isStreaming: boolean;
   chatStarted: boolean;
+  chatMode?: 'discuss' | 'plan' | 'build';
   model?: string;
   providerName?: string;
 }) {
@@ -20,7 +21,16 @@ export function useNextStepSuggestions(input: {
   const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
-    if (!input.chatStarted || input.isStreaming || input.messages.length < 2) {
+    if (input.chatMode !== 'build' || !input.chatStarted || input.isStreaming || input.messages.length < 2) {
+      if (input.chatMode !== 'build') {
+        abortRef.current?.abort();
+        abortRef.current = null;
+        activeKeyRef.current = null;
+        completedKeyRef.current = null;
+        setSuggestions([]);
+        setLoading(false);
+      }
+
       if (input.isStreaming) {
         abortRef.current?.abort();
         abortRef.current = null;
@@ -113,7 +123,7 @@ export function useNextStepSuggestions(input: {
       });
 
     return undefined;
-  }, [input.chatStarted, input.isStreaming, input.messages, input.model, input.providerName]);
+  }, [input.chatMode, input.chatStarted, input.isStreaming, input.messages, input.model, input.providerName]);
 
   useEffect(() => {
     return () => {

@@ -38,7 +38,11 @@ import {
   evaluateAutoHealAttempt,
 } from '~/lib/orchestrator/auto-heal-controller';
 import { serializeApprovedPlanToBuildPrompt, type StructuredPlan } from '~/lib/orchestrator/plan-protocol';
-import { shouldAskDiscoveryQuestions, type DiscoveryPlan } from '~/lib/orchestrator/smart-discovery';
+import {
+  isActionableBuildRequest,
+  shouldAskDiscoveryQuestions,
+  type DiscoveryPlan,
+} from '~/lib/orchestrator/smart-discovery';
 import {
   clearBuildStage,
   resolveUnifiedStarterFiles,
@@ -985,7 +989,11 @@ export const ChatImpl = memo(
         return;
       }
 
-      const effectiveMode = options?.forceMode ?? chatMode;
+      const requestedMode = options?.forceMode ?? chatMode;
+
+      const effectiveMode =
+        requestedMode === 'build' && !isActionableBuildRequest(messageInput || input) ? 'discuss' : requestedMode;
+
       const effectiveWireMode: 'build' | 'discuss' = effectiveMode === 'build' ? 'build' : 'discuss';
       const messageContent = messageInput || input;
 
@@ -1137,12 +1145,11 @@ export const ChatImpl = memo(
 
           const shouldSendWorkspaceContext = !isProductDiscoveryRequest || meaningfulWorkspaceFiles.length > 0;
 
-          planProvider = provider.name === 'CodexCLI' ? apiProviders[0] : provider;
-          planModel = planProvider?.name === provider.name ? model : undefined;
+          planProvider = provider;
+          planModel = model;
 
           if (!planProvider) {
-            const errorMessage =
-              'برای برنامه‌ریزی، حداقل یک اتصال مدل API لازم است. Codex CLI فقط برای اجرای محلی است و در حالت برنامه‌ریزی استفاده نمی‌شود.';
+            const errorMessage = 'برای برنامه‌ریزی حداقل یک موتور مدل متصل کنید.';
             toast.error(errorMessage);
             setMessages([
               ...planBaseMessages,
