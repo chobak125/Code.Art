@@ -12,6 +12,12 @@ export const meta: MetaFunction = () => {
 
 export const loader = () => Response.json({});
 
+/*
+ * Returning to a browser tab must not cause the route's data loader to refresh
+ * the page. Data that can become stale is synchronized by client-side hooks.
+ */
+export const shouldRevalidate = () => false;
+
 /**
  * Landing page component for Bolt
  * Note: Settings functionality should ONLY be accessed through the sidebar menu.

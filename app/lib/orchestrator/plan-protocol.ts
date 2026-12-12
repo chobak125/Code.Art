@@ -30,10 +30,13 @@ export function buildPlanGenerationPrompt(input: {
     '- Only include comparative benchmarks or market analysis if the user explicitly asked for research/benchmarks or if it directly informs product decisions.',
     '- Only include database tables, auth, or backend endpoints if the requested app actually needs persistence or server logic. Whenever backend/database IS needed, default to **سرور ابری CodeArt (CodeArt Cloud — Node.js/TypeScript + دیتابیس داخلی PostgreSQL)** rather than external Supabase/Firebase unless the user explicitly asks otherwise.',
     '- Be concrete, domain-specific, and actionable — name real entities, flows, components, and trade-offs instead of generic filler.',
+    '- For a new product or platform request, act as a senior product architect first: extract the business domain, actors, jobs-to-be-done, core entities, rules, lifecycle states, user journeys, empty/error/loading states, responsive behavior, accessibility requirements, and measurable acceptance criteria.',
+    '- For a greenfield UI/UX request, do NOT center the plan on repository files, package manifests, or implementation tooling. Treat incidental workspace files as irrelevant unless the user explicitly asks to modify an existing project.',
+    '- If the request names multiple user roles or surfaces, provide a separate experience and acceptance checklist for each role, then describe the shared state and cross-role synchronization.',
     '- Start with a clear `# <عنوان دقیق>` heading and organize the rest using whatever `##` headings, tables, or checklists best serve THIS exact request.',
     '- Output ONLY the final Markdown plan document (no meta-commentary like "در حال بررسی هستم...").',
     input.workspaceContext
-      ? '- This is an existing project. Ground every proposed change in the supplied read-only workspace context, cite real relevant paths, preserve unaffected behavior, and do not invent files or contracts that were not observed.'
+      ? '- This is an existing project only when the user explicitly asks to change an existing codebase. Otherwise treat the supplied workspace context as incidental and keep the plan product/domain-first.'
       : '',
     input.webResearchContext ? `\n<verified_web_research>\n${input.webResearchContext}\n</verified_web_research>` : '',
     input.conversationSummary ? `\n<prior_conversation>\n${input.conversationSummary}\n</prior_conversation>` : '',

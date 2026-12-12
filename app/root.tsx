@@ -112,8 +112,10 @@ export function Layout({ children }: { children: React.ReactNode }) {
   );
 }
 
+import { useBackgroundRefresh } from './lib/hooks/useBackgroundRefresh';
 import { journeys, observeWebVitals } from './lib/performance/metrics';
 import { prebootWebContainer } from './lib/performance/webcontainer-optimizer';
+import { refreshAuthSession } from './lib/stores/auth';
 import { logStore } from './lib/stores/logs';
 import { themeStore } from './lib/stores/theme';
 import globalStyles from './styles/index.scss?url';
@@ -121,6 +123,8 @@ import { stripIndents } from './utils/stripIndent';
 
 export default function App() {
   const theme = useStore(themeStore);
+
+  useBackgroundRefresh(() => refreshAuthSession(false));
 
   useEffect(() => {
     // Mark app launch start

@@ -240,7 +240,13 @@ export const ChatImpl = memo(
 
     const { activeProviders, promptId, autoSelectTemplate, contextOptimizationEnabled } = useSettings();
 
-    const effectiveProviders = [...activeProviders.filter((p) => p.name !== 'CodexCLI'), CODEX_CLI_PROVIDER];
+    /*
+     * Codex CLI is a local/account-backed integration rather than an API provider
+     * managed by provider settings. Keep it available for normal chat/build flows,
+     * but use a separate API-only list for Plan generation.
+     */
+    const apiProviders = activeProviders.filter((p) => p.name !== 'CodexCLI');
+    const chatProviders = useMemo(() => [...apiProviders, CODEX_CLI_PROVIDER], [apiProviders]);
 
     const [llmErrorAlert, setLlmErrorAlert] = useState<LlmErrorAlertType | undefined>(undefined);
 
@@ -251,17 +257,16 @@ export const ChatImpl = memo(
     const [provider, setProvider] = useState(() => {
       const savedProvider = Cookies.get('selectedProvider');
 
-      if (savedProvider === 'CodexCLI') {
-        return CODEX_CLI_PROVIDER;
-      }
-
-      return (PROVIDER_LIST.find((p) => p.name === savedProvider) || DEFAULT_PROVIDER) as ProviderInfo;
+      return ([CODEX_CLI_PROVIDER, ...PROVIDER_LIST].find((p) => p.name === savedProvider) ||
+        DEFAULT_PROVIDER) as ProviderInfo;
     });
 
     const { showChat } = useStore(chatStore);
     const [animationScope, animate] = useAnimate();
     const [apiKeys, setApiKeys] = useState<Record<string, string>>({});
     const [chatMode, setChatMode] = useState<'discuss' | 'plan' | 'build'>('build');
+    const planBuildProviderRef = useRef<ProviderInfo | null>(null);
+    const planBuildModelRef = useRef<string | null>(null);
 
     const ephemeralWorkspaceIdRef = useRef<string>(
       typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
@@ -1114,9 +1119,40 @@ export const ChatImpl = memo(
 
         let generatedPlan: StructuredPlan | null = null;
         let planError: string | null = null;
+        let planProvider: ProviderInfo | undefined;
+        let planModel: string | undefined;
 
         try {
           const workspaceFiles = workbenchStore.files.get();
+
+          const meaningfulWorkspaceFiles = Object.keys(workspaceFiles).filter((path) => {
+            const normalized = path.replace(/^\/home\/project\//, '').replace(/^\/+/, '');
+            return normalized !== 'package.json' && !normalized.startsWith('.');
+          });
+          const isProductDiscoveryRequest =
+            !currentPlanForRevision &&
+            /(?:پلتفرم|سامانه|محصول|سرویس|اپلیکیشن|وب.?سایت|رزرو|رزرواسیون|marketplace|platform|product|service|app|website|booking)/i.test(
+              messageContent,
+            );
+
+          const shouldSendWorkspaceContext = !isProductDiscoveryRequest || meaningfulWorkspaceFiles.length > 0;
+
+          planProvider = provider.name === 'CodexCLI' ? apiProviders[0] : provider;
+          planModel = planProvider?.name === provider.name ? model : undefined;
+
+          if (!planProvider) {
+            const errorMessage =
+              'برای برنامه‌ریزی، حداقل یک اتصال مدل API لازم است. Codex CLI فقط برای اجرای محلی است و در حالت برنامه‌ریزی استفاده نمی‌شود.';
+            toast.error(errorMessage);
+            setMessages([
+              ...planBaseMessages,
+              createMessage({ id: planAssistantMsgId, role: 'assistant', text: errorMessage }) as unknown as UIMessage,
+            ]);
+            setFakeLoading(false);
+            finishActivityTimelineTurn();
+
+            return;
+          }
 
           const resp = await fetchWithRetry(
             '/api/plan',
@@ -1130,14 +1166,16 @@ export const ChatImpl = memo(
               },
               body: JSON.stringify({
                 prompt: messageContent,
-                provider: provider?.name,
-                model,
+                provider: planProvider.name,
+                model: planModel,
                 conversationSummary: conversationSummary || undefined,
                 webSearchEnabled: mcpSettings.webSearchEnabled,
                 currentPlan: currentPlanForRevision,
                 workspaceId: getIsolatedWorkspaceId(),
-                projectContext: buildProjectContextMetadata(workspaceFiles),
-                workspaceContext: buildPlanWorkspaceContext(workspaceFiles, messageContent),
+                projectContext: shouldSendWorkspaceContext ? buildProjectContextMetadata(workspaceFiles) : undefined,
+                workspaceContext: shouldSendWorkspaceContext
+                  ? buildPlanWorkspaceContext(workspaceFiles, messageContent)
+                  : undefined,
               }),
             },
             { retries: 0 },
@@ -1259,6 +1297,9 @@ export const ChatImpl = memo(
         const planChatKey = chatId.get() || 'default';
         persistActivePlan(planChatKey, generatedPlan);
 
+        planBuildProviderRef.current = planProvider ?? null;
+        planBuildModelRef.current = planModel || null;
+
         activePlanStore.set({
           plan: generatedPlan,
           chatKey: planChatKey,
@@ -1271,11 +1312,34 @@ export const ChatImpl = memo(
             };
             setChatMode('build');
             setAgentMode(true);
+
+            if (planBuildProviderRef.current) {
+              setProvider(planBuildProviderRef.current);
+            }
+
+            if (planBuildModelRef.current) {
+              setModel(planBuildModelRef.current);
+            }
+
             workbenchStore.clearUserSelectedView();
             workbenchStore.selectWorkbenchView('code', { userInitiated: false });
 
             const buildBrief = serializeApprovedPlanToBuildPrompt(approvedPlan);
-            void sendMessage(_event, buildBrief, { skipDiscovery: true, forceMode: 'build' });
+            upsertActivityEntry({
+              id: `approved-plan-${approvedPlan.id}`,
+              kind: 'narration',
+              status: 'complete',
+              title: 'پلن تأیید شد؛ اجرای ساخت از روی پلن شروع می‌شود.',
+              detail: 'تمام جریان‌های پلن تأییدشده باید به‌صورت end-to-end اجرا شوند.',
+            });
+            void sendMessage(_event, buildBrief, { skipDiscovery: true, forceMode: 'build' }).catch((error) => {
+              const message = error instanceof Error ? error.message : 'اجرای ساخت از روی پلن ناموفق بود.';
+              toast.error(message);
+              setMessages((current) => [
+                ...current,
+                createMessage({ role: 'assistant', text: `اجرای پلن شروع نشد:\n\n${message}` }) as unknown as UIMessage,
+              ]);
+            });
           },
         });
 
@@ -2076,7 +2140,7 @@ export const ChatImpl = memo(
         setModel={handleModelChange}
         provider={provider}
         setProvider={handleProviderChange}
-        providerList={effectiveProviders}
+        providerList={chatProviders}
         handleInputChange={(e) => {
           onTextareaChange(e);
           debouncedCachePrompt(e);
