@@ -80,10 +80,9 @@ describe('chatRequestSchema', () => {
         features: ['rounded'],
         font: ['sans-serif'],
       },
-      supabase: {
-        isConnected: true,
-        hasSelectedProject: true,
-        credentials: { anonKey: 'anon', supabaseUrl: 'https://example.supabase.co' },
+      projectDatabase: {
+        isProvisioned: true,
+        hasProject: true,
       },
       maxLLMSteps: 5,
     });

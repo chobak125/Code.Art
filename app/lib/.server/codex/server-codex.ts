@@ -9,11 +9,13 @@ import {
   type CodexQuotaInfo,
 } from './codex-account-api';
 import type { RuntimeEnv } from '~/lib/.server/db/client';
+import { CanonicalExecutionCore } from '~/lib/.server/orchestration/canonical-execution-core';
 import { createExecutionJournal, ExecutionRunJournal, loadExecutionRun } from '~/lib/.server/orchestration/run-journal';
 import { dockerOrchestrator } from '~/lib/.server/runtime/docker-orchestrator';
 import { getWorkspaceHostDir, resolveRuntimeEnvVar, sanitizeIdSegment } from '~/lib/.server/runtime/workspace-paths';
 import {
   buildCodexExecArgs,
+  extractCodexAgentEvent,
   extractCodexProgressFromJsonLine,
   extractTextFromCodexJsonLine,
   parseCodexOAuthUrl,
@@ -561,6 +563,8 @@ export async function createWebCodexStream(input: {
   workspaceId: string;
   prompt: string;
   model?: string;
+  provider?: string;
+  capabilities?: Record<string, boolean>;
   chatMode?: 'build' | 'discuss';
   filesSnapshot?: Array<{ relativePath: string; content: string }>;
   images?: Array<{ label: string; dataUrl: string }>;
@@ -626,6 +630,7 @@ export async function createWebCodexStream(input: {
   });
 
   const journal = new ExecutionRunJournal(initialJournal, input.env);
+  const core = new CanonicalExecutionCore(journal);
   const runKey = journal.snapshot.run.runId;
 
   const args = buildCodexExecArgs({
@@ -714,6 +719,8 @@ export async function createWebCodexStream(input: {
       let closed = false;
       let lineBuf = '';
       let emittedTextChunks = 0;
+      let agentPlanSeen = false;
+      let agentComplete: Record<string, unknown> | null = null;
 
       const diagnosticsTail: string[] = [];
 
@@ -775,18 +782,43 @@ export async function createWebCodexStream(input: {
         emitRaw({ type: 'ping', runId: runKey });
       }, 10_000);
       stopHeartbeat = () => clearInterval(heartbeatTimer);
-      emit(
-        'run.started',
-        { status: 'running' },
-        {
-          type: 'progress',
-          progress: {
-            label: 'codex-turn',
-            status: 'in-progress',
-            message: 'در حال ارسال درخواست و راه‌اندازی Codex...',
-          },
+      void core.start();
+      emitRaw({
+        type: 'progress',
+        runId: runKey,
+        progress: {
+          label: 'codex-turn',
+          status: 'in-progress',
+          message: 'در حال ارسال درخواست و راه‌اندازی Codex...',
         },
-      );
+      });
+
+      const unavailableCapabilities = Object.entries(input.capabilities ?? {})
+        .filter(([name, enabled]) => enabled && (name === 'browserUseCloud' || name === 'database'))
+        .map(([name]) => name);
+
+      if (unavailableCapabilities.length > 0) {
+        void (async () => {
+          const message = `Codex Web capability unavailable: ${unavailableCapabilities.join(', ')}`;
+          const errorEvent = await journal.append('error', { code: 'capability_unavailable', message });
+
+          if (errorEvent) {
+            emitRaw({ type: 'error', code: 'capability_unavailable', text: message, runId: runKey, event: errorEvent });
+          }
+
+          await core.complete({ outcome: 'blocked', summary: message, verified: false });
+
+          const completionEvent = journal.snapshot.events.at(-1);
+
+          if (completionEvent) {
+            emitRaw({ type: 'done', exitCode: 1, runId: runKey, event: completionEvent });
+          }
+
+          closed = true;
+          controller.close();
+        })();
+        return;
+      }
 
       const pushLiveFilesSnapshot = () => {
         if (input.chatMode === 'discuss' || syncInFlight || closed) {
@@ -854,6 +886,40 @@ export async function createWebCodexStream(input: {
         lineBuf = lines.pop() ?? '';
 
         for (const line of lines) {
+          const agentEvent = extractCodexAgentEvent(line);
+
+          if (agentEvent) {
+            if (agentEvent.name === 'agent_plan') {
+              agentPlanSeen = true;
+              emit('tool.completed', {
+                toolCallId: 'agent_plan',
+                toolName: 'agent_plan',
+                state: 'complete',
+                summary: 'Codex execution plan recorded.',
+              });
+              void core.transition('plan', agentEvent.payload);
+            } else if (agentEvent.name === 'agent_complete') {
+              agentComplete = agentEvent.payload;
+              emit('tool.completed', {
+                toolCallId: 'agent_complete',
+                toolName: 'agent_complete',
+                state: 'complete',
+                summary: typeof agentEvent.payload.summary === 'string' ? agentEvent.payload.summary : undefined,
+              });
+              emit('verification.completed', {
+                state:
+                  agentEvent.payload.completed === true
+                    ? 'passed'
+                    : agentEvent.payload.blocked === true
+                      ? 'unavailable'
+                      : 'failed',
+                criteria: agentEvent.payload.criteria ?? [],
+                summary: agentEvent.payload.summary ?? 'Codex verification report received.',
+              });
+              void core.transition('verify', agentEvent.payload);
+            }
+          }
+
           const progress = extractCodexProgressFromJsonLine(line);
 
           if (progress) {
@@ -952,7 +1018,9 @@ export async function createWebCodexStream(input: {
             emitRaw({ type: 'error', text: err.message, runId: runKey, event: errorEvent });
           }
 
-          const completionEvent = await journal.finish({ outcome: 'failed', summary: err.message, verified: false });
+          await core.complete({ outcome: 'failed', summary: err.message, verified: false });
+
+          const completionEvent = journal.snapshot.events.at(-1);
 
           if (completionEvent) {
             emitRaw({ type: 'done', exitCode: 1, runId: runKey, event: completionEvent });
@@ -1006,17 +1074,28 @@ export async function createWebCodexStream(input: {
             }
           }
 
-          const report = {
-            outcome: exitCode === 0 ? ('complete' as const) : ('failed' as const),
-            summary:
-              exitCode === 0 ? 'Codex executor finished successfully.' : `Codex executor exited with code ${exitCode}.`,
-            verified: false,
-          };
+          const explicitCompleted = agentComplete?.completed === true || agentComplete?.outcome === 'complete';
+          const explicitBlocked = agentComplete?.blocked === true || agentComplete?.outcome === 'blocked';
+          const verified = input.chatMode === 'discuss' ? exitCode === 0 : explicitCompleted && agentPlanSeen;
+          const outcome = exitCode !== 0 ? 'failed' : explicitBlocked ? 'blocked' : verified ? 'complete' : 'blocked';
 
-          const completionEvent = await journal.finish(report);
+          const summary =
+            outcome === 'complete'
+              ? 'Codex execution completed with canonical plan and verification evidence.'
+              : outcome === 'blocked'
+                ? 'Codex execution was blocked because canonical completion evidence was not provided.'
+                : `Codex executor exited with code ${exitCode}.`;
+          await core.complete({ outcome, summary, verified });
+
+          const completionEvent = journal.snapshot.events.at(-1);
 
           if (completionEvent) {
-            emitRaw({ type: 'done', exitCode, runId: runKey, event: completionEvent });
+            emitRaw({
+              type: 'done',
+              exitCode: outcome === 'complete' ? exitCode : 1,
+              runId: runKey,
+              event: completionEvent,
+            });
           }
 
           if (!closed) {
@@ -1030,7 +1109,7 @@ export async function createWebCodexStream(input: {
         input.signal.addEventListener(
           'abort',
           () => {
-            void journal.finish({
+            void core.complete({
               outcome: 'cancelled',
               summary: 'Execution was cancelled by the client request signal.',
               verified: false,
@@ -1049,7 +1128,7 @@ export async function createWebCodexStream(input: {
       if (proc) {
         activeServerCodexRuns.delete(runKey);
         terminateChildProcessTree(proc.process);
-        void journal.finish({
+        void core.complete({
           outcome: 'cancelled',
           summary: 'Execution stream was cancelled by the client.',
           verified: false,

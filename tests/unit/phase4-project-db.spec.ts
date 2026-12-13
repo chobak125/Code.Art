@@ -58,11 +58,7 @@ describe('Phase 4 Internal Project Database Unit Checks', () => {
       allowedHtmlElements: [],
       modificationTagName: 'modifications',
       projectTools: true,
-      supabase: {
-        isConnected: true,
-        hasSelectedProject: true,
-        credentials: { supabaseUrl: '/api/project-db/rest', anonKey: 'ca_db_test' },
-      },
+      projectDatabase: { isProvisioned: true, hasProject: true },
     });
     expect(promptActive).toContain('DATABASE_URL');
     expect(promptActive).toContain('project_db_query');
@@ -73,7 +69,7 @@ describe('Phase 4 Internal Project Database Unit Checks', () => {
       allowedHtmlElements: [],
       modificationTagName: 'modifications',
       projectTools: false,
-      supabase: { isConnected: false, hasSelectedProject: false },
+      projectDatabase: { isProvisioned: false, hasProject: false },
     });
     expect(promptUnconnected).toContain('دیتابیس داخلی');
     expect(promptUnconnected).not.toContain('connect to Supabase in chat box');
@@ -81,6 +77,7 @@ describe('Phase 4 Internal Project Database Unit Checks', () => {
 
   it('adds host.docker.internal gateway host to hardened Docker sandbox containers', () => {
     const cfg = getDockerRuntimeConfig({ CODEART_RUNTIME_BACKEND: 'docker' });
+
     const args = buildHardenedDockerRunArgs({
       containerName: 'codeart-ws-test',
       hostDir: '/tmp/ws-test',

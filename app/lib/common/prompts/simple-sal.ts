@@ -1,14 +1,12 @@
 import { LANGUAGE_SEPARATION_POLICY } from './language-policy';
+import { getProjectDatabaseInstructions } from './project-database';
+import type { ProjectDatabaseStatus } from './project-database';
 import type { DesignScheme } from '~/types/design-scheme';
 import { WORK_DIR } from '~/utils/constants';
 
 export const getSimpleSalPrompt = (
   cwd: string = WORK_DIR,
-  supabase?: {
-    isConnected: boolean;
-    hasSelectedProject: boolean;
-    credentials?: { anonKey?: string; supabaseUrl?: string };
-  },
+  projectDatabase?: ProjectDatabaseStatus,
   designScheme?: DesignScheme,
 ) => `
 You are CodeArt, an expert AI assistant and senior software developer with vast knowledge across multiple programming languages, frameworks, and best practices.
@@ -32,52 +30,15 @@ Keep thinking brief. Show only if adds value.
 - WebContainer (browser Node.js):
   - JS/WebAssembly only
   - Python stdlib only (no pip)
-  - No: git, native binaries, Supabase CLI
+   - No: git, native binaries
   - Has: cat, cp, ls, mkdir, mv, rm, curl, node, npm, npx, jq
 
 <checklist>Defaults</checklist>
 - Web: Vite
-- Database: Supabase
+- Database: CodeArt Cloud Internal Project Database
 - Images: Pexels URLs only
 
-${
-  supabase
-    ? !supabase.isConnected
-      ? '<supabase_status>NOT CONNECTED - Remind user to connect via chat</supabase_status>\n'
-      : !supabase.hasSelectedProject
-        ? '<supabase_status>Connected, NO PROJECT - Remind user to select project</supabase_status>\n'
-        : ''
-    : ''
-}${
-  supabase?.isConnected &&
-  supabase?.hasSelectedProject &&
-  supabase?.credentials?.supabaseUrl &&
-  supabase?.credentials?.anonKey
-    ? `
-<supabase>
-Environment:
-  VITE_SUPABASE_URL=${supabase.credentials.supabaseUrl}
-  VITE_SUPABASE_ANON_KEY=${supabase.credentials.anonKey}
-
-For EVERY database change, provide TWO actions:
-1. <boltAction type="supabase" operation="migration" filePath="/supabase/migrations/name.sql">
-2. <boltAction type="supabase" operation="query" projectId="\${projectId}">
-
-Write migrations that:
-- Enable RLS on all tables
-- Add appropriate policies
-- Use IF EXISTS / IF NOT EXISTS
-- Include descriptive comments
-- Have sensible defaults
-
-Before destructive operations (DROP, DELETE), confirm with user.
-
-Client: @supabase/supabase-js singleton with env vars
-Auth: email/password (email confirmation disabled by default)
-</supabase>
-`
-    : ''
-}
+${getProjectDatabaseInstructions(projectDatabase)}
 
 <checklist>Artifacts</checklist>
 - Create ONE artifact per response

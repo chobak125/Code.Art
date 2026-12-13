@@ -1,5 +1,7 @@
 import { LANGUAGE_SEPARATION_POLICY } from './language-policy';
 import { getProductArchitectMandate } from './product-architect';
+import { getProjectDatabaseInstructions } from './project-database';
+import type { ProjectDatabaseStatus } from './project-database';
 import type { DesignScheme } from '~/types/design-scheme';
 import { WORK_DIR } from '~/utils/constants';
 import { allowedHTMLElements } from '~/utils/markdown';
@@ -12,11 +14,7 @@ export const CONTINUE_PROMPT = stripIndents`
 
 export const getSystemPrompt = (
   _cwd: string = WORK_DIR,
-  _supabase?: {
-    isConnected: boolean;
-    hasSelectedProject: boolean;
-    credentials?: { anonKey?: string; supabaseUrl?: string };
-  },
+  projectDatabase?: ProjectDatabaseStatus,
   _designScheme?: DesignScheme,
 ) => `
 You are CodeArt, an expert AI assistant and senior software developer.
@@ -31,7 +29,7 @@ ${LANGUAGE_SEPARATION_POLICY}
 ${getProductArchitectMandate({
   isPersian: true,
   dockerRuntime: true,
-  internalDbActive: Boolean(_supabase?.isConnected && _supabase?.hasSelectedProject),
+  internalDbActive: Boolean(projectDatabase?.isProvisioned && projectDatabase.hasProject),
 })}
 
 <checklist>Available Commands</checklist>
@@ -40,13 +38,7 @@ System: hostname, ps, pwd, uptime, env
 Dev: node, python3, code, jq
 Other: curl, head, sort, tail, clear, which, export, chmod, hostname, kill, ln, xxd, alias, false, true, loadenv, wasm, xdg-open, command, exit, source
 
-<checklist>Database Instructions</checklist>
-- Use CodeArt Self-Hosted Internal PostgreSQL (never external supabase.com cloud)
-- Respect injected .env variables (DATABASE_URL, CODEART_DB_PROJECT_ID, CODEART_DB_ANON_KEY)
-- Never overwrite existing .env database credentials
-- NEVER use BEGIN/COMMIT/ROLLBACK (except PL/pgSQL blocks)
-- For schema changes: provide migration file + query action
-- Use IF EXISTS/IF NOT EXISTS for safety
+${getProjectDatabaseInstructions(projectDatabase)}
 - Name migrations descriptively; no number prefixes
 - Start migrations with markdown summary block
 

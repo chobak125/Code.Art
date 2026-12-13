@@ -5,6 +5,7 @@ import { prepareModelMessages } from './model-messages';
 import { withDevelopmentCommentaryWorkstyle } from './prompt-workstyle';
 import { createFilesContext, extractPropertiesFromMessage } from './utils';
 import { toSafeStreamErrorMessage } from '~/lib/.server/api/errors';
+import type { CanonicalEventInput } from '~/lib/.server/orchestration/canonical-events';
 import { PromptLibrary } from '~/lib/common/prompt-library';
 import { discussPrompt } from '~/lib/common/prompts/discuss-prompt';
 import { getSystemPrompt } from '~/lib/common/prompts/prompts';
@@ -37,13 +38,9 @@ export interface StreamingOptions extends DerivedStreamOptions {
   messages: ModelMessage[];
   system?: string;
   onToolCallRetry?: () => void;
-  supabaseConnection?: {
-    isConnected: boolean;
-    hasSelectedProject: boolean;
-    credentials?: {
-      anonKey?: string;
-      supabaseUrl?: string;
-    };
+  projectDatabase?: {
+    isProvisioned: boolean;
+    hasProject: boolean;
   };
 }
 
@@ -103,6 +100,7 @@ export async function streamText(props: {
    * two consumers race for the same stream.
    */
   onChunk?: (options: { chunk: unknown }) => void;
+  onCanonicalEvent?: (event: CanonicalEventInput) => void;
 }) {
   const {
     messages,
@@ -118,6 +116,7 @@ export async function streamText(props: {
     chatMode,
     agentMode,
     designScheme,
+    onCanonicalEvent,
   } = props;
 
   let currentModel = props.model ?? DEFAULT_MODEL;
@@ -218,10 +217,9 @@ export async function streamText(props: {
       modificationTagName: MODIFICATIONS_TAG_NAME,
       designScheme,
       projectTools: chatMode === 'build' && Boolean(options?.tools?.project_read_file),
-      supabase: {
-        isConnected: options?.supabaseConnection?.isConnected || false,
-        hasSelectedProject: options?.supabaseConnection?.hasSelectedProject || false,
-        credentials: options?.supabaseConnection?.credentials || undefined,
+      projectDatabase: {
+        isProvisioned: options?.projectDatabase?.isProvisioned || false,
+        hasProject: options?.projectDatabase?.hasProject || false,
       },
     }) ?? getSystemPrompt();
 
@@ -343,13 +341,13 @@ export async function streamText(props: {
   );
 
   /*
-   * supabaseConnection is Bolt's own option, not a v7 one. It is consumed above
+   * projectDatabase is CodeArt's own option, not a v7 one. It is consumed above
    * to build the system prompt, and must not be forwarded, because v7 spreads
    * unknown keys all the way into the model call where they are silently
    * ignored. messages is excluded because this module builds the prompt itself.
    */
   const {
-    supabaseConnection: _supabaseConnection,
+    projectDatabase: _projectDatabase,
     messages: _messages,
     system: additionalSystemInstructions,
     onToolCallRetry,
@@ -367,6 +365,8 @@ export async function streamText(props: {
     forwardedOptions.streamRetries !== undefined ? withAgentStreamDeadlines(selectedModel) : selectedModel;
 
   let modelRequestStartedAt: number | undefined;
+  let reasoningSeen = false;
+  let reasoningAvailabilityReported = false;
 
   const streamParams = {
     model: onToolCallRetry ? withAgentToolCallRecovery(boundedModel, onToolCallRetry) : boundedModel,
@@ -393,6 +393,56 @@ export async function streamText(props: {
       // Record the original SDK error before it is wrapped for the UI stream.
       if (type === 'error') {
         toSafeStreamErrorMessage(event.chunk.error);
+      }
+
+      const chunk = event.chunk as {
+        type?: string;
+        id?: string;
+        text?: string;
+        delta?: string;
+        toolCallId?: string;
+        toolName?: string;
+        result?: unknown;
+      };
+
+      const id = String(chunk.id ?? chunk.toolCallId ?? 'model-reasoning');
+      const text = typeof chunk.text === 'string' ? chunk.text : typeof chunk.delta === 'string' ? chunk.delta : '';
+
+      if (type === 'reasoning-start') {
+        reasoningSeen = true;
+        onCanonicalEvent?.({ type: 'thinking.started', payload: { id, state: 'in-progress' } });
+      } else if (type === 'reasoning-delta' && text) {
+        reasoningSeen = true;
+        onCanonicalEvent?.({ type: 'thinking.delta', payload: { id, summary: text, state: 'in-progress' } });
+        onCanonicalEvent?.({ type: 'thinking.updated', payload: { id, summary: text, state: 'in-progress' } });
+      } else if (type === 'reasoning-end') {
+        onCanonicalEvent?.({ type: 'thinking.completed', payload: { id, summary: text, state: 'complete' } });
+      } else if (type === 'tool-call' && chunk.toolName) {
+        onCanonicalEvent?.({
+          type: 'tool.started',
+          payload: { toolCallId: id, toolName: chunk.toolName, state: 'in-progress' },
+        });
+      } else if ((type === 'tool-result' || type === 'tool-error') && chunk.toolName) {
+        onCanonicalEvent?.({
+          type: type === 'tool-error' ? 'tool.updated' : 'tool.completed',
+          payload: { toolCallId: id, toolName: chunk.toolName, state: type === 'tool-error' ? 'error' : 'complete' },
+        });
+      }
+
+      if (type === 'text-delta' && text) {
+        if (!reasoningSeen && !reasoningAvailabilityReported) {
+          reasoningAvailabilityReported = true;
+          onCanonicalEvent?.({
+            type: 'thinking.completed',
+            payload: {
+              id: 'provider-reasoning',
+              summary: 'Provider reasoning unavailable; showing tool and file progress instead.',
+              state: 'complete',
+            },
+          });
+        }
+
+        onCanonicalEvent?.({ type: 'text.delta', payload: { text } });
       }
 
       await forwardedOptions.onChunk?.(event);

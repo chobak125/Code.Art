@@ -377,8 +377,11 @@ function registerDesktopIpcHandlers(getMainWindow: () => BrowserWindow | null) {
           projectId?: string;
           workspaceId?: string;
           conversation?: Array<{ role: string; text: string }>;
+          files?: Record<string, unknown>;
+          lockedFiles?: string[];
           rulesSkills?: unknown[];
           images?: unknown[];
+          terminalAttachments?: unknown[];
           capabilities?: Record<string, boolean>;
         };
         model?: string;

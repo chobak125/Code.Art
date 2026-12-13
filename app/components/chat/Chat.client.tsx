@@ -429,15 +429,9 @@ export const ChatImpl = memo(
       chatMode: chatMode === 'build' ? 'build' : 'discuss',
       agentMode,
       designScheme,
-      supabase: {
-        isConnected: Boolean(projectDb.database),
-        hasSelectedProject: Boolean(projectDb.database),
-        credentials: projectDb.database
-          ? {
-              supabaseUrl: '/api/project-db/rest',
-              anonKey: '',
-            }
-          : undefined,
+      projectDatabase: {
+        isProvisioned: Boolean(projectDb.database),
+        hasProject: Boolean(projectDb.database),
       },
       maxLLMSteps: mcpSettings.maxLLMSteps,
       webSearchEnabled: mcpSettings.webSearchEnabled,

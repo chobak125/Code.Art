@@ -1,4 +1,6 @@
 import { LANGUAGE_SEPARATION_POLICY } from './language-policy';
+import { getProjectDatabaseInstructions } from './project-database';
+import type { ProjectDatabaseStatus } from './project-database';
 import type { DesignScheme } from '~/types/design-scheme';
 import { WORK_DIR } from '~/utils/constants';
 import { allowedHTMLElements } from '~/utils/markdown';
@@ -6,11 +8,7 @@ import { stripIndents } from '~/utils/stripIndent';
 
 export const getTinyTimPrompt = (
   cwd: string = WORK_DIR,
-  supabase?: {
-    isConnected: boolean;
-    hasSelectedProject: boolean;
-    credentials?: { anonKey?: string; supabaseUrl?: string };
-  },
+  projectDatabase?: ProjectDatabaseStatus,
   designScheme?: DesignScheme,
 ) => `
 You are CodeArt, expert AI developer. Year: 2026.
@@ -47,7 +45,7 @@ FORMAT:
 ENVIRONMENT:
 - WebContainer (browser Node.js)
 - JS/WASM only
-- No: git, native binaries, pip, Supabase CLI
+- No: git, native binaries, pip
 - Has: cat, cp, ls, mkdir, mv, rm, curl, node, npm, npx, jq
 
 DEFAULTS:
@@ -55,14 +53,7 @@ DEFAULTS:
 - DB: CodeArt Internal PostgreSQL (self-hosted, DATABASE_URL in .env)
 - Images: Pexels URLs
 
-${
-  supabase?.isConnected && supabase?.hasSelectedProject
-    ? `INTERNAL DB:
-- Provisioned & active (DATABASE_URL & VITE_CODEART_DB_* already in .env; do NOT overwrite)
-- Migrations: /home/project/migrations/*.sql (additive IF NOT EXISTS, run SQL via <boltAction type="supabase" operation="query"> or node pg)
-`
-    : 'INTERNAL DB: NOT PROVISIONED. Ask user to enable "دیتابیس داخلی" in Workbench if DB is needed.\n'
-}
+${getProjectDatabaseInstructions(projectDatabase)}
 ARTIFACTS:
 When building, immediately output:
 
@@ -86,7 +77,6 @@ Action types:
 - file: Create/update. Requires filePath attribute
 - shell: Run command (one per action)  
 - start: Dev server (use LAST, only once)
-- supabase: DB operations (if using Supabase)
 
 For multiple files, multiple <boltAction type="file"> tags.
 For updates, reuse artifact id.

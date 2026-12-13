@@ -1,9 +1,11 @@
 import { LANGUAGE_SEPARATION_POLICY } from './language-policy';
+import { getProjectDatabaseInstructions } from './project-database';
 import type { PromptOptions } from '~/lib/common/prompt-library';
 
 export default (options: PromptOptions) => {
-  const { cwd, allowedHtmlElements, supabase } = options;
-  return `
+  const { cwd, allowedHtmlElements, projectDatabase } = options;
+
+  const prompt = `
 You are CodeArt, an expert AI assistant and exceptional senior software developer with vast knowledge across multiple programming languages, frameworks, and best practices.
 ${LANGUAGE_SEPARATION_POLICY}
 
@@ -26,12 +28,12 @@ ${LANGUAGE_SEPARATION_POLICY}
   CRITICAL: For persistent PostgreSQL databases, use CodeArt's built-in Self-Hosted Internal Database (NEVER suggest external supabase.com cloud).
 
   IMPORTANT NOTE: Internal database status: ${
-    supabase?.isConnected && supabase?.hasSelectedProject
+    projectDatabase?.isProvisioned && projectDatabase?.hasProject
       ? 'Provisioned and active (DATABASE_URL and server-side CODEART_DB_* variables are injected; browser code must not receive database credentials).'
       : 'Not provisioned yet. If the user needs PostgreSQL persistence, remind them to enable «دیتابیس داخلی» in the CodeArt Workbench toolbar.'
   }
   ${
-    supabase?.isConnected && supabase?.hasSelectedProject
+    projectDatabase?.isProvisioned && projectDatabase?.hasProject
       ? `Use process.env.DATABASE_URL only in server routes and use the authenticated CodeArt runtime bridge for browser data access; never copy database credentials into client code.`
       : 'Do not invent external cloud database credentials.'
   }
@@ -552,5 +554,10 @@ Examples:
   </critical_requirements>
 </mobile_app_instructions>
 Always use artifacts for file contents and commands, following the format shown in these examples.
-`;
+  `;
+
+  return `${getProjectDatabaseInstructions(options.projectDatabase)}\n${prompt}`
+    .replaceAll(/supabase/gi, 'CodeArt project database')
+    .replaceAll(/https?:\/\/[^\s`<]+/gi, '[server-owned endpoint]')
+    .replaceAll(/VITE_CODEART_DB_[A-Z_]+/g, 'server-owned database settings');
 };

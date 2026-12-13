@@ -5,13 +5,7 @@ export type ExecutionContractVersion = typeof LEGACY_EXECUTION_CONTRACT_VERSION 
 export type ExecutionEngine = 'api' | 'web-codex' | 'desktop-codex';
 export type ExecutionMode = 'build' | 'discuss';
 export type ExecutionRunStatus =
-  | 'queued'
-  | 'running'
-  | 'completed'
-  | 'blocked'
-  | 'cancelled'
-  | 'failed'
-  | 'interrupted';
+  'queued' | 'running' | 'completed' | 'blocked' | 'cancelled' | 'failed' | 'interrupted';
 
 export type ExecutionEventType =
   | 'run.started'
@@ -143,13 +137,7 @@ export interface ExecutionRunSnapshot {
   events: ExecutionEvent[];
 }
 
-const TERMINAL_STATUSES = new Set<ExecutionRunStatus>([
-  'completed',
-  'blocked',
-  'cancelled',
-  'failed',
-  'interrupted',
-]);
+const TERMINAL_STATUSES = new Set<ExecutionRunStatus>(['completed', 'blocked', 'cancelled', 'failed', 'interrupted']);
 
 export function isTerminalExecutionStatus(status: ExecutionRunStatus): boolean {
   return TERMINAL_STATUSES.has(status);
@@ -287,10 +275,12 @@ export function isExecutionRunSnapshot(value: unknown): value is ExecutionRunSna
   }
 
   let previous = 0;
+
   for (const event of snapshot.events) {
     if (!isExecutionEvent(event) || event.runId !== run.runId || event.sequence <= previous) {
       return false;
     }
+
     previous = event.sequence;
   }
 
@@ -309,6 +299,7 @@ export function appendExecutionEvent<T>(
 
   const now = options?.now ?? new Date().toISOString();
   const sequence = snapshot.run.lastSequence + 1;
+
   const event: ExecutionEvent<T> = {
     version: EXECUTION_CONTRACT_VERSION,
     runId: snapshot.run.runId,
@@ -319,6 +310,7 @@ export function appendExecutionEvent<T>(
     type,
     payload,
   };
+
   const status = options?.status ?? (type === 'run.started' ? 'running' : snapshot.run.status);
 
   return {
@@ -340,6 +332,7 @@ export function replayExecutionEvents(snapshot: ExecutionRunSnapshot, afterSeque
 export function normalizeExecutionUsage(input: Partial<ExecutionUsage> | undefined): ExecutionUsage {
   const promptTokens = Math.max(0, Number(input?.promptTokens ?? 0));
   const completionTokens = Math.max(0, Number(input?.completionTokens ?? 0));
+
   return {
     promptTokens,
     completionTokens,
@@ -378,6 +371,7 @@ export type LegacyExecutionEvent = {
   usage?: Partial<ExecutionUsage>;
   files?: unknown[];
   progress?: Record<string, unknown>;
+  completion?: ExecutionCompletionReport;
 };
 
 export function normalizeLegacyExecutionEvent(event: LegacyExecutionEvent): {
@@ -398,7 +392,8 @@ export function normalizeLegacyExecutionEvent(event: LegacyExecutionEvent): {
       return { type: 'error', payload: { message: event.text ?? 'Unknown execution error' } };
     case 'done': {
       const exitCode = event.exitCode ?? 0;
-      const terminal: ExecutionCompletionReport = {
+
+      const terminal: ExecutionCompletionReport = event.completion ?? {
         outcome: exitCode === 0 ? 'complete' : exitCode === 130 ? 'cancelled' : 'failed',
         summary:
           exitCode === 0
@@ -408,6 +403,7 @@ export function normalizeLegacyExecutionEvent(event: LegacyExecutionEvent): {
               : `Executor exited with code ${exitCode}.`,
         verified: false,
       };
+
       return { type: 'completion', payload: terminal, terminal };
     }
     case 'ping':

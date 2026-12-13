@@ -120,6 +120,53 @@ export function extractTextFromCodexJsonLine(line: string): {
   }
 }
 
+export interface CodexAgentEvent {
+  name: 'agent_plan' | 'agent_complete';
+  payload: Record<string, unknown>;
+  state: 'call' | 'result';
+}
+
+/** Maps Codex's tool JSONL into the canonical execution signals. */
+export function extractCodexAgentEvent(line: string): CodexAgentEvent | null {
+  const trimmed = line.trim();
+
+  if (!trimmed.startsWith('{')) {
+    return null;
+  }
+
+  try {
+    const event = JSON.parse(trimmed) as Record<string, unknown>;
+    const item = (event.item as Record<string, unknown> | undefined) ?? event;
+    const itemType = String(item.type || event.type || '');
+    const name = String(item.name || item.tool_name || event.name || '');
+    const isAgentTool = name === 'agent_plan' || name === 'agent_complete';
+
+    if (!isAgentTool) {
+      return null;
+    }
+
+    const rawPayload = item.arguments ?? item.input ?? event.arguments ?? event.input ?? item.output ?? event.output;
+
+    let payload: Record<string, unknown> = {};
+
+    if (typeof rawPayload === 'string') {
+      const parsed = JSON.parse(rawPayload) as unknown;
+
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        payload = parsed as Record<string, unknown>;
+      }
+    } else if (rawPayload && typeof rawPayload === 'object' && !Array.isArray(rawPayload)) {
+      payload = rawPayload as Record<string, unknown>;
+    }
+
+    const state = /output|result|completed$/.test(`${itemType} ${String(event.type || '')}`) ? 'result' : 'call';
+
+    return { name: name as CodexAgentEvent['name'], payload, state };
+  } catch {
+    return null;
+  }
+}
+
 export interface CodexProgressEvent {
   label: string;
   status: 'in-progress' | 'complete';

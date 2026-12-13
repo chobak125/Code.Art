@@ -25,6 +25,7 @@ const codexChatSchema = z.object({
   afterSequence: z.number().int().min(0).optional().default(0),
   prompt: z.string().trim().min(1).max(200_000),
   model: z.string().trim().max(120).optional().default('codex-auto'),
+  provider: z.string().trim().max(120).optional(),
   workspaceId: z.string().trim().min(1).max(80).optional().default('default'),
   chatMode: z.enum(['build', 'discuss']).optional().default('build'),
   projectId: z.string().max(120).optional(),
@@ -58,6 +59,7 @@ const codexChatSchema = z.object({
     )
     .max(4)
     .optional(),
+  capabilities: z.record(z.string().max(64), z.boolean()).optional(),
   canonicalRequest: z
     .looseObject({
       version: z.literal(1),
@@ -115,6 +117,8 @@ export async function action({ request, context }: ActionFunctionArgs) {
       ...parsed.data,
       prompt: canonical.prompt,
       model: canonical.model,
+      provider: canonical.provider,
+      capabilities: canonical.capabilities as Record<string, boolean>,
       workspaceId: canonical.workspaceId,
       projectId: canonical.projectId,
       chatMode: canonical.mode,
@@ -241,6 +245,8 @@ export async function action({ request, context }: ActionFunctionArgs) {
     workspaceId: parsedBody.workspaceId,
     prompt: fullPrompt,
     model: routedModel.model,
+    provider: parsedBody.provider,
+    capabilities: parsedBody.capabilities,
     chatMode: parsedBody.chatMode,
     filesSnapshot: effectiveFilesSnapshot.length > 0 ? effectiveFilesSnapshot : undefined,
     images: parsedBody.images,

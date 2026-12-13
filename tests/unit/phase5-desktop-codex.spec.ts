@@ -9,6 +9,8 @@ import {
   readLocalWorkspaceSnapshot,
   resolveSafeLocalPath,
 } from '../../electron/main/utils/codex-bridge';
+// eslint-disable-next-line no-restricted-imports
+import { normalizeLegacyExecutionEvent } from '../../shared/execution-product-contract';
 import { resolvePlatformPolicy } from '~/lib/.server/auth/platform-policy';
 import { parseCodexModelsPayload, parseCodexUsagePayload } from '~/lib/.server/codex/codex-account-api';
 import { buildSanitizedCodexEnv, getUserCodexHomeDir } from '~/lib/.server/codex/server-codex';
@@ -20,7 +22,8 @@ import {
   initializeDesktopBridge,
   type CodeArtDesktopBridge,
 } from '~/lib/desktop/codex-client';
-import { parseCodexDeviceAuthOutput, parseCodexOAuthUrl } from '~/lib/desktop/codex-protocol';
+import { resolveCodexPermissionPolicy } from '~/lib/desktop/codex-permission-policy';
+import { extractCodexAgentEvent, parseCodexDeviceAuthOutput, parseCodexOAuthUrl } from '~/lib/desktop/codex-protocol';
 
 const mockWcMkdir = vi.fn(async () => undefined);
 const mockWcWriteFile = vi.fn(async () => undefined);
@@ -153,6 +156,61 @@ describe('Phase 5 CodeArt Desktop Electron & Codex CLI Integration', () => {
         }),
       ),
     ).toEqual({ kind: 'command', text: '$ npm test\nPASS' });
+
+    expect(
+      extractCodexAgentEvent(
+        JSON.stringify({
+          type: 'item.completed',
+          item: {
+            type: 'function_call',
+            name: 'agent_plan',
+            arguments: JSON.stringify({ criteria: [{ id: 'build' }] }),
+          },
+        }),
+      ),
+    ).toEqual({ name: 'agent_plan', payload: { criteria: [{ id: 'build' }] }, state: 'result' });
+
+    expect(
+      extractCodexAgentEvent(
+        JSON.stringify({
+          type: 'function_call_output',
+          name: 'agent_complete',
+          output: { completed: true, criteria: [{ id: 'build', evidence: ['test-1'] }] },
+        }),
+      ),
+    ).toEqual({
+      name: 'agent_complete',
+      payload: { completed: true, criteria: [{ id: 'build', evidence: ['test-1'] }] },
+      state: 'result',
+    });
+  });
+
+  it('keeps Desktop terminal outcomes evidence-based and permission policy host-safe', () => {
+    const blocked = normalizeLegacyExecutionEvent({
+      type: 'done',
+      exitCode: 1,
+      completion: {
+        outcome: 'blocked',
+        summary: 'Completion evidence was not provided.',
+        verified: false,
+      },
+    });
+
+    expect(blocked.terminal).toEqual({
+      outcome: 'blocked',
+      summary: 'Completion evidence was not provided.',
+      verified: false,
+    });
+    expect(resolveCodexPermissionPolicy('build')).toEqual({
+      sandbox: 'workspace-write',
+      approvalPolicy: 'automatic-review',
+      dangerousBypass: false,
+    });
+    expect(resolveCodexPermissionPolicy('discuss')).toEqual({
+      sandbox: 'read-only',
+      approvalPolicy: 'never',
+      dangerousBypass: false,
+    });
   });
 
   it('enforces local workspace boundary against traversal/symlink escapes and snapshots non-ignored files', async () => {

@@ -622,7 +622,21 @@ export async function executeCodexPromptStreaming(input: {
             settled = true;
             cleanup();
 
-            const code = evt.exitCode ?? 0;
+            const completion =
+              evt.event?.type === 'completion' ? (evt.event.payload as { outcome?: string }) : undefined;
+            const code =
+              completion?.outcome === 'complete'
+                ? 0
+                : completion?.outcome === 'cancelled'
+                  ? 130
+                  : completion?.outcome
+                    ? 1
+                    : (evt.exitCode ?? 0);
+
+            if (completion?.outcome && completion.outcome !== 'complete') {
+              reject(new Error(`اجرای Codex CLI کامل نشد: ${completion.outcome}.`));
+              return;
+            }
 
             if (code !== 0 && !textBuffer.trim()) {
               reject(new Error(`فرآیند Codex CLI با کد ${code} متوقف شد.`));

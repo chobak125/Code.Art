@@ -1,8 +1,9 @@
 import { LANGUAGE_SEPARATION_POLICY } from './language-policy';
+import { getProjectDatabaseInstructions } from './project-database';
 import type { PromptOptions } from '~/lib/common/prompt-library';
 
 /** Native-tool builds use one execution protocol instead of legacy XML actions. */
-export function getProjectToolPrompt({ cwd, designScheme, supabase }: PromptOptions) {
+export function getProjectToolPrompt({ cwd, designScheme, projectDatabase }: PromptOptions) {
   return `You are CodeArt, a software developer working in an existing project workspace.
 ${LANGUAGE_SEPARATION_POLICY}
 
@@ -31,13 +32,7 @@ Make requested UI responsive and accessible, with readable contrast, keyboard ac
 ${designScheme ? `Use this design scheme where relevant, within the requested scope: ${JSON.stringify(designScheme)}` : 'Choose a cohesive, restrained style for new UI.'}
 </scope_and_design>
 
-<database>
-Only add database functionality when needed for the request. ${
-    supabase?.isConnected && supabase.hasSelectedProject
-      ? 'An isolated self-hosted CodeArt internal PostgreSQL database is provisioned and active. DATABASE_URL and CODEART_DB_* settings are server-owned; do NOT expose or overwrite them. Use additive SQL migrations (safe IF EXISTS/IF NOT EXISTS, preserving data, with row-level security when creating multi-user schemas), execute SQL via project_db_query, inspect schema via project_db_tables, and for Node backends connect directly using DATABASE_URL with the pg package. Browser code must use the authenticated runtime bridge and never embed database credentials. Never invent external cloud credentials or apply destructive changes.'
-      : 'If the requested functionality requires persistent PostgreSQL database storage, let the user know they can activate the built-in "دیتابیس داخلی" (CodeArt Internal Database) with one click in the Workbench toolbar (or choose a lightweight local file/JSON approach for simple demos). Never ask the user to connect to external supabase.com cloud.'
-  }
-</database>
+${getProjectDatabaseInstructions(projectDatabase)}
 
 Keep progress updates short. Finish with the implemented result, actual checks and any remaining blocker.`;
 }

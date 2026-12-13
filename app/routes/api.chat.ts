@@ -23,6 +23,7 @@ import { getWebResearchInstructions } from '~/lib/.server/llm/prompt-web-tools';
 import { resolveProviderModelsForRouting } from '~/lib/.server/llm/resolve-routing-models';
 import { getFilePaths, selectContext } from '~/lib/.server/llm/select-context';
 import { streamText, type StreamingOptions } from '~/lib/.server/llm/stream-text';
+import { summarizeReasoning } from '~/lib/.server/orchestration/canonical-events';
 import { CanonicalExecutionCore } from '~/lib/.server/orchestration/canonical-execution-core';
 import { normalizeCanonicalRequest } from '~/lib/.server/orchestration/canonical-request';
 import { createExecutionJournal, ExecutionRunJournal, loadExecutionRun } from '~/lib/.server/orchestration/run-journal';
@@ -74,7 +75,7 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
   const {
     promptId,
     contextOptimization,
-    supabase,
+    projectDatabase,
     chatMode,
     agentMode,
     maxLLMSteps,
@@ -261,6 +262,8 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
       async execute({ writer }) {
         let progressCounter = 1;
 
+        const reasoningSummaries = new Map<string, string>();
+
         const writeProgress = (
           label: ProgressAnnotation['label'],
           status: ProgressAnnotation['status'],
@@ -270,6 +273,37 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
             type: 'data-progress',
             data: { type: 'progress', label, status, order: progressCounter++, message } satisfies ProgressAnnotation,
           });
+        };
+
+        const recordCanonicalEvent = (event: { type: string; payload: any }) => {
+          void executionCore.append(event.type as any, event.payload);
+
+          if (event.type.startsWith('thinking.')) {
+            const id = String(event.payload?.id ?? 'model-reasoning');
+            const previous = reasoningSummaries.get(id) ?? '';
+            const next = summarizeReasoning(`${previous} ${event.payload?.summary ?? ''}`);
+            reasoningSummaries.set(id, next);
+
+            const status = event.type === 'thinking.completed' ? 'complete' : 'in-progress';
+            writeProgress(
+              `thinking-${id}`,
+              status,
+              next || (status === 'complete' ? 'تحلیل مدل تکمیل شد' : 'در حال تحلیل مدل...'),
+            );
+          } else if (
+            event.type === 'tool.started' ||
+            event.type === 'tool.completed' ||
+            event.type === 'tool.updated'
+          ) {
+            const tool = event.payload as { toolName?: string; state?: string };
+            writeProgress(
+              `tool-${event.payload?.toolCallId ?? tool.toolName ?? 'call'}`,
+              event.type === 'tool.started' ? 'in-progress' : 'complete',
+              event.type === 'tool.started'
+                ? `در حال اجرای ${tool.toolName ?? 'ابزار'}`
+                : `اجرای ${tool.toolName ?? 'ابزار'} انجام شد`,
+            );
+          }
         };
 
         const disabledTools = Object.entries(body.toolEnabled ?? {})
@@ -473,7 +507,7 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
         });
 
         const options: Omit<StreamingOptions, 'messages'> = {
-          supabaseConnection: supabase,
+          projectDatabase,
           system: [
             getWebResearchInstructions({
               browserUseToolNames,
@@ -640,6 +674,7 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
                * spurious recovery attempt.
                */
               onChunk: observeChunk,
+              onCanonicalEvent: recordCanonicalEvent,
             });
 
             writer.merge(
@@ -681,6 +716,7 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
           summary,
           messageSliceId,
           onChunk: observeChunk,
+          onCanonicalEvent: recordCanonicalEvent,
         });
 
         writer.merge(

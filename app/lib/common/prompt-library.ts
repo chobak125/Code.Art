@@ -1,5 +1,6 @@
 import { getFineTunedPrompt } from './prompts/new-prompt';
 import optimized from './prompts/optimized';
+import type { ProjectDatabaseStatus } from './prompts/project-database';
 import { getProjectToolPrompt } from './prompts/project-tools';
 import { getTinyTimPrompt } from './prompts/tiny-tim';
 import type { DesignScheme } from '~/types/design-scheme';
@@ -10,14 +11,7 @@ export interface PromptOptions {
   modificationTagName: string;
   designScheme?: DesignScheme;
   projectTools?: boolean;
-  supabase?: {
-    isConnected: boolean;
-    hasSelectedProject: boolean;
-    credentials?: {
-      anonKey?: string;
-      supabaseUrl?: string;
-    };
-  };
+  projectDatabase?: ProjectDatabaseStatus;
 }
 
 export class PromptLibrary {
@@ -32,12 +26,12 @@ export class PromptLibrary {
     default: {
       label: 'پرامپت پیش‌فرض',
       description: 'الگوی بهینه با کارایی بالاتر در استفاده از ابزارها و بازیابی خطا',
-      get: (options) => getFineTunedPrompt(options.cwd, options.supabase, options.designScheme),
+      get: (options) => getFineTunedPrompt(options.cwd, options.projectDatabase, options.designScheme),
     },
     'tiny-tim': {
       label: 'فشرده و سریع (Tiny Tim)',
       description: 'بهینه‌شده برای مدل‌های کوچک‌تر با ساختار خلاصه و استانداردهای روز',
-      get: (options) => getTinyTimPrompt(options.cwd, options.supabase, options.designScheme),
+      get: (options) => getTinyTimPrompt(options.cwd, options.projectDatabase, options.designScheme),
     },
     'experimental-prompt': {
       label: 'پرامپت آزمایشی (کم‌مصرف)',

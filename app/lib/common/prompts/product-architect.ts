@@ -5,7 +5,7 @@ export interface ProductArchitectOptions {
   /** Whether the workspace runs in a full Linux Docker container runtime. */
   dockerRuntime?: boolean;
 
-  /** Optional internal database status (CodeArt Internal PostgreSQL / Supabase). */
+  /** Optional CodeArt Internal Project Database status. */
   internalDbActive?: boolean;
 
   /** Optional pre-fetched web research context injected before generation. */
@@ -66,7 +66,7 @@ export function getProductArchitectMandate(options: ProductArchitectOptions = {}
       '',
       '6. CODEART CLOUD & INTERNAL BACKEND INFRASTRUCTURE (CRITICAL IDENTITY RULE):',
       '   - Projects run on **CodeArt Cloud** (isolated Linux Docker container with Node.js 22, Vite, full npm packages, and built-in **CodeArt Cloud Internal PostgreSQL**).',
-      '   - NEVER recommend external third-party cloud BaaS like `supabase.com` or Firebase to the user! Always recommend and build on **سرور ابری CodeArt (دیتابیس داخلی PostgreSQL + بک‌اند Node.js/TypeScript روی سرور CodeArt)** as the native, integrated default.',
+      '   - NEVER recommend external third-party cloud BaaS or Firebase to the user. Always recommend and build on **سرور ابری CodeArt (دیتابیس داخلی PostgreSQL + بک‌اند Node.js/TypeScript روی سرور CodeArt)** as the native, integrated default.',
       '   - Ensure `vite.config.ts` binds `host: "0.0.0.0"` and `package.json` includes working `dev` and `build` scripts.',
     );
   }

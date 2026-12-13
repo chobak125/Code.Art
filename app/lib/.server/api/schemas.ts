@@ -133,15 +133,9 @@ const providerSchema = z.looseObject({
   name: z.string().min(1).max(128),
 });
 
-const supabaseSchema = z.looseObject({
-  isConnected: z.boolean(),
-  hasSelectedProject: z.boolean(),
-  credentials: z
-    .looseObject({
-      anonKey: z.string().max(REQUEST_LIMITS.MAX_ANON_KEY_CHARS).optional(),
-      supabaseUrl: z.string().max(REQUEST_LIMITS.MAX_SUPABASE_URL_CHARS).optional(),
-    })
-    .optional(),
+const projectDatabaseSchema = z.object({
+  isProvisioned: z.boolean(),
+  hasProject: z.boolean(),
 });
 
 const canonicalRequestSchema = z.looseObject({
@@ -183,7 +177,7 @@ export const chatRequestSchema = z
     chatMode: z.enum(['discuss', 'build']).optional(),
     agentMode: z.boolean().optional(),
     designScheme: designSchemeSchema.optional(),
-    supabase: supabaseSchema.optional(),
+    projectDatabase: projectDatabaseSchema.optional(),
     maxLLMSteps: z.number().int().min(1).max(REQUEST_LIMITS.MAX_LLM_STEPS).optional(),
     webSearchEnabled: z.boolean().optional(),
     connectorEnabled: z

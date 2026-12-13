@@ -8,7 +8,7 @@ describe('native tool prompt', () => {
     const prompt = PromptLibrary.getPromptFromLibrary(id, {
       ...options,
       projectTools: true,
-      supabase: { isConnected: true, hasSelectedProject: true },
+      projectDatabase: { isProvisioned: true, hasProject: true },
     });
     expect(prompt).toContain('Use the supplied native tools interface');
     expect(prompt).toContain('Start each targeted edit with project_read_file and numbered: true');

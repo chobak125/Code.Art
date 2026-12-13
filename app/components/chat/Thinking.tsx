@@ -67,7 +67,9 @@ export function ThinkingDetails({ text }: { text: string }) {
           <span>فرآیند تفکر مدل</span>
         </span>
       </summary>
-      <div className="mt-2 max-h-64 overflow-y-auto whitespace-pre-wrap break-words ps-6 leading-relaxed">{text}</div>
+      <div className="mt-2 ps-6 leading-relaxed">
+        خلاصه تحلیل مدل در timeline فعالیت ثبت شده است؛ جزئیات خصوصی reasoning نمایش داده نمی‌شود.
+      </div>
     </details>
   );
 }

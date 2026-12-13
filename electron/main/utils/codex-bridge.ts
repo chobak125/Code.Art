@@ -12,6 +12,7 @@ import {
   replayExecutionEvents,
   terminalStatusForReport,
   type ExecutionEvent,
+  type ExecutionCompletionReport,
   type ExecutionRunSnapshot,
   type LegacyExecutionEvent,
 } from '../../../shared/execution-product-contract';
@@ -555,8 +556,11 @@ export function buildCodexExecArgs(input: {
     projectId?: string;
     workspaceId?: string;
     conversation?: Array<{ role: string; text: string }>;
+    files?: Record<string, unknown>;
+    lockedFiles?: string[];
     rulesSkills?: unknown[];
     images?: unknown[];
+    terminalAttachments?: unknown[];
     capabilities?: Record<string, boolean>;
   };
 }): string[] {
@@ -645,6 +649,47 @@ export function extractTextFromCodexJsonLine(line: string): {
     return null;
   } catch {
     return { kind: 'raw', text: trimmed };
+  }
+}
+
+type CodexCompletionSignal = {
+  name: 'agent_plan' | 'agent_complete';
+  payload: Record<string, unknown>;
+};
+
+function extractCodexCompletionSignal(line: string): CodexCompletionSignal | null {
+  const trimmed = line.trim();
+
+  if (!trimmed.startsWith('{')) {
+    return null;
+  }
+
+  try {
+    const event = JSON.parse(trimmed) as Record<string, unknown>;
+    const item = (event.item as Record<string, unknown> | undefined) ?? event;
+    const name = String(item.name || item.tool_name || event.name || '');
+
+    if (name !== 'agent_plan' && name !== 'agent_complete') {
+      return null;
+    }
+
+    const rawPayload = item.arguments ?? item.input ?? event.arguments ?? event.input ?? item.output ?? event.output;
+
+    let payload: Record<string, unknown> = {};
+
+    if (typeof rawPayload === 'string') {
+      const parsed = JSON.parse(rawPayload) as unknown;
+
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        payload = parsed as Record<string, unknown>;
+      }
+    } else if (rawPayload && typeof rawPayload === 'object' && !Array.isArray(rawPayload)) {
+      payload = rawPayload as Record<string, unknown>;
+    }
+
+    return { name, payload };
+  } catch {
+    return null;
   }
 }
 
@@ -749,8 +794,11 @@ export function spawnCodexExec(input: {
     projectId?: string;
     workspaceId?: string;
     conversation?: Array<{ role: string; text: string }>;
+    files?: Record<string, unknown>;
+    lockedFiles?: string[];
     rulesSkills?: unknown[];
     images?: unknown[];
+    terminalAttachments?: unknown[];
     capabilities?: Record<string, boolean>;
   };
   model?: string;
@@ -766,6 +814,7 @@ export function spawnCodexExec(input: {
     usage?: Record<string, unknown>;
     files?: unknown[];
     progress?: Record<string, unknown>;
+    completion?: ExecutionCompletionReport;
     runId?: string;
     event?: ExecutionEvent;
   }) => void;
@@ -837,6 +886,12 @@ export function spawnCodexExec(input: {
     input.onEvent({ ...legacy, requestId: input.requestId, runId: input.requestId, event: snapshot.events.at(-1) });
   };
 
+  let agentPlanSeen = false;
+  let agentComplete: Record<string, unknown> | null = null;
+  let sawFileChange = false;
+  let emittedText = false;
+  let closed = false;
+
   activeCodexProcesses.set(input.requestId, { child, cancel: () => emit({ type: 'done', exitCode: 130 }) });
   snapshot = appendExecutionEvent(snapshot, 'run.started', { status: 'running' });
   desktopRunSnapshots.set(input.requestId, snapshot);
@@ -848,6 +903,39 @@ export function spawnCodexExec(input: {
     progress: { label: 'codex-turn', status: 'in-progress', message: 'در حال شروع و بررسی با Codex محلی...' },
     event: snapshot.events.at(-1),
   });
+
+  const heartbeatTimer = setInterval(() => {
+    emit({ type: 'ping' });
+  }, 10_000);
+
+  const requestedUnavailableCapabilities = Object.entries(input.canonicalRequest?.capabilities ?? {})
+    .filter(([name, enabled]) => enabled && (name === 'browserUseCloud' || name === 'database'))
+    .map(([name]) => name);
+
+  if (requestedUnavailableCapabilities.length > 0) {
+    const message = `Desktop Codex capability unavailable: ${requestedUnavailableCapabilities.join(', ')}`;
+    closed = true;
+
+    if (heartbeatTimer) {
+      clearInterval(heartbeatTimer);
+    }
+
+    activeCodexProcesses.delete(input.requestId);
+    emit({ type: 'error', text: message });
+    emit({
+      type: 'done',
+      exitCode: 1,
+      completion: { outcome: 'blocked', summary: message, verified: false },
+    });
+
+    try {
+      child.kill('SIGTERM');
+    } catch {
+      /* ignore */
+    }
+
+    return;
+  }
 
   let lineBuf = '';
 
@@ -866,8 +954,21 @@ export function spawnCodexExec(input: {
           const itemType = String(rawItem.type || '');
           const isDone = rawType === 'item.completed';
 
+          const completionSignal = extractCodexCompletionSignal(line);
+
+          if (completionSignal) {
+            if (completionSignal.name === 'agent_plan') {
+              agentPlanSeen = true;
+            } else {
+              agentComplete = completionSignal.payload;
+            }
+
+            emit({ type: 'log', text: `${completionSignal.name} evidence recorded` });
+          }
+
           if (rawType === 'item.started' || rawType === 'item.completed') {
             if (itemType === 'file_change') {
+              sawFileChange = true;
               emit({
                 requestId: input.requestId,
                 type: 'progress',
@@ -902,6 +1003,7 @@ export function spawnCodexExec(input: {
       }
 
       if (parsed.kind === 'text') {
+        emittedText = true;
         emit({ type: 'chunk', text: parsed.text });
       } else {
         emit({ type: 'log', text: parsed.text });
@@ -918,18 +1020,42 @@ export function spawnCodexExec(input: {
   });
 
   child.on('error', (error) => {
+    if (closed) {
+      return;
+    }
+
+    closed = true;
+
+    if (heartbeatTimer) {
+      clearInterval(heartbeatTimer);
+    }
+
     activeCodexProcesses.delete(input.requestId);
     emit({ type: 'error', text: error.message });
     emit({ type: 'done', exitCode: 1 });
   });
 
-  child.on('close', (code) => {
+  child.on('close', async (code) => {
+    if (closed) {
+      return;
+    }
+
+    closed = true;
+
+    if (heartbeatTimer) {
+      clearInterval(heartbeatTimer);
+    }
+
     activeCodexProcesses.delete(input.requestId);
 
     if (lineBuf.trim()) {
       const parsed = extractTextFromCodexJsonLine(lineBuf);
 
       if (parsed) {
+        if (parsed.kind === 'text') {
+          emittedText = true;
+        }
+
         emit({
           type: parsed.kind === 'text' ? 'chunk' : 'log',
           text: parsed.text,
@@ -937,7 +1063,36 @@ export function spawnCodexExec(input: {
       }
     }
 
-    emit({ type: 'done', exitCode: code ?? 0 });
+    const exitCode = code ?? 0;
+    const explicitCompleted = agentComplete?.completed === true || agentComplete?.outcome === 'complete';
+    const explicitBlocked = agentComplete?.blocked === true || agentComplete?.outcome === 'blocked';
+    const verified = input.chatMode === 'discuss' ? exitCode === 0 : agentPlanSeen && explicitCompleted;
+    const outcome = exitCode !== 0 ? 'failed' : explicitBlocked ? 'blocked' : verified ? 'complete' : 'blocked';
+
+    const summary =
+      outcome === 'complete'
+        ? 'Desktop Codex execution completed with canonical plan and verification evidence.'
+        : outcome === 'blocked'
+          ? 'Desktop Codex execution was blocked because canonical completion evidence was not provided.'
+          : `Desktop Codex exited with code ${exitCode}.`;
+
+    if (input.chatMode !== 'discuss' && !emittedText && !sawFileChange && exitCode !== 0) {
+      emit({ type: 'error', text: summary });
+    }
+
+    if (input.chatMode !== 'discuss' && (exitCode === 0 || emittedText || sawFileChange)) {
+      const files = await readLocalWorkspaceSnapshot(safeDir, 250);
+
+      if (files.length > 0) {
+        emit({ type: 'files', files });
+      }
+    }
+
+    emit({
+      type: 'done',
+      exitCode: outcome === 'complete' ? exitCode : 1,
+      completion: { outcome, summary, verified },
+    });
   });
 }
 

@@ -575,6 +575,91 @@
 - Rollback: revert `api.chat.ts`, the three new orchestration files and `tests/setup-dom.spec.ts`; retain the additive Phase 0 contract changes. This restores the previous journal-only API behavior without re-enabling any unsafe policy.
 - Next phase: Phase 3 — Codex Web به‌عنوان adapter واقعی API
 
+### Phase 3 — 2026-12-13 14:44 +03:30
+- Status: IN PROGRESS
+- Owner/branch/commit: current workspace / `main` / uncommitted
+- Scope completed: migration of the Web Codex route and server adapter to the canonical request and execution core started.
+- Files changed: `app/routes/api.codex.chat.ts`, `app/lib/.server/codex/server-codex.ts`, `app/lib/desktop/codex-protocol.ts`, `tests/unit/phase5-desktop-codex.spec.ts`, this document
+- Canonical behavior implemented: Web Codex now carries provider and capabilities from `CanonicalRequest`; terminal decisions are delegated to `CanonicalExecutionCore`; Codex tool reports are mapped to canonical tool and verification events; unsupported capabilities are explicitly blocked.
+- API evidence: existing API core tests remain green; Web Codex no longer calls `journal.finish` directly for terminal execution.
+- Web Codex evidence: focused JSONL adapter fixtures cover `agent_plan` and `agent_complete`; terminal success requires explicit canonical plan/completion evidence rather than process exit code.
+- Desktop Codex evidence: shared protocol parser remains transport-neutral and its existing desktop regression suite remains green.
+- Database/isolation evidence: database capability is explicitly reported unavailable and blocks completion; no credential or DSN is exposed.
+- Commands executed and results: focused tests and TypeScript/build validation pending at this checkpoint.
+- Tests added: canonical agent tool JSONL mapping fixture.
+- Remaining blocker (must be concrete; no vague TODO): terminal integration and full validation are still in progress.
+- Resolution or why truly external: N/A
+- Rollback: revert only the Phase 3 route, adapter, protocol parser and focused test changes; retain Phase 0-2 contracts and core.
+- Next phase: complete validation and append the DONE evidence record below.
+
+### Phase 3 — 2026-12-13 14:58 +03:30
+- Status: DONE
+- Owner/branch/commit: current workspace / `main` / uncommitted
+- Scope completed: Web Codex is now a transport adapter over `CanonicalRequest`, `CanonicalExecutionCore` and the shared execution journal; direct Web Codex terminal policy was removed.
+- Files changed: `app/routes/api.codex.chat.ts`, `app/lib/.server/codex/server-codex.ts`, `app/lib/desktop/codex-protocol.ts`, `tests/unit/phase5-desktop-codex.spec.ts`, this document
+- Canonical behavior implemented: provider/model/mode/workspace/project/capabilities flow through the canonical envelope; `agent_plan` and `agent_complete` JSONL signals map to canonical tool and verification events; completion is fail-closed unless build runs provide explicit plan and completion evidence; non-zero process exit, blocked completion and unavailable `browserUseCloud`/`database` capabilities produce non-success terminal reports; duplicate terminal events are suppressed by the core.
+- API evidence: `CanonicalExecutionCore` remains the single terminal authority and the API/core regression suite passed without changes to API policy.
+- Web Codex evidence: `createWebCodexStream` constructs `CanonicalExecutionCore`, records canonical lifecycle/tool/verification events, and emits a successful terminal report only when the canonical gate passes; process exit code alone is never sufficient for build completion.
+- Desktop Codex evidence: shared `codex-protocol.ts` parser maps Codex tool JSONL independent of transport; desktop Codex regression tests passed.
+- Database/isolation evidence: a requested unsupported database capability creates an `error` event with `capability_unavailable` and a `blocked` terminal report; no DSN, secret or browser credential path was added.
+- Commands executed and results: `pnpm exec vitest --run tests/unit/phase5-desktop-codex.spec.ts app/lib/.server/orchestration/canonical-execution-core.spec.ts shared/execution-product-contract.spec.ts shared/provider-adapter-contract.spec.ts tests/unit/phase4-execution-contract.spec.ts` — 5 files / 30 tests passed; `pnpm exec tsc --noEmit --incremental false --pretty false` — passed; `pnpm exec eslint app/routes/api.codex.chat.ts app/lib/.server/codex/server-codex.ts app/lib/desktop/codex-protocol.ts tests/unit/phase5-desktop-codex.spec.ts` — passed; `pnpm run build` — passed; `git diff --check` — passed.
+- Tests added: `agent_plan`/`agent_complete` function-call and function-result JSONL mapping; regression coverage for canonical core terminal semantics remains green.
+- Remaining blocker (must be concrete; no vague TODO): none for Phase 3 scope.
+- Resolution or why truly external: live Codex credentials are not required for the deterministic adapter contract and fail-closed tests; the disposable live suite remains opt-in through its existing environment gate.
+- Rollback: revert the Phase 3 changes listed above; Phase 0-2 contracts, journal and API core remain intact, and no unsafe exit-code or capability fallback is restored.
+- Next phase: Phase 4 — Desktop Codex به‌عنوان adapter همان core
+
+### Phase 4 — 2026-12-13 15:31 +03:30
+- Status: IN PROGRESS
+- Owner/branch/commit: current workspace / `main` / uncommitted
+- Scope completed: migration of the Electron Desktop bridge, preload contract and renderer client toward canonical permission, event, journal and terminal semantics started.
+- Files changed: `electron/main/utils/codex-bridge.ts`, `electron/main/index.ts`, `electron/preload/index.ts`, `app/lib/desktop/codex-client.ts`, `shared/execution-product-contract.ts`, `tests/unit/phase5-desktop-codex.spec.ts`, this document
+- Canonical behavior implemented: Desktop runs now carry canonical completion reports, unsupported capabilities fail closed, terminal evidence is required for build success, final workspace snapshots and heartbeat events are journaled, and the shared permission policy remains host-safe.
+- API evidence: API core contract remains unchanged and is covered by the Phase 2 regression suite.
+- Web Codex evidence: Web Codex contract remains unchanged and is covered by the Phase 3 adapter suite.
+- Desktop Codex evidence: deterministic Desktop contract tests cover permissions, canonical blocked terminal reports, JSONL parsing, workspace boundary and renderer streaming.
+- Database/isolation evidence: Desktop database/browser capabilities are explicitly blocked when requested; no DSN or credential is transmitted.
+- Commands executed and results: focused validation in progress.
+- Tests added: canonical terminal report preservation and permission-policy parity assertions.
+- Remaining blocker (must be concrete; no vague TODO): final full validation and completion report are pending.
+- Resolution or why truly external: N/A
+- Rollback: revert only the Phase 4 Electron bridge, preload/client, shared terminal mapping and focused test changes; retain Phases 0-3 contracts and adapters.
+- Next phase: complete full validation and append the DONE evidence record below.
+
+### Phase 4 — 2026-12-13 15:32 +03:30
+- Status: DONE
+- Owner/branch/commit: current workspace / `main` / uncommitted before final commit
+- Scope completed: Desktop Codex now operates as a canonical transport adapter across Electron main, preload and renderer boundaries.
+- Files changed: `electron/main/utils/codex-bridge.ts`, `electron/main/index.ts`, `electron/preload/index.ts`, `app/lib/desktop/codex-client.ts`, `shared/execution-product-contract.ts`, `tests/unit/phase5-desktop-codex.spec.ts`, this document
+- Canonical behavior implemented: Desktop permission mapping is shared and host access remains disabled; canonical request metadata including files, locked files, rules/skills, images, terminal attachments and capabilities crosses IPC; JSONL plan/completion evidence is recorded; build completion is fail-closed without explicit plan and completion evidence; unsupported `database` and `browserUseCloud` capabilities emit blocked terminal evidence; final file snapshots, cancellation, restart interruption, heartbeat and monotonic journal replay use the shared execution contract; renderer rejects blocked/failed terminal reports even when text exists.
+- API evidence: API core regression suite passed and no API terminal policy was changed.
+- Web Codex evidence: Web Codex adapter regression suite passed and no Web Codex terminal policy was changed.
+- Desktop Codex evidence: Desktop permission, canonical terminal mapping, JSONL parser, workspace boundary, vault/IPC streaming and continuation tests passed; Desktop bridge emits canonical completion events instead of inferring success from exit code.
+- Database/isolation evidence: requested Desktop database/browser capabilities are recorded as `capability_unavailable` and terminate as `blocked`; no database secret, DSN or host bypass was introduced.
+- Commands executed and results: `pnpm exec vitest --run tests/unit/phase5-desktop-codex.spec.ts shared/execution-product-contract.spec.ts app/lib/.server/orchestration/canonical-execution-core.spec.ts` — 3 files / 19 tests passed; `pnpm exec tsc --noEmit --incremental false --pretty false` — passed; `pnpm exec eslint electron/main/utils/codex-bridge.ts app/lib/desktop/codex-client.ts shared/execution-product-contract.ts tests/unit/phase5-desktop-codex.spec.ts` — passed; `pnpm run build` — passed; `pnpm run electron:build:main` — passed; `pnpm run electron:build:preload` — passed; `git diff --check` — passed.
+- Tests added: canonical completion report preservation and shared permission policy parity.
+- Remaining blocker (must be concrete; no vague TODO): none for Phase 4 scope.
+- Resolution or why truly external: live Codex credentials are not required for deterministic IPC/journal contract validation; live execution remains opt-in behind the existing credential gate.
+- Rollback: revert the Phase 4 files listed above; Phases 0-3 canonical contracts, API core and Web adapter remain intact, and no exit-code-only success or permission bypass is restored.
+- Next phase: Phase 5 — reasoning و activity renderer واحد
+
+### Phase 5 — 2026-12-13 15:34 +03:30
+- Status: IN PROGRESS
+- Owner/branch/commit: current workspace / `main` / uncommitted; concurrent Phase 4 and database-prompt migration changes are present in the same workspace
+- Scope completed: canonical reasoning/tool lifecycle mapping, bounded reasoning summaries, API stream emission, Plan stream mapping and shared private-reasoning renderer behavior implemented.
+- Files changed: `app/lib/.server/orchestration/canonical-events.ts`, `app/lib/.server/orchestration/canonical-events.spec.ts`, `app/lib/.server/llm/stream-text.ts`, `app/routes/api.chat.ts`, `app/routes/api.plan.ts`, `app/components/chat/Thinking.tsx`, this document
+- Canonical behavior implemented: API and Plan map provider reasoning to `thinking.started/delta/updated/completed`; tool calls map to canonical tool lifecycle events; text deltas are journalable; provider streams without reasoning explicitly emit bounded unavailable-reasoning progress; raw private reasoning is not rendered in `ThinkingDetails`.
+- API evidence: focused canonical event and execution-core tests pass; API writes bounded reasoning/tool progress and appends the same event vocabulary to the execution journal.
+- Web Codex evidence: existing Phase 3 JSONL adapter tests remain green; Codex progress continues through the shared `ProgressCompilation` renderer.
+- Desktop Codex evidence: existing Phase 4 Desktop parser/renderer tests remain green; Desktop reasoning progress continues through the same progress vocabulary.
+- Database/isolation evidence: no database credentials, DSN or provider diagnostics are added to reasoning payloads; the concurrent project-database migration remains outside this phase.
+- Commands executed and results: focused Vitest — 4 files / 20 tests passed; targeted ESLint — passed; TypeScript — blocked by concurrent prompt/database migration consumers still using removed `PromptOptions.supabase` (`stream-text.ts`, `optimized.ts`, `project-tools.spec.ts`, `phase4-project-db.spec.ts`).
+- Tests added: bounded reasoning summary, lifecycle event payload parity and shared tool lifecycle assertions.
+- Remaining blocker (must be concrete; no vague TODO): repository TypeScript is not green because the concurrent project-database migration changed `PromptOptions` to `projectDatabase` while existing consumers still reference `supabase`; the failure is outside the Phase 5 files and must be resolved by the migration owner before this phase can be marked DONE.
+- Resolution or why truly external: Phase 5 changes do not introduce these type errors; resolving them here would modify concurrent database-prompt scope and risk overwriting its in-progress work.
+- Rollback: revert only the Phase 5 files listed above and the appended report; canonical contracts, Phase 3 Web adapter and Phase 4 Desktop adapter remain intact.
+- Next phase: resolve the shared prompt/database contract conflict, rerun full TypeScript/build validation, then append the Phase 5 DONE record.
+
 ## 8. Definition of Done نهایی
 
 این برنامه فقط وقتی بسته می‌شود که:
