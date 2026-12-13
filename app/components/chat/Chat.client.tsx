@@ -444,6 +444,21 @@ export const ChatImpl = memo(
       connectorEnabled: mcpSettings.connectorEnabled,
       toolEnabled: mcpSettings.toolEnabled,
       plugins: activePlugins,
+      canonicalRequest: {
+        version: 1,
+        model,
+        provider: provider.name,
+        mode: chatMode === 'build' ? 'build' : 'discuss',
+        projectId: activeChatId || 'default',
+        workspaceId: getIsolatedWorkspaceId(),
+        capabilities: {
+          webSearch: mcpSettings.webSearchEnabled,
+          browserUseCloud: mcpSettings.connectorEnabled?.browserUseCloud === true,
+          terminal: chatMode === 'build',
+          images: true,
+          database: Boolean(projectDb.database),
+        },
+      },
     };
 
     const requestSettingsRef = useRef(requestSettings);
@@ -650,7 +665,7 @@ export const ChatImpl = memo(
         void sendChatMessage(
           createMessage({
             role: 'user',
-            text: `[Model: ${model}]\n\n[Provider: ${provider.name}]\n\n${prompt}`,
+            text: prompt,
           }) as any,
         );
       }
@@ -1487,7 +1502,7 @@ export const ChatImpl = memo(
 
           const userMsgId = `codex-u-${Date.now()}`;
           const assistantMsgId = `codex-a-${Date.now() + 1}`;
-          const userText = `[Model: ${model}]\n\n[Provider: CodexCLI]\n\n${enrichedMessageContent}`;
+          const userText = enrichedMessageContent;
 
           const abortController = new AbortController();
           codexAbortRef.current = abortController;
@@ -1536,6 +1551,22 @@ export const ChatImpl = memo(
 
             const result = await executeWebCodexPromptStreaming({
               prompt: enrichedMessageContent,
+              canonicalRequest: {
+                version: 1,
+                prompt: enrichedMessageContent,
+                model,
+                provider: 'CodexCLI',
+                mode: effectiveWireMode,
+                projectId: activeChatId || getIsolatedWorkspaceId(),
+                workspaceId: getIsolatedWorkspaceId(),
+                conversation: conversationHistory,
+                rulesSkills: rulesSkillsStore.get().items,
+                images: options?.visionImages,
+                capabilities: {
+                  webSearch: mcpSettings.webSearchEnabled,
+                  database: projectDbStore.get().database?.status === 'active',
+                },
+              },
               model,
               workspaceId: getIsolatedWorkspaceId(),
               projectId: activeChatId || getIsolatedWorkspaceId(),
@@ -1702,7 +1733,7 @@ export const ChatImpl = memo(
 
         const userMsgId = `codex-u-${Date.now()}`;
         const assistantMsgId = `codex-a-${Date.now() + 1}`;
-        const userText = `[Model: ${model}]\n\n[Provider: CodexCLI]\n\n${enrichedMessageContent}`;
+        const userText = enrichedMessageContent;
 
         const abortController = new AbortController();
         codexAbortRef.current = abortController;
@@ -1793,6 +1824,22 @@ export const ChatImpl = memo(
 
           const result = await executeCodexPromptStreaming({
             prompt: desktopPrompt,
+            canonicalRequest: {
+              version: 1,
+              prompt: desktopPrompt,
+              model: desktopRouted.model,
+              provider: 'CodexCLI',
+              mode: effectiveWireMode,
+              projectId: activeChatId || getIsolatedWorkspaceId(),
+              workspaceId: getIsolatedWorkspaceId(),
+              conversation: fullConversationTurns,
+              rulesSkills: rulesSkillsStore.get().items,
+              images: options?.visionImages,
+              capabilities: {
+                terminal: true,
+                database: projectDbStore.get().database?.status === 'active',
+              },
+            },
             model: desktopRouted.model,
             workspaceDir: targetDir,
             chatMode: effectiveWireMode,
@@ -1913,11 +1960,11 @@ export const ChatImpl = memo(
 
             if (temResp) {
               const { assistantMessage, userMessage } = temResp;
-              const userMessageText = `[Model: ${model}]\n\n[Provider: ${provider.name}]\n\n${finalMessageContent}`;
+              const userMessageText = finalMessageContent;
 
               pendingTemplateContinuationRef.current = createMessage({
                 role: 'user',
-                text: `[Model: ${model}]\n\n[Provider: ${provider.name}]\n\n${userMessage}\n\nOriginal request:\n${finalMessageContent}`,
+                text: `${userMessage}\n\nOriginal request:\n${finalMessageContent}`,
                 flags: ['hidden', STARTER_BUILD_FLAG],
               }) as unknown as UIMessage;
 
@@ -1952,7 +1999,7 @@ export const ChatImpl = memo(
         }
 
         // If autoSelectTemplate is disabled or template selection failed, proceed with normal message
-        const userMessageText = `[Model: ${model}]\n\n[Provider: ${provider.name}]\n\n${finalMessageContent}`;
+        const userMessageText = finalMessageContent;
         const fileParts = await filesToFileParts(uploadedFiles);
 
         void sendChatMessage({
@@ -1986,7 +2033,7 @@ export const ChatImpl = memo(
 
       if (modifiedFiles !== undefined) {
         const userUpdateArtifact = filesToArtifacts(modifiedFiles, `${Date.now()}`);
-        const messageText = `[Model: ${model}]\n\n[Provider: ${provider.name}]\n\n${userUpdateArtifact}${finalMessageContent}`;
+        const messageText = `${userUpdateArtifact}${finalMessageContent}`;
 
         if (options?.visionImages?.length) {
           const visionUrls = options.visionImages.map((img) => img.dataUrl);
@@ -2003,7 +2050,7 @@ export const ChatImpl = memo(
 
         workbenchStore.resetAllFileModifications();
       } else {
-        const messageText = `[Model: ${model}]\n\n[Provider: ${provider.name}]\n\n${finalMessageContent}`;
+        const messageText = finalMessageContent;
 
         if (options?.visionImages?.length) {
           const visionUrls = options.visionImages.map((img) => img.dataUrl);

@@ -7,12 +7,12 @@ import type { IProviderSetting } from '~/types/model';
 import { DEFAULT_MODEL } from '~/utils/constants';
 import type { createScopedLogger } from '~/utils/logger';
 
-export function prepareContextMessages(messages: UIMessage[]) {
-  let currentModel = DEFAULT_MODEL;
-  let currentProvider = DEFAULT_PROVIDER_NAME;
+export function prepareContextMessages(messages: UIMessage[], routing?: { model?: string; provider?: string }) {
+  let currentModel = routing?.model || DEFAULT_MODEL;
+  let currentProvider = routing?.provider || DEFAULT_PROVIDER_NAME;
 
   const processedMessages = messages.map((message) => {
-    if (message.role === 'user') {
+    if (message.role === 'user' && !routing) {
       const { model, provider } = extractPropertiesFromMessage(message);
       currentModel = model;
       currentProvider = provider;

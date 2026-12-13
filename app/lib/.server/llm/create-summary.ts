@@ -14,11 +14,16 @@ export async function createSummary(props: {
   providerSettings?: Record<string, IProviderSetting>;
   promptId?: string;
   contextOptimization?: boolean;
+  model?: string;
+  provider?: string;
   onFinish?: (resp: Awaited<ReturnType<typeof generateText>>) => void;
 }) {
-  const { messages, env: serverEnv, apiKeys, providerSettings, onFinish } = props;
+  const { messages, env: serverEnv, apiKeys, providerSettings, model, provider: providerName, onFinish } = props;
 
-  const { processedMessages, currentModel, currentProvider } = prepareContextMessages(messages);
+  const { processedMessages, currentModel, currentProvider } = prepareContextMessages(
+    messages,
+    model || providerName ? { model, provider: providerName } : undefined,
+  );
 
   const provider = await resolveContextProvider(
     currentProvider,

@@ -1,5 +1,6 @@
 import Cookies from 'js-cookie';
 import { atom } from 'nanostores';
+import type { CanonicalRequestPayload } from './codex-protocol';
 import { API_KEYS_UPDATED_EVENT } from '~/lib/api/apiKeys';
 import { setSecureCookie } from '~/lib/api/secure-cookies';
 import type { ModelInfo } from '~/lib/modules/llm/types';
@@ -114,6 +115,7 @@ export interface CodeArtDesktopBridge {
     runPrompt: (payload: {
       requestId: string;
       prompt: string;
+      canonicalRequest?: CanonicalRequestPayload;
       model?: string;
       fullAuto?: boolean;
       chatMode?: 'build' | 'discuss';
@@ -576,6 +578,7 @@ export async function executeCodexPromptStreaming(input: {
   workspaceDir: string;
   chatMode?: 'build' | 'discuss';
   images?: Array<{ label: string; dataUrl: string }>;
+  canonicalRequest?: CanonicalRequestPayload;
   onChunk: (fullText: string) => void;
   onLog?: (line: string) => void;
   onProgress?: (progress: CodexProgressInfo) => void;
@@ -660,6 +663,7 @@ export async function executeCodexPromptStreaming(input: {
         .runPrompt({
           requestId,
           prompt: input.prompt,
+          canonicalRequest: input.canonicalRequest,
           model: input.model,
           fullAuto: input.chatMode !== 'discuss',
           chatMode: input.chatMode || 'build',
@@ -861,6 +865,7 @@ export async function executeWebCodexPromptStreaming(input: {
   internalDbActive?: boolean;
   webSearchEnabled?: boolean;
   images?: Array<{ label: string; dataUrl: string }>;
+  canonicalRequest?: CanonicalRequestPayload;
   onChunk: (fullText: string) => void;
   onProgress?: (progress: CodexProgressInfo) => void;
   onUsage?: (usage: CodexUsagePayload) => void;
@@ -906,6 +911,7 @@ export async function executeWebCodexPromptStreaming(input: {
       body: JSON.stringify({
         runId,
         prompt: input.prompt,
+        canonicalRequest: input.canonicalRequest,
         model: input.model || 'codex-auto',
         workspaceId: input.workspaceId || 'default',
         projectId: input.projectId || input.workspaceId || 'default',

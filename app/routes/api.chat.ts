@@ -23,8 +23,8 @@ import { getWebResearchInstructions } from '~/lib/.server/llm/prompt-web-tools';
 import { resolveProviderModelsForRouting } from '~/lib/.server/llm/resolve-routing-models';
 import { getFilePaths, selectContext } from '~/lib/.server/llm/select-context';
 import { streamText, type StreamingOptions } from '~/lib/.server/llm/stream-text';
-import { extractPropertiesFromMessage } from '~/lib/.server/llm/utils';
 import { CanonicalExecutionCore } from '~/lib/.server/orchestration/canonical-execution-core';
+import { normalizeCanonicalRequest } from '~/lib/.server/orchestration/canonical-request';
 import { createExecutionJournal, ExecutionRunJournal, loadExecutionRun } from '~/lib/.server/orchestration/run-journal';
 import { listRulesAndSkills } from '~/lib/.server/rules-skills/store';
 import { resolveWorkspaceOwner } from '~/lib/.server/runtime/workspace-auth';
@@ -83,22 +83,22 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
   } = body;
 
   const messages = asMessages(body.messages);
-  const starterBuild = chatMode === 'build' ? getStarterBuildProgress(messages) : getStarterBuildProgress([]);
+  const canonicalRequest = normalizeCanonicalRequest({ ...body, messages });
+  const canonicalMessages = canonicalRequest.conversation;
+  const starterBuild = chatMode === 'build' ? getStarterBuildProgress(canonicalMessages) : getStarterBuildProgress([]);
   const agentLoopEnabled = chatMode === 'build' && (agentMode || starterBuild.status !== 'inactive');
-  const agentProgress = getAgentLoopProgress(messages, agentLoopEnabled);
+  const agentProgress = getAgentLoopProgress(canonicalMessages, agentLoopEnabled);
   const files = asFileMap(body.files);
   const designScheme = asDesignScheme(body.designScheme);
 
-  const lastUserMessage = messages.filter((x) => x.role === 'user').slice(-1)[0];
+  const lastUserMessage = canonicalMessages.filter((x) => x.role === 'user').slice(-1)[0];
 
-  const rawModelProps = lastUserMessage
-    ? extractPropertiesFromMessage(lastUserMessage)
-    : { model: 'default', provider: 'default' };
+  const rawModelProps = { model: canonicalRequest.model, provider: canonicalRequest.provider };
 
   let resolvedModel = rawModelProps.model;
   let auxiliaryLightModel: string | undefined;
 
-  const estimatedPromptChars = messages.reduce((acc, m) => acc + getMessageText(m).length, 0);
+  const estimatedPromptChars = canonicalMessages.reduce((acc, m) => acc + getMessageText(m).length, 0);
 
   const guard = await prepareGuardedLlmExecution({
     request,
@@ -162,7 +162,7 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
       serverEnv: serverEnv as any,
     });
 
-    const lastText = getMessageText(lastUserMessage);
+    const lastText = canonicalRequest.prompt;
     const healMatch = lastText.match(/ATTEMPT\s+(\d+)\//i);
 
     const routed = await routeTaskHybrid({
@@ -181,7 +181,7 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
               parts: [
                 {
                   type: 'text',
-                  text: `[Model: ${lightModel}]\n\n[Provider: ${rawModelProps.provider}]\n\n${classifierPrompt}`,
+                  text: classifierPrompt,
                 },
               ],
             },
@@ -189,6 +189,8 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
           env: serverEnv as any,
           apiKeys,
           providerSettings,
+          model: lightModel,
+          provider: rawModelProps.provider,
           options: { maxOutputTokens: 12 },
         });
 
@@ -210,22 +212,6 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
       availableModels: providerModels,
       taskKind: 'summary',
     }).model;
-
-    // Rewrite `[Model: auto]` in the last user message so downstream streamText uses the routed model
-    if (resolvedModel && resolvedModel !== AUTO_MODEL_ID) {
-      for (const part of (lastUserMessage as any).parts ?? []) {
-        if (part?.type === 'text' && typeof part.text === 'string') {
-          part.text = part.text.replace(/\[Model:\s*auto\]/i, `[Model: ${resolvedModel}]`);
-        }
-      }
-
-      if (typeof (lastUserMessage as any).content === 'string') {
-        (lastUserMessage as any).content = (lastUserMessage as any).content.replace(
-          /\[Model:\s*auto\]/i,
-          `[Model: ${resolvedModel}]`,
-        );
-      }
-    }
   }
 
   const initialModelProps = { ...rawModelProps, model: resolvedModel };
@@ -271,7 +257,7 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
       }
     };
 
-    const uiStream = createChatUIMessageStream(messages, {
+    const uiStream = createChatUIMessageStream(canonicalMessages, {
       async execute({ writer }) {
         let progressCounter = 1;
 
@@ -295,7 +281,7 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
         let filteredFiles: FileMap | undefined = undefined;
         let summary: string | undefined = undefined;
 
-        const isInitialTemplateRequest = messages.some(
+        const isInitialTemplateRequest = canonicalMessages.some(
           (message) =>
             message.role === 'assistant' &&
             /<boltArtifact\b[^>]*\bid=["']imported-files["']/i.test(getMessageText(message)),
@@ -303,11 +289,11 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
 
         const processedMessages =
           chatMode === 'build'
-            ? await mcpService.processToolInvocations(messages, writer, {
+            ? await mcpService.processToolInvocations(canonicalMessages, writer, {
                 browserUseCloudEnabled: connectorEnabled?.browserUseCloud === true,
                 disabledTools,
               })
-            : messages;
+            : canonicalMessages;
 
         const messageSliceId = getRecentChatStart(processedMessages);
 
@@ -326,20 +312,7 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
           console.log(`Messages count: ${processedMessages.length}`);
 
           // Route auxiliary summary & file-selection tasks to the Light model when Auto mode is active
-          const auxiliaryMessages = auxiliaryLightModel
-            ? processedMessages.map((m, idx) =>
-                idx === processedMessages.length - 1 && m.role === 'user'
-                  ? {
-                      ...m,
-                      parts: ((m as any).parts ?? []).map((p: any) =>
-                        p?.type === 'text' && typeof p.text === 'string'
-                          ? { ...p, text: p.text.replace(/\[Model:\s*[^\]]+\]/i, `[Model: ${auxiliaryLightModel}]`) }
-                          : p,
-                      ),
-                    }
-                  : m,
-              )
-            : [...processedMessages];
+          const auxiliaryMessages = [...processedMessages];
 
           summary = await createSummary({
             messages: auxiliaryMessages as any,
@@ -348,6 +321,8 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
             providerSettings,
             promptId,
             contextOptimization,
+            model: auxiliaryLightModel || initialModelProps.model,
+            provider: initialModelProps.provider,
             onFinish(resp) {
               if (resp.usage) {
                 logger.debug('createSummary token usage', JSON.stringify(resp.usage));
@@ -378,6 +353,8 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
             providerSettings,
             promptId,
             contextOptimization,
+            model: auxiliaryLightModel || initialModelProps.model,
+            provider: initialModelProps.provider,
             summary,
             onFinish(resp) {
               if (resp.usage) {
@@ -630,14 +607,12 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
 
             logger.info(`Reached max token limit (${MAX_TOKENS}): Continuing message (${switchesLeft} switches left)`);
 
-            const lastUserMessage = processedMessages.filter((x) => x.role == 'user').slice(-1)[0];
-            const { model, provider } = extractPropertiesFromMessage(lastUserMessage);
             processedMessages.push(createMessage({ id: generateId(), role: 'assistant', text: content }) as UIMessage);
             processedMessages.push(
               createMessage({
                 id: generateId(),
                 role: 'user',
-                text: `[Model: ${model}]\n\n[Provider: ${provider}]\n\n${CONTINUE_PROMPT}`,
+                text: CONTINUE_PROMPT,
               }) as UIMessage,
             );
 
@@ -648,6 +623,8 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
               apiKeys,
               files,
               providerSettings,
+              model: initialModelProps.model,
+              provider: initialModelProps.provider,
               promptId,
               contextOptimization,
               contextFiles: filteredFiles,
@@ -693,6 +670,8 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
           apiKeys,
           files,
           providerSettings,
+          model: initialModelProps.model,
+          provider: initialModelProps.provider,
           promptId,
           contextOptimization,
           contextFiles: filteredFiles,

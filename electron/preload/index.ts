@@ -47,6 +47,19 @@ const codeartDesktop = {
     runPrompt: (payload: {
       requestId: string;
       prompt: string;
+      canonicalRequest?: {
+        version: 1;
+        prompt: string;
+        model?: string;
+        provider?: string;
+        mode?: 'build' | 'discuss';
+        projectId?: string;
+        workspaceId?: string;
+        conversation?: Array<{ role: string; text: string }>;
+        rulesSkills?: unknown[];
+        images?: unknown[];
+        capabilities?: Record<string, boolean>;
+      };
       model?: string;
       fullAuto?: boolean;
       chatMode?: 'build' | 'discuss';

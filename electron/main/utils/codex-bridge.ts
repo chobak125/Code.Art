@@ -546,15 +546,32 @@ export function buildCodexExecArgs(input: {
   workspaceDir?: string;
   bypassSandbox?: boolean;
   imagePaths?: string[];
+  canonicalRequest?: {
+    version: 1;
+    prompt: string;
+    model?: string;
+    provider?: string;
+    mode?: 'build' | 'discuss';
+    projectId?: string;
+    workspaceId?: string;
+    conversation?: Array<{ role: string; text: string }>;
+    rulesSkills?: unknown[];
+    images?: unknown[];
+    capabilities?: Record<string, boolean>;
+  };
 }): string[] {
   const args = ['exec', '--skip-git-repo-check', '--json'];
+  const request = input.canonicalRequest;
+  const prompt = request?.prompt ?? input.prompt;
+  const model = request?.model ?? input.model;
+  const chatMode = request?.mode ?? input.chatMode;
 
   if (input.workspaceDir) {
     args.push('-C', input.workspaceDir);
   }
 
-  if (input.model && input.model !== 'codex-auto' && input.model !== 'auto') {
-    args.push('--model', input.model);
+  if (model && model !== 'codex-auto' && model !== 'auto') {
+    args.push('--model', model);
   }
 
   if (Array.isArray(input.imagePaths)) {
@@ -565,14 +582,14 @@ export function buildCodexExecArgs(input: {
     }
   }
 
-  if (input.chatMode === 'discuss' || input.fullAuto !== false) {
-    appendCodexPermissionArgs(args, input.chatMode === 'discuss' ? 'discuss' : 'build');
+  if (chatMode === 'discuss' || input.fullAuto !== false) {
+    appendCodexPermissionArgs(args, chatMode === 'discuss' ? 'discuss' : 'build');
   }
 
-  if (input.useStdin || !input.prompt) {
+  if (input.useStdin || !prompt) {
     args.push('-');
   } else {
-    args.push(input.prompt);
+    args.push(prompt);
   }
 
   return args;
@@ -723,6 +740,19 @@ export function spawnCodexExec(input: {
   requestId: string;
   workspaceDir: string;
   prompt: string;
+  canonicalRequest?: {
+    version: 1;
+    prompt: string;
+    model?: string;
+    provider?: string;
+    mode?: 'build' | 'discuss';
+    projectId?: string;
+    workspaceId?: string;
+    conversation?: Array<{ role: string; text: string }>;
+    rulesSkills?: unknown[];
+    images?: unknown[];
+    capabilities?: Record<string, boolean>;
+  };
   model?: string;
   fullAuto?: boolean;
   chatMode?: 'build' | 'discuss';
@@ -749,6 +779,7 @@ export function spawnCodexExec(input: {
     useStdin: true,
     workspaceDir: safeDir,
     imagePaths: input.imagePaths,
+    canonicalRequest: input.canonicalRequest,
   });
 
   const webToolPath = path.resolve(process.cwd(), 'scripts', 'codeart-web.mjs');

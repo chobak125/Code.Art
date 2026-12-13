@@ -144,6 +144,20 @@ const supabaseSchema = z.looseObject({
     .optional(),
 });
 
+const canonicalRequestSchema = z.looseObject({
+  version: z.literal(1),
+  model: z.string().min(1).max(256).optional(),
+  provider: z.string().min(1).max(256).optional(),
+  mode: z.enum(['build', 'discuss']).optional(),
+  projectId: z.string().max(120).optional(),
+  workspaceId: z.string().max(120).optional(),
+  lockedFiles: z.array(z.string().max(REQUEST_LIMITS.MAX_PATH_CHARS)).max(5000).optional(),
+  rulesSkills: z.array(z.unknown()).max(100).optional(),
+  images: z.array(z.unknown()).max(20).optional(),
+  terminalAttachments: z.array(z.unknown()).max(20).optional(),
+  capabilities: z.record(z.string().max(64), z.boolean()).optional(),
+});
+
 /*
  * Body of POST /api/chat.
  *
@@ -162,6 +176,7 @@ export const chatRequestSchema = z
     messages: z.array(uiMessageSchema).min(1, 'at least one message is required').max(REQUEST_LIMITS.MAX_MESSAGES),
     files: fileMapSchema.optional(),
     projectContext: projectContextSchema.optional(),
+    canonicalRequest: canonicalRequestSchema.optional(),
     runId: z.string().trim().min(8).max(160).optional(),
     promptId: z.string().max(REQUEST_LIMITS.MAX_PROMPT_ID_CHARS).optional(),
     contextOptimization: z.boolean().optional(),

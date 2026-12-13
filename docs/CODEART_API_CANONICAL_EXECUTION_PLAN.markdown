@@ -541,6 +541,23 @@
 
 <!-- اجرای فازها از اینجا ثبت می‌شود. -->
 
+### Phase 1 — 2026-12-13 13:18 +03:30
+- Status: DONE
+- Owner/branch/commit: current workspace / `main` / uncommitted before final commit
+- Scope completed: Canonical Request version 1 ساخته و API، Web Codex و Desktop Codex به envelope مشترک provider/model/mode/workspace/project/conversation/files/rules/images/capabilities مهاجرت شدند.
+- Files changed: `app/lib/.server/orchestration/canonical-request.ts`, `app/lib/.server/orchestration/canonical-request.spec.ts`, `app/lib/.server/api/schemas.ts`, `app/routes/api.chat.ts`, `app/routes/api.codex.chat.ts`, `app/components/chat/Chat.client.tsx`, `app/lib/desktop/codex-client.ts`, `app/lib/desktop/codex-protocol.ts`, `app/lib/.server/llm/context-messages.ts`, `app/lib/.server/llm/create-summary.ts`, `app/lib/.server/llm/select-context.ts`, `electron/main/index.ts`, `electron/main/utils/codex-bridge.ts`, `electron/preload/index.ts`, این سند.
+- Canonical behavior implemented: پیام‌های جدید بدون marker ذخیره و ارسال می‌شوند؛ routing فقط از envelope انجام می‌شود؛ parser marker فقط برای migration history قدیمی فعال است؛ marker داخل متن عادی کاربر به‌عنوان metadata تفسیر یا حذف نمی‌شود.
+- API evidence: `api.chat.ts` با `normalizeCanonicalRequest` conversation را normalize می‌کند و model/provider را صریح به `streamText`، summary و context selection می‌دهد؛ marker تولیدی جدید در route وجود ندارد.
+- Web Codex evidence: client، `canonicalRequest` را همراه request به `/api/codex/chat` می‌فرستد و route آن را normalize کرده model/provider/mode/workspace/project را از envelope اعمال می‌کند.
+- Desktop Codex evidence: `codex-client`، preload، Electron IPC، bridge و Codex protocol canonical envelope را عبور می‌دهند؛ CLI args از envelope model/mode/prompt استفاده می‌کند.
+- Database/isolation evidence: N/A for Phase 1؛ database فقط capability و project/workspace identity را حمل می‌کند و provisioning در فازهای بعدی است.
+- Commands executed and results: `pnpm exec vitest --run app/lib/.server/orchestration/canonical-request.spec.ts app/lib/.server/orchestration/canonical-execution-core.spec.ts app/lib/.server/llm/utils.spec.ts tests/setup-dom.spec.ts` — 4 files / 30 tests passed; `pnpm exec tsc --noEmit --incremental false --pretty false` — passed; `pnpm exec eslint ...` روی تمام فایل‌های Phase 1 — passed; `pnpm run build` — passed; `git diff --check` — passed.
+- Tests added: envelope routing precedence، migration دقیق marker prefix، حفظ marker literal داخل متن عادی، validation envelope و regression contract tests.
+- Remaining blocker (must be concrete; no vague TODO): none for Phase 1 scope.
+- Resolution or why truly external: downstream summary/context consumers خارج از فهرست اولیه فایل‌ها بودند اما برای حذف کامل marker از provider routing لازم بودند و با routing صریح اصلاح شدند.
+- Rollback: revert commit Phase 1؛ Phase 0 contract و Phase 2 execution core دست‌نخورده باقی می‌مانند و هیچ policy ناامن یا marker fallback جدیدی فعال نمی‌شود.
+- Next phase: Phase 3 — Codex Web به‌عنوان adapter واقعی API
+
 ### Phase 2 — 2026-12-13 12:49 +03:30
 - Status: DONE
 - Owner/branch/commit: current workspace / `main` / uncommitted before final commit

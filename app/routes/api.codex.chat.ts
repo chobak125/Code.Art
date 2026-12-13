@@ -9,6 +9,7 @@ import {
 } from '~/lib/.server/codex/server-codex';
 import type { RuntimeEnv } from '~/lib/.server/db/client';
 import { parseNanoClassifierVerdict, routeTaskHybrid } from '~/lib/.server/llm/hybrid-model-router';
+import { normalizeCanonicalRequest } from '~/lib/.server/orchestration/canonical-request';
 import { loadExecutionRun } from '~/lib/.server/orchestration/run-journal';
 import { listRulesAndSkills } from '~/lib/.server/rules-skills/store';
 import { resolveWorkspaceOwner } from '~/lib/.server/runtime/workspace-auth';
@@ -57,6 +58,24 @@ const codexChatSchema = z.object({
     )
     .max(4)
     .optional(),
+  canonicalRequest: z
+    .looseObject({
+      version: z.literal(1),
+      prompt: z.string().max(200_000).optional(),
+      model: z.string().max(120).optional(),
+      provider: z.string().max(120).optional(),
+      mode: z.enum(['build', 'discuss']).optional(),
+      projectId: z.string().max(120).optional(),
+      workspaceId: z.string().max(120).optional(),
+      conversation: z
+        .array(z.object({ role: z.string().max(32), text: z.string().max(80_000) }))
+        .max(200)
+        .optional(),
+      rulesSkills: z.array(z.unknown()).max(100).optional(),
+      images: z.array(z.unknown()).max(4).optional(),
+      capabilities: z.record(z.string().max(64), z.boolean()).optional(),
+    })
+    .optional(),
 });
 
 export async function action({ request, context }: ActionFunctionArgs) {
@@ -91,7 +110,15 @@ export async function action({ request, context }: ActionFunctionArgs) {
       return Response.json({ error: true, message: 'متن پیام یا پارامترها نامعتبر است.' }, { status: 400 });
     }
 
-    parsedBody = parsed.data;
+    const canonical = normalizeCanonicalRequest({ ...parsed.data, prompt: parsed.data.prompt });
+    parsedBody = {
+      ...parsed.data,
+      prompt: canonical.prompt,
+      model: canonical.model,
+      workspaceId: canonical.workspaceId,
+      projectId: canonical.projectId,
+      chatMode: canonical.mode,
+    };
   } catch (error) {
     return Response.json(
       { error: true, message: error instanceof Error ? error.message : 'خطا در خواندن درخواست' },

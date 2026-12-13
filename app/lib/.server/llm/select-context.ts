@@ -21,11 +21,26 @@ export async function selectContext(props: {
   promptId?: string;
   contextOptimization?: boolean;
   summary: string;
+  model?: string;
+  provider?: string;
   onFinish?: (resp: Awaited<ReturnType<typeof generateText>>) => void;
 }) {
-  const { messages, env: serverEnv, apiKeys, files, providerSettings, summary, onFinish } = props;
+  const {
+    messages,
+    env: serverEnv,
+    apiKeys,
+    files,
+    providerSettings,
+    summary,
+    model,
+    provider: providerName,
+    onFinish,
+  } = props;
 
-  const { processedMessages, currentModel, currentProvider } = prepareContextMessages(messages);
+  const { processedMessages, currentModel, currentProvider } = prepareContextMessages(
+    messages,
+    model || providerName ? { model, provider: providerName } : undefined,
+  );
 
   const provider = await resolveContextProvider(
     currentProvider,
