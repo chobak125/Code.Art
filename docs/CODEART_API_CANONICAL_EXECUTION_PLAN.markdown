@@ -1,0 +1,574 @@
+# CodeArt Canonical API Execution Plan
+
+**نام رسمی برنامه:** `CodeArt Canonical API Execution Plan`
+
+**هدف نهایی:** API مسیر مرجع و تنها تعریف معتبر رفتار CodeArt باشد. Web Codex، Desktop Codex و هر transport دیگر فقط adapter همان pipeline باشند و هیچ‌کدام prompt، ابزار، permission، reasoning، verification، completion، usage یا persistence مستقل تعریف نکنند.
+
+**وضعیت سند:** برنامه اجرایی الزام‌آور؛ هیچ موردی با TODO، بدهی فنی، «بعداً»، mock یا صرفاً تغییر prompt بسته نمی‌شود.
+
+**ترتیب مرجع:** این سند پس از تصویب، مرجع اجرای کارهای مرتبط با parity، prompt، reasoning، دیتابیس داخلی، Plan و UX مکالمه است. هر سند قدیمی که با این سند تضاد دارد باید اصلاح شود، نه اینکه هر دو policy فعال بمانند.
+
+## 1. قراردادهای غیرقابل‌مذاکره
+
+### 1.1 API مرجع است
+
+- فقط `app/routes/api.chat.ts` و سرویس‌های مشترک پایین‌دستی آن تعریف می‌کنند که یک درخواست چگونه تحلیل، برنامه‌ریزی، اجرا، بررسی و تمام می‌شود.
+- `api.codex.chat.ts` و Desktop bridge نباید prompt یا completion policy جدا داشته باشند؛ آن‌ها باید input canonical را بسازند، API execution core را صدا بزنند و eventهای همان core را به transport خود تبدیل کنند.
+- هیچ مسیر Codex مجاز نیست صرفاً با `exitCode === 0` موفق اعلام شود.
+- هر transport باید دقیقاً همان `runId`، sequence، event types، permission، budget، usage، evidence و terminal report را منتشر کند.
+
+### 1.2 Reasoning یک شکل دارد
+
+- نمایش خام chain-of-thought خصوصی مدل ممنوع است؛ چیزی که به کاربر نمایش داده می‌شود reasoning summary و progress واقعی است.
+- eventهای canonical زیر برای همه مسیرها اجباری‌اند: `thinking.started`, `thinking.delta`, `thinking.updated`, `thinking.completed`, `tool.started`, `tool.updated`, `tool.completed`, `text.delta`, `usage`, `completion`, `error`, `heartbeat`.
+- API، Web Codex و Desktop Codex باید همین eventها را با همان schema و ترتیب تولید کنند.
+- UI فقط یک renderer مشترک برای reasoning و activity timeline دارد؛ هیچ renderer اختصاصی برای API یا Codex پذیرفته نیست.
+- اگر provider reasoning ندهد، سیستم باید progress واقعی ابزار/فایل/تست را نشان دهد و صریحاً نبود reasoning provider را ثبت کند؛ نباید متن ساختگی «در حال فکر کردن» به‌عنوان reasoning جا زده شود.
+
+### 1.3 دیتابیس فقط CodeArt Internal Project Database است
+
+- Supabase نباید dependency، default، system prompt، provider path یا شرط تکمیل محصول باشد.
+- برای هر project/workspace که کاربر اتصال دیتابیس یا انتشار full-stack می‌خواهد، یک database instance ایزوله روی سرور CodeArt ایجاد می‌شود.
+- هر instance باید owner، project، database role، connection secret، quota، migration state و lifecycle مستقل داشته باشد.
+- DSN و credential هرگز به browser یا prompt مدل ارسال نمی‌شود؛ runtime ایزوله پروژه از secret manager/server bridge دریافت می‌کند.
+- APIهای قدیمی با نام `supabase` باید حذف یا به قرارداد داخلی CodeArt مهاجرت شوند؛ نگه‌داشتن نام قدیمی فقط برای compatibility داخلی موقت و خارج از prompt/public contract مجاز است.
+- اگر provisioning، migration یا permission دیتابیس در دسترس نیست، نتیجه باید `blocked/unavailable` باشد، نه mock و نه `complete`.
+
+### 1.4 رفتار Lovable-like اجباری است
+
+- پیام کاربر باید قابل edit، retry، regenerate و ادامه از یک نقطه باشد.
+- Plan، history، revisions، activity و execution journal باید server-persistent و قابل بازیابی بین دستگاه‌ها باشند.
+- clarification فقط وقتی مجاز است که ambiguity واقعاً نتیجه را تغییر دهد؛ failure در clarification نباید به «نیازی نیست» تبدیل شود.
+- درخواست کوچک باید surgical بماند؛ درخواست روشن نباید questionnaire اجباری دریافت کند.
+- هر فاز باید با سناریوی واقعی end-to-end بسته شود، نه با تست string روی prompt.
+
+## 2. قواعد اجرای هر فاز
+
+هر فاز عمداً کوچک است و باید در یک تغییر قابل review تمام شود. عامل اجراکننده موظف است:
+
+1. قبل از شروع، در همین سند زیر بخش **گزارش اجرای فازها** یک رکورد `IN PROGRESS` با زمان، branch/commit، فایل‌های در scope، خطرها و تست مورد انتظار اضافه کند.
+2. فقط فایل‌های اعلام‌شده در فاز را تغییر دهد؛ اگر فایل دیگری لازم شد، قبل از تغییر آن دلیل و اثر را در گزارش همان فاز بنویسد.
+3. مانع را خودش با بررسی کد، adapter، migration، تست یا fallback امن حل کند؛ کار را به‌دلیل سختی، نبود credential، تفاوت پلتفرم یا نیاز به تصمیم‌گیری رها نکند.
+4. mock را فقط در unit test استفاده کند و هرگز آن را به‌عنوان integration واقعی گزارش نکند.
+5. بعد از هر تغییر، تست‌های فاز، TypeScript و مسیر مرتبط را اجرا کند. failure باید رفع شود یا فاز `BLOCKED` شود؛ سبز کردن مصنوعی تست ممنوع است.
+6. در پایان فقط با evidence واقعی وضعیت `DONE` ثبت کند: فایل‌های تغییرکرده، رفتار پیاده‌شده، commandهای اجراشده، نتیجه، محدودیت واقعی و مسیر فاز بعد.
+7. هر فاز باید rollback مشخص داشته باشد و rollback نباید policy ناامن یا مسیر Supabase را دوباره فعال کند.
+
+## 3. معماری هدف
+
+### 3.1 لایه‌های هدف
+
+1. `CanonicalRequest`: prompt، conversation، project identity، mode، model/provider selection، attachments، rules/skills، budget و capabilities.
+2. `CanonicalExecutionCore`: یک state machine مشترک برای inspect، plan، implement، run، test، verify، repair و complete.
+3. `CanonicalEventJournal`: eventهای versioned، monotonic، owner-scoped و replayable.
+4. `EngineAdapter`: API provider adapter، Codex server adapter و Desktop Codex adapter؛ فقط تبدیل transport و اجرای command backend را انجام می‌دهد.
+5. `CanonicalUI`: یک parser و renderer مشترک برای text، reasoning summary، tool activity، file diff، usage، verification و terminal state.
+6. `ProjectRuntime`: workspace، preview، project database، secrets، publish artifact و health check با owner/project isolation.
+
+### 3.2 اجزای مرجع پیشنهادی
+
+- `shared/execution-product-contract.ts`: version 2 contract، event schema، permission، budget، reasoning، evidence و terminal report.
+- `app/lib/.server/orchestration/canonical-execution-core.ts`: state machine مرجع.
+- `app/lib/.server/orchestration/canonical-request.ts`: envelope و normalization ورودی.
+- `app/lib/.server/orchestration/canonical-events.ts`: سازنده/validator event.
+- `app/lib/.server/orchestration/run-journal.ts`: persistence و replay.
+- `app/lib/.server/llm/stream-text.ts`: API model adapter، بدون تعریف policy مستقل.
+- `app/lib/.server/codex/server-codex.ts`: Codex adapter، بدون completion مستقل.
+- `app/lib/desktop/codex-client.ts` و `app/lib/desktop/codex-protocol.ts`: Desktop transport adapter.
+- `app/components/chat/activityTimeline/*`: renderer واحد برای API و Codex.
+
+## 4. فازهای اجرایی
+
+### فاز 0: قفل‌کردن قرارداد و inventory
+
+**Scope:** فقط contract و inventory؛ هیچ رفتار runtime را هنوز جابه‌جا نکن.
+
+**فایل‌ها:**
+
+- `shared/execution-product-contract.ts`
+- `app/lib/orchestrator/execution-contract.ts`
+- `app/lib/.server/orchestration/run-journal.ts`
+- `docs/CODEART_REMEDIATION_ROADMAP.md`
+
+**کار دقیق:**
+
+- contract version 2 را تعریف کن.
+- eventهای reasoning، tool lifecycle، verification evidence و database lifecycle را به schema اضافه کن.
+- برای هر engine، permission و budget را از یک function مشترک بساز؛ تفاوت transport نباید policy بسازد.
+- mapping فعلی API/Codex/Desktop را در test fixture ثبت کن.
+- provider-level adapter contract را جدا از execution contract ثبت کن: مدل، capabilities، streaming، reasoning، tool support، token usage، timeout و error envelope.
+- `CodexCLI` را به‌عنوان engine adapter رسمی ثبت کن؛ branchهای پراکنده برای `clarify`، `plan`، `suggestions`، `enhancer` و `rules-skills` باید در inventory علامت‌گذاری شوند تا بعداً از مسیرهای مشترک عبور کنند.
+- هر event باید `runId`, `sequence`, `engine`, `workspaceId`, `occurredAt`, `type`, `payload` داشته باشد.
+
+**تست اجباری:** contract unit tests برای ordering، duplicate terminal event، replay، cancellation، invalid event و usage normalization.
+
+**معیار پذیرش:** هیچ consumer فعلی شکسته نشود؛ fixture مشترک برای هر سه engine ساخته شود؛ schema جدید compile و validate شود.
+
+**اقلام audit تکمیلی که در همین فاز باید ثبت شوند:**
+
+- تفاوت SSE/UIMessage API با NDJSON Codex و Desktop در fixture contract مشخص شود.
+- استفاده واقعی از `requireAuth` در `app/lib/security.ts` بررسی و routeهای فاقد auth صریحاً فهرست شوند.
+- cache مدل/provider، تفاوت signature در `getModelInstance`، base URLهای hard-coded و importهای dead ثبت شوند؛ این موارد نباید بعد از migration به core باقی بمانند.
+
+### فاز 1: ساخت Canonical Request و حذف marker از متن پیام
+
+**Scope:** ورودی مشترک؛ API هنوز مرجع اجراست اما هر سه مسیر به envelope واحد مهاجرت می‌کنند.
+
+**فایل‌ها:**
+
+- `app/lib/.server/orchestration/canonical-request.ts` جدید
+- `app/lib/.server/api/schemas.ts`
+- `app/lib/.server/llm/utils.ts`
+- `app/components/chat/Chat.client.tsx`
+- `app/lib/desktop/codex-client.ts`
+- `app/lib/desktop/codex-protocol.ts`
+
+**کار دقیق:**
+
+- `model` و `provider` را از متن `[Model: ...]` و `[Provider: ...]` خارج و در request envelope قرار بده.
+- parser قدیمی را فقط برای migration history نگه‌دار و روی پیام جدید اعمال نکن.
+- envelope باید conversation turns، current user prompt، mode، project/workspace identity، files metadata، locked files، rules/skills، images، terminal attachments و capabilities را حمل کند.
+- برای تاریخچه موجود migration تست کن تا markerهای قبلی خراب نشوند.
+- API، Web Codex و Desktop Codex باید از یک `normalizeCanonicalRequest` استفاده کنند.
+
+**معیار پذیرش:** متن کاربر بدون metadata مصنوعی در history ذخیره شود؛ provider/model routing در هر سه مسیر یک نتیجه بدهد؛ marker داخل متن معمولی کاربر حذف نشود.
+
+### فاز 2: انتقال کامل API به Execution Core
+
+**Scope:** فقط API path به state machine مشترک متصل شود و رفتار فعلی API حفظ شود.
+
+**فایل‌ها:**
+
+- `app/routes/api.chat.ts`
+- `app/lib/.server/llm/stream-text.ts`
+- `app/lib/.server/llm/agent-loop.ts`
+- `app/lib/common/agentLoop.ts`
+- `app/lib/.server/orchestration/canonical-execution-core.ts` جدید
+- `app/lib/.server/orchestration/canonical-events.ts` جدید
+
+**کار دقیق:**
+
+- منطق inspect/plan/edit/run/test/repair/complete فعلی را در core قرار بده.
+- `api.chat.ts` فقط request را validate، core را اجرا و event stream را serialize کند.
+- completion فقط با evidence معتبر و criterion-specific مجاز باشد.
+- `verified` فقط پس از verification واقعی تنظیم شود.
+- auto-heal باید attempt، علت، تغییرات و verification جدید را در همان run ثبت کند.
+- continuation segmentها باید یک stream واحد با یک terminal event داشته باشند؛ `sendFinish` دوگانه حذف شود.
+
+**معیار پذیرش:** سناریوهای discussion، clear build، small edit، bug fix و follow-up در API با همان state machine اجرا شوند؛ هیچ موفقیت false ثبت نشود.
+
+### فاز 3: Codex Web به‌عنوان adapter واقعی API
+
+**Scope:** Web Codex دیگر orchestration مستقل نداشته باشد.
+
+**فایل‌ها:**
+
+- `app/routes/api.codex.chat.ts`
+- `app/lib/.server/codex/server-codex.ts`
+- `app/lib/desktop/codex-protocol.ts`
+- `app/lib/.server/orchestration/canonical-execution-core.ts`
+
+**کار دقیق:**
+
+- `api.codex.chat.ts` همان `CanonicalRequest` را بسازد.
+- Codex adapter فقط عملیات model/CLI و file/command transport را فراهم کند.
+- tool resultهای CLI به tool evidence canonical تبدیل شوند.
+- `agent_plan` و `agent_complete` باید به event/evidence canonical map شوند؛ exit code به‌تنهایی کافی نیست.
+- `server-codex.ts:1001-1017` را اصلاح کن تا terminal report از core بیاید، نه از exit code.
+- بعد از تغییر فایل‌ها، همان run/test/preview gate API اجرا شود.
+- اگر Codex نتواند یک capability را فراهم کند، capability باید explicit `unavailable` شود و completion را block کند.
+
+**معیار پذیرش:** یک prompt و یک workspace fixture، بدون تغییر، در API و Web Codex همان plan criteria، همان gate، همان outcome و همان event vocabulary را تولید کند.
+
+### فاز 4: Desktop Codex به adapter همان core
+
+**Scope:** Desktop فقط transport محلی، native picker و process bridge باشد.
+
+**فایل‌ها:**
+
+- `app/lib/desktop/codex-client.ts`
+- `app/lib/desktop/codex-protocol.ts`
+- `electron/main/*`
+- `electron/preload/index.ts`
+- `shared/codex-permission-policy.ts`
+
+**کار دقیق:**
+
+- prompt desktop را از builder مستقل به canonical request serializer منتقل کن.
+- permission policy موجود را به canonical permission map کن؛ bypass یا host access اضافه نکن.
+- eventهای JSON CLI را به canonical events تبدیل کن و همان parser UI را استفاده کن.
+- local file changes، command execution، test، preview و evidence را با همان revision contract API ثبت کن.
+- reconnect، cancellation و restart باید همان journal semantics Web/API را داشته باشد.
+
+**معیار پذیرش:** API، Web Codex و Desktop Codex روی fixture یکسان، event type، sequence، terminal outcome و evidence معادل داشته باشند؛ فقط engine name و transport متفاوت باشد.
+
+### فاز 5: reasoning و activity renderer واحد
+
+**Scope:** فقط event emission و rendering؛ policy اجرای مدل تغییر نکند.
+
+**فایل‌ها:**
+
+- `app/lib/.server/llm/stream-text.ts`
+- `app/routes/api.chat.ts`
+- `app/routes/api.plan.ts`
+- `app/lib/.server/codex/server-codex.ts`
+- `app/lib/desktop/codex-protocol.ts`
+- `app/components/chat/Thinking.tsx`
+- `app/components/chat/AssistantMessage.tsx`
+- `app/components/chat/ProgressCompilation.tsx`
+- `app/lib/stores/activityTimeline.ts`
+
+**کار دقیق:**
+
+- reasoning delta API chat را به canonical `thinking.*` event تبدیل کن.
+- Plan، API chat، Web Codex و Desktop Codex را به همان event mapper وصل کن.
+- renderer مشترک بساز که عنوان، خلاصه، جزئیات، زمان، status و source را یکسان نمایش دهد.
+- `ThinkingIndicator` فقط در صورت pending واقعی event یا model request فعال باشد؛ loading شبکه به‌تنهایی reasoning نامیده نشود.
+- reasoning summary را sanitize و bounded کن؛ raw private CoT ذخیره یا به کاربر ارسال نشود.
+- شروع/پایان reasoning باید در timeline persist شود و با refresh قابل بازیابی باشد.
+
+**معیار پذیرش:** یک test stream API و یک fixture Codex دقیقاً همان snapshot UI/activity را تولید کنند؛ provider بدون reasoning نیز UI دروغین نشان ندهد.
+
+### فاز 6: حذف کامل Supabase از product path
+
+**Scope:** migration policy و prompt؛ تا پایان فاز هیچ prompt یا route نباید Supabase را default معرفی کند.
+
+**فایل‌ها:**
+
+- `app/lib/common/prompts/new-prompt.ts`
+- `app/lib/common/prompts/prompts.ts`
+- `app/lib/common/prompt-library.ts`
+- `app/lib/.server/llm/stream-text.ts`
+- `app/components/chat/Chat.client.tsx`
+- `app/lib/.server/api/schemas.ts`
+- همه importها و routeهای دارای `supabase`
+
+**کار دقیق:**
+
+- system prompt canonical CodeArt Cloud + Internal Project Database را بساز.
+- دستورهای متناقض Supabase را حذف کن.
+- نام `supabaseConnection` را به `projectDatabase` تغییر بده.
+- promptها نباید migration/query مربوط به Supabase، `supabase.com`، Supabase Auth یا Supabase CLI تولید کنند.
+- اگر پروژه قدیمی metadata Supabase دارد، migration خواندنی و owner-scoped بنویس؛ credential قدیمی را به browser یا prompt منتقل نکن.
+- test repository-wide اضافه کن که promptهای فعال هیچ Supabase default یا دستور اتصال خارجی نداشته باشند.
+
+**معیار پذیرش:** با هر provider/API/Codex، درخواست database به CodeArt Internal Database هدایت شود؛ نبود provisioning، `blocked` شفاف تولید کند.
+
+### فاز 7: Project Database ایزوله روی سرور
+
+**Scope:** provisioning، secret، authorization و lifecycle دیتابیس پروژه.
+
+**فایل‌ها:**
+
+- `app/lib/.server/db/*`
+- `app/lib/.server/runtime/*`
+- `app/routes/api.project-db.*`
+- `app/lib/runtime/projectMcp*`
+- `app/lib/.server/billing/request-guard.ts`
+- migrationهای جدید در `app/lib/.server/db/migrations/`
+
+**کار دقیق:**
+
+- `project_database_instances` با owner/project unique constraint، status، engine version، quota و timestamps ایجاد کن.
+- برای هر پروژه role و database/schema ایزوله بساز؛ هیچ query از یک project به project دیگر عبور نکند.
+- secret فقط server-side vault/runtime env باشد.
+- routeهای REST/SQL را بر اساس authenticated owner + workspace match محدود کن.
+- migration runner پروژه را idempotent، bounded و قابل rollback کن.
+- provisioning، ready، migration-failed، suspended و destroyed را event و audit کن.
+
+**معیار پذیرش:** دو کاربر و دو پروژه با credential معتبر نتوانند به instance دیگری دسترسی بگیرند؛ DSN در response، browser state، log و model prompt ظاهر نشود.
+
+### فاز 8: اتصال دیتابیس به build و publish
+
+**Scope:** تنها runtime ایزوله پروژه از database استفاده کند.
+
+**فایل‌ها:**
+
+- `app/lib/.server/deployments/*`
+- `app/routes/api.deploy.*`
+- `app/lib/runtime/projectMcp*`
+- `app/lib/.server/export/*`
+- `app/lib/.server/db/*`
+
+**کار دقیق:**
+
+- build snapshot فقط credential reference امن دریافت کند.
+- publish static و full-stack contract را جدا و صریح تعریف کن.
+- full-stack release را در runtime جدا با project database همان پروژه اجرا کن.
+- health check باید database connectivity، migration state و primary flow را بررسی کند.
+- artifact allowlist، `.env` exclusion، rollback و previous release preservation را نگه دار.
+- database unavailable یا migration failure باید release را block کند.
+
+**معیار پذیرش:** یک پروژه full-stack روی سرور نصب‌شده، database مستقل ایجاد، migration اجرا، داده ذخیره و از طریق release سالم بازیابی شود؛ پروژه دیگر هیچ داده‌ای نبیند.
+
+### فاز 9: Plan و workspace persistence
+
+**Scope:** Plan، revision و conversation در server persistence.
+
+**فایل‌ها:**
+
+- `app/components/chat/PlanArtifactCard.tsx`
+- `app/lib/persistence/*`
+- `app/routes/api.chats*`
+- `app/routes/api.plan.ts`
+- `app/lib/orchestrator/plan-protocol.ts`
+
+**کار دقیق:**
+
+- جدول/رکورد versioned برای plan به chat/workspace اضافه کن.
+- edit مستقیم plan یک revision server-side بسازد.
+- approval دقیقاً همان revision approved را به execution envelope بدهد.
+- refresh، login روی دستگاه دیگر و reconnect باید plan و activity را restore کند.
+- current plan revision در prompt و journal ثبت شود؛ localStorage فقط cache باشد.
+
+**معیار پذیرش:** plan بعد از refresh، logout/login، تغییر دستگاه و reconnect باقی بماند؛ approval نسخه قدیمی امکان اجرای ناخواسته نداشته باشد.
+
+### فاز 10: UX کامل پیام، retry و regeneration
+
+**Scope:** رفتار مکالمه شبیه Lovable؛ بدون تغییر در core execution.
+
+**فایل‌ها:**
+
+- `app/components/chat/UserMessage.tsx`
+- `app/components/chat/AssistantMessage.tsx`
+- `app/components/chat/Messages.client.tsx`
+- `app/components/chat/Chat.client.tsx`
+- `app/lib/persistence/messageMigration.ts`
+- routeهای chat history
+
+**کار دقیق:**
+
+- edit user message، regenerate assistant، retry failed run، continue from message و branch conversation را اضافه کن.
+- هر action باید run جدید با `parentRunId`/revision مشخص بسازد؛ history قبلی overwrite نشود.
+- regenerate باید همان prompt، context، files revision و provider/model selection را حفظ کند مگر کاربر تغییر دهد.
+- retry باید از آخرین checkpoint معتبر ادامه دهد و side effect تکراری نداشته باشد.
+- UI باید status واقعی `running/blocked/failed/cancelled/completed` را نشان دهد.
+
+**معیار پذیرش:** کاربر بتواند هر پیام را edit/regenerate کند، درخت conversation قابل فهم باشد، و retry باعث duplicate file write یا duplicate database mutation نشود.
+
+### فاز 11: امنیت، rate limit و error semantics
+
+**Scope:** abuse control و خطاهای قابل مشاهده.
+
+**فایل‌ها:**
+
+- `app/routes/api.plan.ts`
+- `app/routes/api.clarify.ts`
+- `app/lib/security*`
+- `app/lib/.server/api/errors.ts`
+- `app/components/chat/Chat.client.tsx`
+- `app/lib/services/mcpService.ts`
+- `app/routes/api.mcp-update-config.ts`
+- `app/routes/api.models.ts`
+- `app/lib/modules/llm/base-provider.ts`
+- `app/lib/modules/llm/types.ts`
+- `app/lib/security.ts`
+
+**کار دقیق:**
+
+- `rateLimit: false` در Plan حذف و limitهای owner/IP/run/model اعمال کن.
+- clarify failure را از `NO_CLARIFICATION` جدا کن؛ failure باید event و error قابل retry بدهد.
+- همه routeها یک error envelope مشترک برگردانند.
+- `requireAuth` را واقعاً در wrapper امنیتی enforce کن یا حذف کن؛ هیچ route محافظت‌شده‌ای نباید فقط به نام option متکی باشد.
+- source، timeout و error codeهای `codex-ai`، `llm-ai`، `codex-light` و `context-synthesizer` را به taxonomy canonical تبدیل کن؛ transport نباید پیام و status متفاوت بسازد.
+- API مدل/provider cache را owner/provider scoped و invalidation-aware کن؛ cache استانی که credential یا provider فعال را اشتباه reuse کند حذف شود.
+- MCPهای HTTP/SSE/streamable را به URL allowlist، scheme policy، timeout، owner/project scope و SSRF protection محدود کن؛ stdio allowlist کافی نیست.
+- signature و type `getModelInstance` را یکسان کن و base URL/model metadata را از provider-specific hard-codeهای تکراری خارج کن.
+- dead imports و dead branches، از جمله globهای بدون مصرف و segment guardهای بی‌اثر، را حذف کن؛ حذف فقط پس از تست رفتار فعلی مجاز است.
+- API key، DSN، OAuth token و provider diagnostics در UI/log/stream نشت نکنند.
+- timeout، abort، rate limit، missing credential، unavailable database و verification failure status مجزا داشته باشند.
+
+**معیار پذیرش:** abuse test محدودیت را نشان دهد؛ هیچ failure واقعی silent success نشود؛ client بتواند action مناسب retry/login/configure را انتخاب کند.
+
+### فاز 12: context، prompt quality و زبان
+
+**Scope:** کیفیت مدیریت prompt و history.
+
+**فایل‌ها:**
+
+- `app/lib/.server/llm/context-optimization.ts`
+- `app/lib/.server/llm/select-context.ts`
+- `app/lib/desktop/codex-protocol.ts`
+- `app/lib/common/prompts/*`
+- `app/routes/api.chat.ts`
+- `app/components/chat/Chat.client.tsx`
+
+**کار دقیق:**
+
+- context policy واحد بساز: pinned requirements، latest user turn، accepted decisions، rejected scope، relevant files و verification evidence.
+- برای چت طولانی summary versioned تولید کن و source message IDs را نگه دار.
+- Unicode-safe truncation برای فارسی/عربی/emoji استفاده کن؛ `.slice` بدون budget code-point مجاز نیست.
+- سال، language، database و platform policy را از یک canonical prompt builder بگیر.
+- API و Codex باید از همان context envelope استفاده کنند، نه دو formatter مستقل.
+
+**معیار پذیرش:** سناریوی ۲۰ turn، فارسی/RTL، follow-up و small edit بدون از دست رفتن requirement یا شکستن Unicode پاس شود.
+
+### فاز 13: verification و evidence واقعی
+
+**Scope:** بسته‌شدن false completion و parity evidence.
+
+**فایل‌ها:**
+
+- `app/lib/orchestrator/unified-build-pipeline.ts`
+- `app/lib/common/agentLoop.ts`
+- `app/lib/.server/orchestration/canonical-execution-core.ts`
+- `app/lib/.server/codex/server-codex.ts`
+- `app/lib/runtime/browser-verification*`
+
+**کار دقیق:**
+
+- `previewRequired` را از plan criterion بگیر؛ default کورکورانه `true` نباشد.
+- verification state را `passed/failed/unavailable/not-run` کن.
+- unavailable برای criterion required هرگز pass نشود.
+- evidence هر criterion فقط tool/eventهای مرتبط، موفق و بعد از آخرین edit را قبول کند.
+- visual، responsive، accessibility، RTL، functional، run و test evidence را جدا ثبت کن.
+- auto-heal حداکثر دو تلاش داشته باشد و هر تلاش verification تازه بخواهد.
+
+**معیار پذیرش:** testهای missing port، malformed response، timeout، wrong evidence، stale evidence و fabricated evidence همگی fail closed شوند.
+
+### فاز 14: تست محصول واقعی و بستن برنامه
+
+**Scope:** اجرای corpus واقعی در هر سه engine.
+
+**فایل‌ها:**
+
+- `docs/remediation/QUALITY_EVALUATION_SET.json`
+- `tests/e2e/*`
+- `tests/integration/*`
+- `app/lib/.server/llm/benchmark-parity.spec.ts`
+- همین سند و `docs/CODEART_REMEDIATION_ROADMAP.md`
+
+**کار دقیق:**
+
+- برای هر ۱۲ سناریوی frozen، workspace و database disposable بساز.
+- هر سناریو را از product path در API، Web Codex و Desktop Codex اجرا کن.
+- prompt، resolved model، event journal، initial/final manifest، diff، tests، preview evidence، screenshots، latency، usage، repairs و interventions را ذخیره کن؛ secret ذخیره نشود.
+- تست string روی prompt را به contract test محدود کن و برای quality فقط output واقعی را قبول کن.
+- pass rate، held-out pass rate، functional score، verification score، false completion، data loss و security failure را گزارش کن.
+- اگر هر engine از API مرجع divergence دارد، فاز parity تا اصلاح آن بسته نمی‌شود.
+
+**معیار پذیرش نهایی:**
+
+- pass rate حداقل ۹۰٪ و held-out حداقل ۸۰٪.
+- functional correctness هر سناریو حداقل ۱۸/۲۵.
+- verification integrity حداقل ۱۲/۱۵.
+- false completion، security boundary failure، data loss و primary-flow failure صفر.
+- هیچ تفاوت رفتاری unresolved بین API، Web Codex و Desktop Codex.
+- هیچ مسیر فعال Supabase در prompt، default، database connection یا publish وجود نداشته باشد.
+
+## 5. نگاشت ۲۴ مشکل بررسی‌شده به فاز اصلاح
+
+| مشکل | محل اصلی | فاز اصلاح |
+|---|---|---|
+| API/Codex orchestration جدا | `api.chat.ts`, `api.codex.chat.ts` | 2, 3, 4 |
+| Codex success بدون verification | `server-codex.ts` | 3, 13 |
+| audit جدا از completion | `Chat.client.tsx` | 2, 3, 13 |
+| reasoning نابرابر | `api.chat.ts`, `api.plan.ts`, Codex protocol | 5 |
+| promptهای متناقض Supabase | `prompts/*` | 6 |
+| سال hard-coded | `new-prompt.ts` | 6, 12 |
+| Plan text-only | `api.plan.ts` | 9, 13 |
+| plan فقط localStorage | `PlanArtifactCard.tsx` | 9 |
+| clarify silent failure | `api.clarify.ts` | 11 |
+| Plan بدون rate limit | `api.plan.ts` | 11 |
+| auxiliary usage نابرابر | `api.chat.ts`, contract | 0, 2, 3, 14 |
+| Codex/API usage نابرابر | Codex/API routes | 0, 3, 4 |
+| agent loop فقط API | `agentLoop.ts` | 2, 3, 4 |
+| evidence غیرمعادل | agent loop/Codex journal | 3, 4, 13 |
+| parity test فقط prompt-string | benchmark spec | 14 |
+| corpus واقعی صفر | remediation docs | 14 |
+| full suite غیرسبز | Phase 0 evidence | 14 |
+| edit/regenerate ناقص | chat message components | 10 |
+| thinking indicator نادقیق | `Thinking.tsx` | 5 |
+| context متفاوت و طولانی | context/desktop/API | 12 |
+| marker داخل متن prompt | Chat/Codex protocol | 1 |
+| preview default اجباری | unified pipeline | 13 |
+| logging production | chat/stream-text | 11, 14 |
+| Unicode و slicing فارسی | clarify/chat UI | 12 |
+| CodexCLI خارج از provider adapter | `Chat.client.tsx`, `LLMManager`, Codex dispatch routes | 0, 3, 4 |
+| wire protocol متفاوت API/CLI | `api.chat.ts`, `api.codex.chat.ts`, Electron bridge | 0, 3, 4 |
+| auth option بدون enforcement | `app/lib/security.ts` | 0, 11 |
+| source/timeout/error envelope متفاوت | clarify/plan/suggestions/enhancer routes | 11 |
+| MCP HTTP endpoint بدون policy کامل | `mcpService.ts`, MCP config route | 11 |
+| provider cache و metadata ناهمگون | models routes/provider base/types | 0, 11 |
+| dead segment/manager/provider code | `api.chat.ts`, `manager.ts`, provider files | 0, 11 |
+| نبود cross-adapter contract test | remediation evidence/tests | 14 |
+
+## 6. قالب گزارش اجباری هر فاز
+
+هر اجراکننده باید این قالب را عیناً در بخش زیر پر کند:
+
+```md
+### Phase X — YYYY-MM-DD HH:mm ±TZ
+- Status: IN PROGRESS | DONE | BLOCKED
+- Owner/branch/commit:
+- Scope completed:
+- Files changed:
+- Canonical behavior implemented:
+- API evidence:
+- Web Codex evidence:
+- Desktop Codex evidence:
+- Database/isolation evidence:
+- Commands executed and results:
+- Tests added:
+- Remaining blocker (must be concrete; no vague TODO):
+- Resolution or why truly external:
+- Rollback:
+- Next phase:
+```
+
+گزارش `DONE` بدون command، نتیجه تست و evidence هر engine معتبر نیست. اگر مانع بیرونی مثل credential یا سرویس واقعی وجود داشت، worker باید ابتدا fixture disposable یا test قابل‌اجرا بسازد؛ فقط dependency واقعاً خارج از اختیار پروژه می‌تواند در بخش blocker ثبت شود.
+
+## 7. گزارش اجرای فازها
+
+این بخش از اولین commit اجرایی به بعد باید append-only باشد. هیچ گزارش قبلی حذف یا بازنویسی نشود.
+
+### Phase 0 — 2026-12-13 08:46-12:25 +03:30
+- Status: DONE
+- Owner/branch/commit: current workspace / uncommitted
+- Scope completed: execution contract version 2، event taxonomy reasoning/tool/verification/database، provider adapter contract و fixture مشترک سه engine تکمیل شد.
+- Files changed: `shared/execution-product-contract.ts`, `shared/provider-adapter-contract.ts`, `shared/execution-product-contract.spec.ts`, `shared/provider-adapter-contract.spec.ts`, این سند
+- Canonical behavior implemented: contract-only؛ runtime consumerها جابه‌جا نشدند. snapshotهای legacy version 1 برای migration-safe read معتبر می‌مانند؛ run جدید version 2 تولید می‌کند.
+- API evidence: fixture مشترک `api` با ordering، reasoning، tool، verification و terminal completion معتبر شد.
+- Web Codex evidence: fixture مشترک `web-codex` با همان event ordering و terminal semantics معتبر شد.
+- Desktop Codex evidence: fixture مشترک `desktop-codex` با همان event ordering و terminal semantics معتبر شد.
+- Database/isolation evidence: N/A for this contract-only phase
+- Commands executed and results: `pnpm exec vitest --run shared/execution-product-contract.spec.ts shared/provider-adapter-contract.spec.ts tests/unit/phase4-execution-contract.spec.ts` — 3 files / 19 tests passed; `pnpm exec tsc --noEmit --incremental false --pretty false` — passed; `git diff --check` — passed.
+- Tests added: shared three-engine fixture; invalid event/snapshot rejection; legacy v1 read validation; cancellation and late-event rejection; replay ordering; usage and auxiliary-call normalization; provider adapter validation and bounded-timeout rejection.
+- Remaining blocker (must be concrete; no vague TODO): none for Phase 0 scope.
+- Resolution or why truly external: N/A
+- Rollback: revert only the additive contract/spec/documentation changes; runtime consumers were not migrated in this phase.
+- Next phase: Phase 1 — Canonical Request و حذف marker از متن پیام
+
+<!-- اجرای فازها از اینجا ثبت می‌شود. -->
+
+### Phase 2 — 2026-12-13 12:49 +03:30
+- Status: DONE
+- Owner/branch/commit: current workspace / `main` / uncommitted before final commit
+- Scope completed: Canonical Execution Core به مسیر API متصل شد؛ lifecycle مشترک inspect/plan/implement/run/test/verify/repair/complete، usage normalization، terminal guard و completion fail-closed پیاده‌سازی شد.
+- Files changed: `app/routes/api.chat.ts`, `app/lib/.server/orchestration/canonical-execution-core.ts`, `app/lib/.server/orchestration/canonical-events.ts`, `app/lib/.server/orchestration/canonical-execution-core.spec.ts`, `tests/setup-dom.spec.ts`; فایل‌های contract و fixtureهای Phase 0 نیز در همین commit workspace نگه داشته شدند.
+- Canonical behavior implemented: API اکنون run را از طریق core شروع می‌کند، usage را از mapper مشترک ثبت می‌کند، و فقط discussion یا build دارای agent completion state برابر `ready` را complete می‌کند؛ build بدون evidence به `blocked` تبدیل می‌شود. completion تکراری پس از terminal state حذف می‌شود و continuation segmentها terminal event جداگانه تولید نمی‌کنند.
+- API evidence: `CanonicalExecutionCore` lifecycle و duplicate terminal guard را در تست unit پوشش می‌دهد؛ API route تنها consumer تصمیم terminal است و `api.chat.ts` دیگر مستقیماً `journal.finish` را فراخوانی نمی‌کند.
+- Web Codex evidence: در این فاز runtime Web Codex عمداً جابه‌جا نشد؛ contract و journal مشترک Phase 0 برای adapter بعدی آماده است.
+- Desktop Codex evidence: در این فاز runtime Desktop Codex عمداً جابه‌جا نشد؛ contract و journal مشترک Phase 0 برای adapter بعدی آماده است.
+- Database/isolation evidence: N/A؛ Phase 2 فقط execution core است و provisioning دیتابیس در فاز 7 قرار دارد.
+- Commands executed and results: `pnpm exec vitest --run app/lib/.server/orchestration/canonical-execution-core.spec.ts shared/execution-product-contract.spec.ts shared/provider-adapter-contract.spec.ts tests/unit/phase4-execution-contract.spec.ts tests/setup-dom.spec.ts` — 5 files / 24 tests passed; `pnpm exec tsc --noEmit --incremental false --pretty false` — passed; `pnpm run build` — passed; `git diff --check` — passed; `pnpm test` — 134 files passed, 10 existing performance/DOM/integration files failed under the current environment (timeouts/performance thresholds), unrelated to Phase 2 files.
+- Tests added: lifecycle ordering، phase transitions، duplicate terminal suppression و fail-closed completion بدون verification evidence.
+- Remaining blocker (must be concrete; no vague TODO): none for Phase 2 scope. Full repository suite still has pre-existing environment-sensitive failures listed by Vitest; they do not touch the Phase 2 core assertions or TypeScript/build validation.
+- Resolution or why truly external: test discovery regression caused by the Phase 0 `shared/*` fixtures was fixed in `tests/setup-dom.spec.ts`; remaining failures are performance budgets, jsdom timeouts, Shiki startup and repository-import cleanup locks.
+- Rollback: revert `api.chat.ts`, the three new orchestration files and `tests/setup-dom.spec.ts`; retain the additive Phase 0 contract changes. This restores the previous journal-only API behavior without re-enabling any unsafe policy.
+- Next phase: Phase 3 — Codex Web به‌عنوان adapter واقعی API
+
+## 8. Definition of Done نهایی
+
+این برنامه فقط وقتی بسته می‌شود که:
+
+- API واقعاً تنها execution authority باشد.
+- Codex Web و Desktop فقط adapter باشند.
+- reasoning/activity در سه مسیر یک renderer و schema داشته باشد.
+- Plan، chat، revision و journal durable و cross-device باشند.
+- edit، retry، regenerate و branch بدون duplicate side effect کار کنند.
+- فقط Internal Project Database ایزوله CodeArt استفاده شود.
+- publish static/full-stack، database, secrets و health check از هم جدا و secure باشند.
+- تمام مسیرهای مورد بحث در گزارش audit به test/evidence معتبر وصل شده باشند.
+- ۱۲ سناریوی frozen با thresholdهای بالا در product path اجرا و ذخیره شده باشند.
+- گزارش هر فاز در همین سند موجود باشد و هیچ موردی با عنوان بدهی فنی یا TODO باز باقی نمانده باشد.

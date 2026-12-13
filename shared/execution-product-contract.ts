@@ -1,4 +1,6 @@
-export const EXECUTION_CONTRACT_VERSION = 1 as const;
+export const EXECUTION_CONTRACT_VERSION = 2 as const;
+export const LEGACY_EXECUTION_CONTRACT_VERSION = 1 as const;
+export type ExecutionContractVersion = typeof LEGACY_EXECUTION_CONTRACT_VERSION | typeof EXECUTION_CONTRACT_VERSION;
 
 export type ExecutionEngine = 'api' | 'web-codex' | 'desktop-codex';
 export type ExecutionMode = 'build' | 'discuss';
@@ -13,6 +15,19 @@ export type ExecutionRunStatus =
 
 export type ExecutionEventType =
   | 'run.started'
+  | 'thinking.started'
+  | 'thinking.delta'
+  | 'thinking.updated'
+  | 'thinking.completed'
+  | 'tool.started'
+  | 'tool.updated'
+  | 'tool.completed'
+  | 'verification.started'
+  | 'verification.updated'
+  | 'verification.completed'
+  | 'database.started'
+  | 'database.updated'
+  | 'database.completed'
   | 'progress'
   | 'text.delta'
   | 'log'
@@ -43,6 +58,47 @@ export interface ExecutionUsage {
   estimatedCostUsd?: number;
   provider?: string;
   model?: string;
+  auxiliaryCalls?: Array<{
+    provider?: string;
+    model?: string;
+    purpose: string;
+    promptTokens: number;
+    completionTokens: number;
+    totalTokens: number;
+  }>;
+}
+
+export type ExecutionVerificationState = 'passed' | 'failed' | 'unavailable' | 'not-run';
+
+export interface ExecutionEvidence {
+  id: string;
+  criterionId: string;
+  kind: 'inspect' | 'edit' | 'run' | 'test' | 'preview' | 'database' | 'accessibility' | 'responsive' | 'rtl';
+  eventSequence: number;
+  revision: number;
+  state: ExecutionVerificationState;
+  summary: string;
+}
+
+export interface ExecutionReasoningPayload {
+  id: string;
+  summary?: string;
+  detail?: string;
+  state: 'in-progress' | 'complete';
+}
+
+export interface ExecutionToolPayload {
+  toolCallId: string;
+  toolName: string;
+  state: 'in-progress' | 'complete' | 'error' | 'denied';
+  summary?: string;
+}
+
+export interface ExecutionDatabasePayload {
+  projectId: string;
+  instanceId?: string;
+  state: 'provisioning' | 'ready' | 'migration-failed' | 'suspended' | 'destroyed' | 'unavailable';
+  summary: string;
 }
 
 export interface ExecutionCompletionReport {
@@ -54,7 +110,7 @@ export interface ExecutionCompletionReport {
 }
 
 export interface ExecutionRunDescriptor {
-  version: typeof EXECUTION_CONTRACT_VERSION;
+  version: ExecutionContractVersion;
   runId: string;
   engine: ExecutionEngine;
   ownerKey: string;
@@ -72,7 +128,7 @@ export interface ExecutionRunDescriptor {
 }
 
 export interface ExecutionEvent<T = unknown> {
-  version: typeof EXECUTION_CONTRACT_VERSION;
+  version: ExecutionContractVersion;
   runId: string;
   sequence: number;
   occurredAt: string;
@@ -155,6 +211,92 @@ export function createExecutionRun(input: {
   };
 }
 
+const EXECUTION_EVENT_TYPES: ReadonlySet<ExecutionEventType> = new Set<ExecutionEventType>([
+  'run.started',
+  'thinking.started',
+  'thinking.delta',
+  'thinking.updated',
+  'thinking.completed',
+  'tool.started',
+  'tool.updated',
+  'tool.completed',
+  'verification.started',
+  'verification.updated',
+  'verification.completed',
+  'database.started',
+  'database.updated',
+  'database.completed',
+  'progress',
+  'text.delta',
+  'log',
+  'usage',
+  'files.snapshot',
+  'completion',
+  'error',
+  'heartbeat',
+]);
+
+export function isExecutionEventType(value: unknown): value is ExecutionEventType {
+  return typeof value === 'string' && EXECUTION_EVENT_TYPES.has(value as ExecutionEventType);
+}
+
+export function isExecutionEvent(value: unknown): value is ExecutionEvent {
+  if (!value || typeof value !== 'object') {
+    return false;
+  }
+
+  const event = value as Partial<ExecutionEvent>;
+
+  return (
+    (event.version === LEGACY_EXECUTION_CONTRACT_VERSION || event.version === EXECUTION_CONTRACT_VERSION) &&
+    typeof event.runId === 'string' &&
+    event.runId.length > 0 &&
+    Number.isInteger(event.sequence) &&
+    Number(event.sequence) > 0 &&
+    typeof event.occurredAt === 'string' &&
+    typeof event.engine === 'string' &&
+    typeof event.workspaceId === 'string' &&
+    isExecutionEventType(event.type)
+  );
+}
+
+export function isExecutionRunSnapshot(value: unknown): value is ExecutionRunSnapshot {
+  if (!value || typeof value !== 'object') {
+    return false;
+  }
+
+  const snapshot = value as Partial<ExecutionRunSnapshot>;
+  const run = snapshot.run as Partial<ExecutionRunDescriptor> | undefined;
+
+  if (!run || !Array.isArray(snapshot.events)) {
+    return false;
+  }
+
+  if (
+    (run.version !== LEGACY_EXECUTION_CONTRACT_VERSION && run.version !== EXECUTION_CONTRACT_VERSION) ||
+    typeof run.runId !== 'string' ||
+    typeof run.ownerKey !== 'string' ||
+    typeof run.workspaceId !== 'string' ||
+    typeof run.engine !== 'string' ||
+    typeof run.mode !== 'string' ||
+    typeof run.status !== 'string' ||
+    !Number.isInteger(run.lastSequence) ||
+    (run.lastSequence as number) < 0
+  ) {
+    return false;
+  }
+
+  let previous = 0;
+  for (const event of snapshot.events) {
+    if (!isExecutionEvent(event) || event.runId !== run.runId || event.sequence <= previous) {
+      return false;
+    }
+    previous = event.sequence;
+  }
+
+  return previous === run.lastSequence;
+}
+
 export function appendExecutionEvent<T>(
   snapshot: ExecutionRunSnapshot,
   type: ExecutionEventType,
@@ -205,6 +347,23 @@ export function normalizeExecutionUsage(input: Partial<ExecutionUsage> | undefin
     ...(typeof input?.estimatedCostUsd === 'number' ? { estimatedCostUsd: input.estimatedCostUsd } : {}),
     ...(input?.provider ? { provider: input.provider } : {}),
     ...(input?.model ? { model: input.model } : {}),
+    ...(Array.isArray(input?.auxiliaryCalls)
+      ? {
+          auxiliaryCalls: input.auxiliaryCalls.map((call) => {
+            const callPromptTokens = Math.max(0, Number(call.promptTokens || 0));
+            const callCompletionTokens = Math.max(0, Number(call.completionTokens || 0));
+
+            return {
+              ...(call.provider ? { provider: call.provider } : {}),
+              ...(call.model ? { model: call.model } : {}),
+              purpose: call.purpose,
+              promptTokens: callPromptTokens,
+              completionTokens: callCompletionTokens,
+              totalTokens: Math.max(callPromptTokens + callCompletionTokens, Number(call.totalTokens || 0)),
+            };
+          }),
+        }
+      : {}),
   };
 }
 

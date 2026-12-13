@@ -24,6 +24,7 @@ import { resolveProviderModelsForRouting } from '~/lib/.server/llm/resolve-routi
 import { getFilePaths, selectContext } from '~/lib/.server/llm/select-context';
 import { streamText, type StreamingOptions } from '~/lib/.server/llm/stream-text';
 import { extractPropertiesFromMessage } from '~/lib/.server/llm/utils';
+import { CanonicalExecutionCore } from '~/lib/.server/orchestration/canonical-execution-core';
 import { createExecutionJournal, ExecutionRunJournal, loadExecutionRun } from '~/lib/.server/orchestration/run-journal';
 import { listRulesAndSkills } from '~/lib/.server/rules-skills/store';
 import { resolveWorkspaceOwner } from '~/lib/.server/runtime/workspace-auth';
@@ -142,7 +143,9 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
     }),
     serverEnv as any,
   );
-  await apiJournal.append('run.started', { status: 'running' });
+
+  const executionCore = new CanonicalExecutionCore(apiJournal);
+  await executionCore.start();
 
   const cumulativeUsage = {
     completionTokens: 0,
@@ -732,16 +735,17 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
           provider: initialModelProps.provider,
           model: initialModelProps.model,
         });
-        await apiJournal.append('usage', usage);
+        await executionCore.recordUsage(usage);
 
         const finalProgress = finalAgentProgress;
-        await apiJournal.finish({
-          outcome: agentLoopEnabled && finalProgress.status !== 'ready' ? 'blocked' : 'complete',
+        await executionCore.complete({
+          outcome:
+            chatMode === 'build' && (!agentLoopEnabled || finalProgress.status !== 'ready') ? 'blocked' : 'complete',
           summary:
-            agentLoopEnabled && finalProgress.status !== 'ready'
-              ? `API stream ended with agent completion state ${finalProgress.status}.`
+            chatMode === 'build' && (!agentLoopEnabled || finalProgress.status !== 'ready')
+              ? `API stream ended without verified build evidence (agent state: ${finalProgress.status}).`
               : 'API execution stream completed.',
-          verified: !agentLoopEnabled || finalProgress.status === 'ready',
+          verified: chatMode !== 'build' || (agentLoopEnabled && finalProgress.status === 'ready'),
           usage,
         });
         await guard.settle({
@@ -751,7 +755,7 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
         });
       },
       onError: (error: any) => {
-        void apiJournal.finish({
+        void executionCore.complete({
           outcome: request.signal.aborted ? 'cancelled' : 'failed',
           summary: request.signal.aborted
             ? 'API execution was cancelled by the client.'

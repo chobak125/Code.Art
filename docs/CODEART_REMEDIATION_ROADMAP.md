@@ -2,6 +2,8 @@
 
 > **Authoritative project reference.** Update this file at the end of every remediation work session. Future work must start from **Current checkpoint** and **Next executable work** below, not from chat memory.
 
+> **Canonical execution directive:** For API/Codex parity, reasoning/activity, prompt management, internal project databases, Plan persistence, retry/regenerate UX, and the 24 behavior gaps, the executable requirements are defined in [`CODEART_API_CANONICAL_EXECUTION_PLAN.markdown`](./CODEART_API_CANONICAL_EXECUTION_PLAN.markdown). That plan is a mandatory extension of this ledger: it makes the API the reference engine, requires Web/Desktop Codex adapters to use the same execution core, and forbids Supabase as a product/database default.
+
 ## Document control
 
 | Field                 | Value                                                                                                                                                                                                                                                                                                                                                     |
