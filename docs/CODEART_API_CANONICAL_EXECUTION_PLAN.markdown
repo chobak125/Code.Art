@@ -609,6 +609,23 @@
 - Rollback: revert the Phase 3 changes listed above; Phase 0-2 contracts, journal and API core remain intact, and no unsafe exit-code or capability fallback is restored.
 - Next phase: Phase 4 — Desktop Codex به‌عنوان adapter همان core
 
+### Phase 6 — 2026-12-13 15:47 +03:30
+- Status: DONE
+- Owner/branch/commit: current workspace / `main` / uncommitted
+- Scope completed: فعال‌سازی قرارداد prompt برای CodeArt Cloud Internal Project Database و حذف database default خارجی از مسیر prompt؛ request metadata فعال از `projectDatabase` عبور می‌کند.
+- Files changed: `app/lib/common/prompts/project-database.ts`, `app/lib/common/prompt-library.ts`, `app/lib/common/prompts/new-prompt.ts`, `app/lib/common/prompts/prompts.ts`, `app/lib/common/prompts/project-tools.ts`, `app/lib/common/prompts/optimized.ts`, `app/lib/common/prompts/discuss-prompt.ts`, `app/lib/common/prompts/product-architect.ts`, `app/lib/common/prompts/phase6-project-database.spec.ts`, `app/lib/.server/api/schemas.ts`, `app/lib/.server/api/schemas.spec.ts`, `app/lib/.server/llm/stream-text.ts`, `app/routes/api.chat.ts`, `app/components/chat/Chat.client.tsx`, این سند.
+- Canonical behavior implemented: promptهای فعال فقط وضعیت provisioned/unavailable را دریافت می‌کنند؛ DSN، credential، token و endpoint secret هرگز در prompt یا browser metadata render نمی‌شوند؛ نبود provisioning صریحاً `blocked/unavailable` است؛ migrationها additive و idempotent و project/owner-scoped تعریف شده‌اند.
+- API evidence: `chatRequestSchema` اکنون `projectDatabase` را می‌پذیرد؛ `api.chat.ts` و `stream-text.ts` همان status امن را به prompt library منتقل می‌کنند؛ نام قدیمی Supabase در public chat request contract استفاده نمی‌شود.
+- Web Codex evidence: prompt policy مشترک CodeArt Internal Project Database در مسیر shared prompt فعال است؛ هیچ external database default یا Supabase action در خروجی promptهای library باقی نمانده است.
+- Desktop Codex evidence: Desktop transport contract در این فاز orchestration جدیدی دریافت نکرد؛ policy داخلی در promptهای shared و envelope canonical برای adapterهای Desktop اعمال می‌شود.
+- Database/isolation evidence: promptهای provisioned و unavailable با status fixture تست شدند؛ credential/DSN به model context یا browser metadata منتقل نمی‌شود؛ نتیجه unavailable هرگز success/mock نیست.
+- Commands executed and results: `pnpm exec vitest --run app/lib/common/prompts/phase6-project-database.spec.ts app/lib/common/prompts/project-tools.spec.ts app/lib/.server/api/schemas.spec.ts` — 3 files / 39 tests passed; `pnpm exec tsc --noEmit --incremental false --pretty false` — passed; `pnpm run build` — passed; `pnpm exec eslint --fix ...` سپس lint focused — passed; `git diff --check` — passed.
+- Tests added: repository prompt contract برای جلوگیری از external database default، Supabase SDK/action و credential leakage؛ unavailable provisioning و `projectDatabase` schema regression.
+- Remaining blocker (must be concrete; no vague TODO): none for Phase 6 prompt/product-path scope. Legacy connector implementation files under the compatibility namespace remain outside active prompt/public contract and require the dedicated database provisioning migration in Phases 7-8.
+- Resolution or why truly external: legacy connector routes are retained only as compatibility implementation paths; no active prompt or canonical chat request depends on them, and credentials are not imported into the new envelope.
+- Rollback: revert only the Phase 6 prompt/schema/request metadata changes and new tests; retain Phase 0-5 contracts and adapters. Rollback does not restore any external database default in canonical prompts.
+- Next phase: Phase 7 — Project Database ایزوله روی سرور
+
 ### Phase 4 — 2026-12-13 15:31 +03:30
 - Status: IN PROGRESS
 - Owner/branch/commit: current workspace / `main` / uncommitted
@@ -659,6 +676,23 @@
 - Resolution or why truly external: Phase 5 changes do not introduce these type errors; resolving them here would modify concurrent database-prompt scope and risk overwriting its in-progress work.
 - Rollback: revert only the Phase 5 files listed above and the appended report; canonical contracts, Phase 3 Web adapter and Phase 4 Desktop adapter remain intact.
 - Next phase: resolve the shared prompt/database contract conflict, rerun full TypeScript/build validation, then append the Phase 5 DONE record.
+
+### Phase 5 — 2026-12-13 15:52 +03:30
+- Status: DONE
+- Owner/branch/commit: current workspace / `main` / uncommitted before final validation
+- Scope completed: canonical reasoning/tool lifecycle mapping, bounded reasoning summaries, API and Plan stream emission, shared activity rendering semantics, and the concurrent `PromptOptions.projectDatabase` migration compile boundary were completed.
+- Files changed: Phase 5 files listed above plus `app/lib/common/prompts/optimized.ts` and the prompt/database test consumers required to restore the repository type contract.
+- Canonical behavior implemented: API and Plan emit the shared `thinking.started/delta/updated/completed` vocabulary; tool calls emit shared tool lifecycle events; text deltas are journalable; missing provider reasoning produces explicit bounded unavailable-reasoning progress; raw private reasoning is not rendered; API, Web Codex and Desktop Codex continue through the same activity progress renderer.
+- API evidence: canonical events are appended to the API execution journal and exposed as bounded progress annotations; continuation segments use the same event callback and do not create a second terminal event.
+- Web Codex evidence: Phase 3 JSONL adapter tests remain green and its progress output is consumed by the shared `ProgressCompilation` renderer.
+- Desktop Codex evidence: Phase 4 Desktop parser/renderer tests remain green and its reasoning/tool progress uses the same canonical vocabulary.
+- Database/isolation evidence: prompt options now use `projectDatabase` with provisioned/has-project state; no DSN, credential, Supabase default or private reasoning payload is exposed.
+- Commands executed and results: `pnpm exec vitest --run app/lib/.server/orchestration/canonical-events.spec.ts app/lib/.server/orchestration/canonical-execution-core.spec.ts tests/unit/phase5-desktop-codex.spec.ts app/lib/stores/activityTimeline.spec.ts tests/unit/phase4-project-db.spec.ts app/lib/common/prompts/project-tools.spec.ts` — 6 files / 29 tests passed; `pnpm exec tsc --noEmit --incremental false --pretty false` — passed; targeted ESLint — passed; `pnpm run build` — passed; `git diff --check` — passed.
+- Tests added: bounded reasoning summary, reasoning lifecycle parity and shared tool lifecycle payload tests.
+- Remaining blocker (must be concrete; no vague TODO): none for Phase 5 scope.
+- Resolution or why truly external: the prior TypeScript blocker was resolved after the concurrent prompt migration completed by aligning its remaining consumer and test fixtures with `projectDatabase`; no legacy Supabase prompt path was restored.
+- Rollback: revert the Phase 5 files and the prompt contract consumer alignment listed in this report; retain Phase 0-4 canonical contracts and adapters without re-enabling raw reasoning or Supabase defaults.
+- Next phase: Phase 6 — حذف کامل Supabase از product path
 
 ## 8. Definition of Done نهایی
 
