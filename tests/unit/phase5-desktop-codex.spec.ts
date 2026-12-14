@@ -94,15 +94,21 @@ describe('Phase 5 CodeArt Desktop Electron & Codex CLI Integration', () => {
 
   it('builds Codex CLI arguments and parses JSONL stream events safely', () => {
     const args = buildCodexExecArgs({ prompt: 'Build a counter', model: 'gpt-5.3-codex', fullAuto: true });
-    expect(args).toEqual([
+
+    // The prompt argument is produced by the shared canonical serializer.
+    expect(args.slice(0, 6)).toEqual([
       'exec',
       '--skip-git-repo-check',
       '--json',
       '--model',
       'gpt-5.3-codex',
       '--approve-for-me',
-      'Build a counter',
     ]);
+    expect(args[6]).toContain('<current_user_request>');
+    expect(args[6]).toContain('Build a counter');
+    expect(args[6]).toContain('ROLE & MODE: CODEART FULLSTACK BUILDER');
+    expect(args[6]).not.toMatch(/\[Model:/);
+    expect(args[6]).not.toMatch(/\[Provider:/);
 
     const discussStdinArgs = buildCodexExecArgs({
       model: 'gpt-5.6-luna',
@@ -123,7 +129,9 @@ describe('Phase 5 CodeArt Desktop Electron & Codex CLI Integration', () => {
     ]);
 
     const autoArgs = buildCodexExecArgs({ prompt: 'Fix test', model: 'codex-auto', fullAuto: false });
-    expect(autoArgs).toEqual(['exec', '--skip-git-repo-check', '--json', 'Fix test']);
+    expect(autoArgs.slice(0, 3)).toEqual(['exec', '--skip-git-repo-check', '--json']);
+    expect(autoArgs[3]).toContain('<current_user_request>');
+    expect(autoArgs[3]).toContain('Fix test');
 
     const windowsWorkspaceArgs = buildCodexExecArgs({
       model: 'gpt-5.6-luna',

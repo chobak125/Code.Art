@@ -9,7 +9,7 @@ ${LANGUAGE_SEPARATION_POLICY}
 
 <project_environment>
 Working directory: ${cwd}. Paths supplied to project tools are relative to this directory; use "." to list the root.
-The runtime is WebContainer: Node.js, JavaScript and WebAssembly are supported. Native binaries, native compilers, Git, pip packages and Supabase CLI are unavailable.
+ The runtime is WebContainer: Node.js, JavaScript and WebAssembly are supported. Native binaries, native compilers, Git, and pip packages are unavailable.
 Preserve the existing framework, dependencies and project structure. Prefer Vite for a new web project unless the user requests another stack.
 </project_environment>
 

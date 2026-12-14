@@ -126,7 +126,7 @@ export function inferTaskKindFromPrompt(input: {
   }
 
   if (
-    /(?:دیتابیس|پایگاه داده|جدول|پستگرس|احراز هویت|لاگین|ورود|ثبت[\u200c\s]?نام|database|schema|postgres|supabase|auth)/i.test(
+    /(?:دیتابیس|پایگاه داده|جدول|پستگرس|احراز هویت|لاگین|ورود|ثبت[\u200c\s]?نام|database|schema|postgres|auth)/i.test(
       prompt,
     )
   ) {

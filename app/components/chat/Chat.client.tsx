@@ -37,6 +37,7 @@ import {
   createAutoHealState,
   evaluateAutoHealAttempt,
 } from '~/lib/orchestrator/auto-heal-controller';
+import { createExecutionRunId } from '~/lib/orchestrator/execution-product-contract';
 import { serializeApprovedPlanToBuildPrompt, type StructuredPlan } from '~/lib/orchestrator/plan-protocol';
 import {
   isActionableBuildRequest,
@@ -60,10 +61,12 @@ import { compileRulesAndSkillsPrompt } from '~/lib/rules-skills/types';
 import {
   finishActivityTimelineTurn,
   saveTimelineForMessage,
+  saveTimelineForMessageOnServer,
   startActivityTimelineTurn,
   upsertActivityEntry,
 } from '~/lib/stores/activityTimeline';
 import { authStore, getApiBaseUrl, getClientHeaders, refreshAuthSession } from '~/lib/stores/auth';
+import { recordCanonicalProgress, resetCanonicalActivity } from '~/lib/stores/canonicalActivity';
 import { chatStore } from '~/lib/stores/chat';
 import { logStore } from '~/lib/stores/logs';
 import { useMCPStore } from '~/lib/stores/mcp';
@@ -224,12 +227,13 @@ export const ChatImpl = memo(
     const [designScheme, setDesignScheme] = useState<DesignScheme>(defaultDesignScheme);
     const actionAlert = useStore(workbenchStore.alert);
     const deployAlert = useStore(workbenchStore.deployAlert);
-    const supabaseAlert = useStore(workbenchStore.supabaseAlert);
+    const projectDatabaseAlert = useStore(workbenchStore.projectDatabaseAlert);
     const projectDb = useStore(projectDbStore);
     const desktop = useStore(desktopStore);
     const auth = useStore(authStore);
     const activeChatId = useStore(chatId);
     const codexAbortRef = useRef<AbortController | null>(null);
+    const codexRunIdRef = useRef<string | null>(null);
 
     useEffect(() => {
       void initializeDesktopBridge();
@@ -458,6 +462,12 @@ export const ChatImpl = memo(
     const requestSettingsRef = useRef(requestSettings);
     requestSettingsRef.current = requestSettings;
 
+    /*
+     * One canonical run id per turn, shared by the server journal, the timeline
+     * persistence and the reconnect/replay flow.
+     */
+    const currentRunIdRef = useRef<string | null>(null);
+
     const [transport] = useState(
       () =>
         new DefaultChatTransport({
@@ -469,8 +479,17 @@ export const ChatImpl = memo(
             const settings = requestSettingsRef.current;
             const workspaceFiles = workbenchStore.files.get();
 
+            /*
+             * One canonical run id per turn so the server journal, the timeline and
+             * the reconnect flow all address the same run.
+             */
+            if (!currentRunIdRef.current) {
+              currentRunIdRef.current = createExecutionRunId('api');
+            }
+
             return {
               ...settings,
+              runId: currentRunIdRef.current,
               files: getChatRequestFiles(workspaceFiles, settings.chatMode === 'build' && settings.agentMode),
               projectContext: buildProjectContextMetadata(workspaceFiles),
               rulesSkills: rulesSkillsStore.get().items,
@@ -503,6 +522,9 @@ export const ChatImpl = memo(
             data as ProgressAnnotation,
           ]);
 
+          // One shared activity pipeline for every transport.
+          recordCanonicalProgress(data as ProgressAnnotation & { label: string });
+
           const labelLower = data.label.toLowerCase();
 
           const kind =
@@ -533,6 +555,7 @@ export const ChatImpl = memo(
       onError: (e) => {
         setFakeLoading(false);
         finishActivityTimelineTurn();
+        resetCanonicalActivity();
         void refreshAuthSession(true);
         handleError(e, 'chat');
       },
@@ -541,7 +564,12 @@ export const ChatImpl = memo(
         finishActivityTimelineTurn();
 
         if (message?.id) {
-          saveTimelineForMessage(message.id);
+          saveTimelineForMessageOnServer({
+            messageId: message.id,
+            runId: currentRunIdRef.current ?? message.id,
+            engine: 'api',
+            workspaceId: getIsolatedWorkspaceId(),
+          });
         }
 
         const userMessages = messagesRef.current.filter((item) => item.role === 'user');
@@ -1123,6 +1151,7 @@ export const ChatImpl = memo(
         setInput('');
         removeSecureCookie(PROMPT_COOKIE_KEY);
         setProgressAnnotations([]);
+        resetCanonicalActivity();
         startActivityTimelineTurn();
         setFakeLoading(true);
         setBuildStage({
@@ -1422,6 +1451,9 @@ export const ChatImpl = memo(
           diffPreview?: string;
           detail?: string;
         }) => {
+          // The same canonical mapper feeds the shared renderer for every engine.
+          recordCanonicalProgress(progress);
+
           // Mirror every step into the Lovable-style Details (Timeline / Changes) store
           upsertActivityEntry({
             id: progress.label,
@@ -1572,6 +1604,9 @@ export const ChatImpl = memo(
               images: options?.visionImages?.map((img) => ({ label: img.label, dataUrl: img.dataUrl })),
               signal: abortController.signal,
               onProgress: pushCodexProgress,
+              onRunId: (runId) => {
+                codexRunIdRef.current = runId;
+              },
               onChunk: (fullText) => {
                 // Record intermediate narration paragraphs cleanly (stable per paragraph index)
                 const paragraphs = fullText
@@ -1681,7 +1716,12 @@ export const ChatImpl = memo(
           } finally {
             codexAbortRef.current = null;
             finishActivityTimelineTurn();
-            saveTimelineForMessage(assistantMsgId);
+            saveTimelineForMessageOnServer({
+              messageId: assistantMsgId,
+              runId: codexRunIdRef.current ?? assistantMsgId,
+              engine: 'web-codex',
+              workspaceId: getIsolatedWorkspaceId(),
+            });
             setFakeLoading(false);
           }
 
@@ -1914,7 +1954,12 @@ export const ChatImpl = memo(
         } finally {
           codexAbortRef.current = null;
           finishActivityTimelineTurn();
-          saveTimelineForMessage(assistantMsgId);
+          saveTimelineForMessageOnServer({
+            messageId: assistantMsgId,
+            runId: codexRunIdRef.current ?? assistantMsgId,
+            engine: hasDesktopAccess ? 'desktop-codex' : 'web-codex',
+            workspaceId: getIsolatedWorkspaceId(),
+          });
           setFakeLoading(false);
           setProgressAnnotations([]);
         }
@@ -2233,8 +2278,8 @@ export const ChatImpl = memo(
         clearAlert={() => workbenchStore.clearAlert()}
         deployAlert={deployAlert}
         _clearDeployAlert={() => workbenchStore.clearDeployAlert()}
-        supabaseAlert={supabaseAlert}
-        clearSupabaseAlert={() => workbenchStore.clearSupabaseAlert()}
+        projectDatabaseAlert={projectDatabaseAlert}
+        clearProjectDatabaseAlert={() => workbenchStore.clearProjectDatabaseAlert()}
         llmErrorAlert={llmErrorAlert}
         clearLlmErrorAlert={clearApiErrorAlert}
         progressAnnotations={progressAnnotations}

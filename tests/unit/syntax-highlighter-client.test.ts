@@ -1,6 +1,6 @@
 /**
  * Syntax Highlighter Client Unit Tests
- * 
+ *
  * Tests the worker client interface and caching behavior
  */
 
@@ -53,10 +53,10 @@ describe('SyntaxHighlighterClient', () => {
   describe('caching', () => {
     it('should cache highlighted results', async () => {
       const code = 'const x = 1;';
-      
+
       // First call
       const result1 = await client.highlight(code, 'javascript');
-      
+
       // Second call should use cache
       const result2 = await client.highlight(code, 'javascript');
 
@@ -65,7 +65,7 @@ describe('SyntaxHighlighterClient', () => {
 
     it('should use different cache keys for different languages', async () => {
       const code = 'const x = 1;';
-      
+
       const jsResult = await client.highlight(code, 'javascript');
       const tsResult = await client.highlight(code, 'typescript');
 
@@ -91,9 +91,9 @@ describe('SyntaxHighlighterClient', () => {
 
     it('should update size after highlighting', async () => {
       const initialStats = client.getCacheStats();
-      
+
       await client.highlight('const x = 1;', 'javascript');
-      
+
       const afterStats = client.getCacheStats();
       expect(afterStats.size).toBeGreaterThan(initialStats.size);
     });
@@ -102,12 +102,12 @@ describe('SyntaxHighlighterClient', () => {
   describe('clearCache', () => {
     it('should clear the cache', async () => {
       await client.highlight('const x = 1;', 'javascript');
-      
+
       const beforeStats = client.getCacheStats();
       expect(beforeStats.size).toBeGreaterThan(0);
-      
+
       client.clearCache();
-      
+
       const afterStats = client.getCacheStats();
       expect(afterStats.size).toBe(0);
     });
@@ -116,9 +116,9 @@ describe('SyntaxHighlighterClient', () => {
   describe('dispose', () => {
     it('should clean up resources', () => {
       const testClient = new SyntaxHighlighterClient();
-      
+
       expect(() => testClient.dispose()).not.toThrow();
-      
+
       // After dispose, should not have active worker
       const stats = testClient.getCacheStats();
       expect(stats.size).toBe(0);
@@ -128,7 +128,7 @@ describe('SyntaxHighlighterClient', () => {
   describe('error handling', () => {
     it('should handle empty code', async () => {
       const result = await client.highlight('', 'javascript');
-      
+
       expect(result).toBeTruthy();
       expect(typeof result).toBe('string');
     });
@@ -136,20 +136,23 @@ describe('SyntaxHighlighterClient', () => {
     it('should handle invalid language gracefully', async () => {
       // @ts-expect-error Testing invalid language
       const result = await client.highlight('code', 'invalid-lang');
-      
+
       // Should return fallback HTML
       expect(result).toContain('<');
     });
 
     it('should timeout long operations', async () => {
-      // This would require mocking the worker to delay response
-      // For now, just verify the method doesn't hang
+      /*
+       * This would require mocking the worker to delay response
+       * For now, just verify the method doesn't hang
+       */
       const code = 'const x = 1;'.repeat(1000);
-      
+
       const startTime = Date.now();
       await client.highlight(code, 'javascript');
+
       const duration = Date.now() - startTime;
-      
+
       // Should complete in reasonable time (< 5 seconds)
       expect(duration).toBeLessThan(5000);
     }, 10000);

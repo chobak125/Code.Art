@@ -374,6 +374,47 @@ export type LegacyExecutionEvent = {
   completion?: ExecutionCompletionReport;
 };
 
+/**
+ * Adapter-facing event envelope. Transports may emit either a legacy event or a
+ * canonical event; the canonical form is normalized verbatim so every engine
+ * publishes the same vocabulary.
+ */
+export type AdapterExecutionEvent = {
+  type: 'chunk' | 'log' | 'error' | 'done' | 'usage' | 'files' | 'progress' | 'ping' | ExecutionEventType;
+  text?: string;
+  exitCode?: number;
+  usage?: Partial<ExecutionUsage>;
+  files?: unknown[];
+  progress?: Record<string, unknown>;
+  completion?: ExecutionCompletionReport;
+  payload?: unknown;
+};
+
+export function isCanonicalEventType(value: unknown): value is ExecutionEventType {
+  return isExecutionEventType(value);
+}
+
+export function normalizeAdapterExecutionEvent(event: AdapterExecutionEvent): {
+  type: ExecutionEventType;
+  payload: unknown;
+  terminal?: ExecutionCompletionReport;
+} {
+  if (
+    event.type !== 'chunk' &&
+    event.type !== 'log' &&
+    event.type !== 'error' &&
+    event.type !== 'done' &&
+    event.type !== 'usage' &&
+    event.type !== 'files' &&
+    event.type !== 'progress' &&
+    event.type !== 'ping'
+  ) {
+    return { type: event.type, payload: event.payload ?? {} };
+  }
+
+  return normalizeLegacyExecutionEvent(event as LegacyExecutionEvent);
+}
+
 export function normalizeLegacyExecutionEvent(event: LegacyExecutionEvent): {
   type: ExecutionEventType;
   payload: unknown;

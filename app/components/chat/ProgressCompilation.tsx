@@ -1,21 +1,31 @@
+import { useStore } from '@nanostores/react';
 import { AnimatePresence, motion } from 'framer-motion';
 import React, { useState } from 'react';
+import { canonicalActivityAnnotations } from '~/lib/stores/canonicalActivity';
 import type { ProgressAnnotation } from '~/types/context';
 import { classNames } from '~/utils/classNames';
 import { cubicEasingFn } from '~/utils/easings';
 
+/**
+ * The single renderer for the reasoning/activity timeline.
+ * It always renders the shared canonical activity store, so API, Web Codex and
+ * Desktop Codex produce byte-identical snapshots.
+ */
 export default function ProgressCompilation({ data }: { data?: ProgressAnnotation[] }) {
   const [progressList, setProgressList] = React.useState<ProgressAnnotation[]>([]);
   const [expanded, setExpanded] = useState(true);
+  const sharedAnnotations = useStore(canonicalActivityAnnotations);
 
   React.useEffect(() => {
-    if (!data || data.length === 0) {
+    const source = sharedAnnotations.length > 0 ? sharedAnnotations : data;
+
+    if (!source || source.length === 0) {
       setProgressList([]);
       return;
     }
 
     const progressMap = new Map<string, ProgressAnnotation>();
-    data.forEach((x) => {
+    source.forEach((x) => {
       const existingProgress = progressMap.get(x.label);
 
       if (existingProgress && existingProgress.status === 'complete' && x.status !== 'complete') {
@@ -28,7 +38,7 @@ export default function ProgressCompilation({ data }: { data?: ProgressAnnotatio
     const newData = Array.from(progressMap.values());
     newData.sort((a, b) => a.order - b.order);
     setProgressList(newData);
-  }, [data]);
+  }, [data, sharedAnnotations]);
 
   if (progressList.length === 0) {
     return <></>;

@@ -6,15 +6,15 @@ export const PLATFORM_CONFIG = {
   supportEmail: 'support@codeart.local',
   features: {
     /**
-     * External cloud services (Supabase Cloud, Netlify, Vercel, Browser Use Cloud)
+     * External cloud services (Netlify, Vercel, Browser Use Cloud)
      * are disabled in v1 in favor of self-hosted server infrastructure.
+     * The CodeArt Internal Project Database is not an external connector.
      */
     externalCloudConnectors: {
       github: true,
       gitlab: true,
       vercel: false,
       netlify: false,
-      supabase: false,
       browserUseCloud: false,
     },
     externalDeployments: {

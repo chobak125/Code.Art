@@ -33,11 +33,8 @@ export const Artifact = memo(({ artifactId }: ArtifactProps) => {
 
   const actions = useStore(
     computed(actionStates, (actions) => {
-      // Filter out Supabase actions except for migrations
-      return Object.values(actions).filter((action) => {
-        // Exclude actions with type 'supabase' or actions that contain 'supabase' in their content
-        return action.type !== 'supabase' && !(action.type === 'shell' && action.content?.includes('supabase'));
-      });
+      // Project database actions are surfaced through the dedicated project database alert.
+      return Object.values(actions).filter((action) => action.type !== 'project-db');
     }),
   );
 

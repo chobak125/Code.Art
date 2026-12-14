@@ -5,7 +5,6 @@ const mocks = vi.hoisted(() => ({
   gitlabConnect: vi.fn(),
   vercelUpdate: vi.fn(),
   netlifyUpdate: vi.fn(),
-  supabaseUpdate: vi.fn(),
   updateSettings: vi.fn(),
   mcp: {
     settings: { mcpConfig: { mcpServers: {} } },
@@ -28,10 +27,6 @@ vi.mock('~/lib/stores/netlify', () => ({
   netlifyConnection: { get: () => ({ token: '' }) },
   updateNetlifyConnection: mocks.netlifyUpdate,
 }));
-vi.mock('~/lib/stores/supabase', () => ({
-  supabaseConnection: { get: () => ({ token: '' }) },
-  updateSupabaseConnection: mocks.supabaseUpdate,
-}));
 vi.mock('~/lib/stores/mcp', () => ({
   useMCPStore: { getState: () => ({ ...mocks.mcp, updateSettings: mocks.updateSettings }) },
 }));
@@ -49,7 +44,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe('connector activation', () => {
   it('rejects missing credentials for every connector', async () => {
-    for (const connector of ['github', 'gitlab', 'vercel', 'netlify', 'supabase', 'browserUseCloud'] as const) {
+    for (const connector of ['github', 'gitlab', 'vercel', 'netlify', 'browserUseCloud'] as const) {
       await expect(activateConnector(connector)).rejects.toThrow();
     }
   });
@@ -64,31 +59,30 @@ describe('connector activation', () => {
     await expect(activateConnector('github', 'invalid-test-token')).rejects.toThrow('Invalid GitHub token');
   });
 
-  it('does not persist invalid deployment or database credentials', async () => {
-    for (const connector of ['vercel', 'netlify', 'supabase'] as const) {
+  it('does not persist invalid deployment credentials', async () => {
+    for (const connector of ['vercel', 'netlify'] as const) {
       await expect(activateConnector(connector, 'invalid-test-token')).rejects.toThrow();
     }
     expect(mocks.vercelUpdate).not.toHaveBeenCalled();
     expect(mocks.netlifyUpdate).not.toHaveBeenCalled();
-    expect(mocks.supabaseUpdate).not.toHaveBeenCalled();
   });
 
   it('blocks external cloud connectors disabled in CodeArt v1', async () => {
-    for (const connector of ['vercel', 'netlify', 'supabase', 'browserUseCloud'] as const) {
+    for (const connector of ['vercel', 'netlify', 'browserUseCloud'] as const) {
       await expect(activateConnector(connector, 'any-token')).rejects.toThrow('disabled in CodeArt v1');
     }
   });
 
-  it('persists deployment and database credentials only after successful validation', async () => {
+  it('persists deployment credentials only after successful validation', async () => {
     const spy = vi.spyOn(platformConfig, 'isConnectorEnabledInPlatform').mockReturnValue(true);
     vi.mocked(fetch).mockImplementation(async () => Response.json({ user: { id: 'validated-user' }, stats: {} }));
 
     try {
-      for (const connector of ['vercel', 'netlify', 'supabase'] as const) {
+      for (const connector of ['vercel', 'netlify'] as const) {
         await activateConnector(connector, 'validated-test-token');
       }
 
-      for (const update of [mocks.vercelUpdate, mocks.netlifyUpdate, mocks.supabaseUpdate]) {
+      for (const update of [mocks.vercelUpdate, mocks.netlifyUpdate]) {
         expect(update).toHaveBeenCalledWith(expect.objectContaining({ token: 'validated-test-token' }));
       }
     } finally {

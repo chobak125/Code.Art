@@ -104,11 +104,16 @@ describe('execution product contract v2', () => {
   it('preserves ordered replay and rejects late events after cancellation', () => {
     let snapshot = createFixture('api');
     snapshot = appendExecutionEvent(snapshot, 'run.started', { status: 'running' });
-    snapshot = appendExecutionEvent(snapshot, 'completion', {
-      outcome: 'cancelled',
-      summary: 'Cancelled by the client.',
-      verified: false,
-    }, { status: 'cancelled' });
+    snapshot = appendExecutionEvent(
+      snapshot,
+      'completion',
+      {
+        outcome: 'cancelled',
+        summary: 'Cancelled by the client.',
+        verified: false,
+      },
+      { status: 'cancelled' },
+    );
 
     const late = appendExecutionEvent(snapshot, 'text.delta', { text: 'late' });
 
@@ -149,9 +154,7 @@ describe('execution product contract v2', () => {
         promptTokens: 10,
         completionTokens: 5,
         totalTokens: 1,
-        auxiliaryCalls: [
-          { purpose: 'summary', promptTokens: 3, completionTokens: 2, totalTokens: 1 },
-        ],
+        auxiliaryCalls: [{ purpose: 'summary', promptTokens: 3, completionTokens: 2, totalTokens: 1 }],
       }),
     ).toEqual({
       promptTokens: 10,

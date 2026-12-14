@@ -9,14 +9,13 @@ import FilePreview from './FilePreview';
 import { PromptMentionPopover } from './PromptMentionPopover';
 import { ScreenshotStateManager } from './ScreenshotStateManager';
 import { SendButton } from './SendButton.client';
-import { SupabaseConnection } from './SupabaseConnection';
 import { TerminalContextAttachments } from './TerminalContextAttachments';
 import { ToolAccessMenu } from './ToolAccessMenu';
 import { ModelSelector } from '~/components/chat/ModelSelector';
 import { SpeechRecognitionButton } from '~/components/chat/SpeechRecognition';
 import { IconButton } from '~/components/ui/IconButton';
 import type { ElementInfo } from '~/components/workbench/Inspector';
-import { isConnectorEnabledInPlatform, PLATFORM_CONFIG } from '~/config/platform';
+import { isConnectorEnabledInPlatform } from '~/config/platform';
 import { desktopStore, webCodexStore } from '~/lib/desktop/codex-client';
 import { AUTO_MODEL_ID } from '~/lib/modules/llm/model-router';
 import { isGitHubConnected } from '~/lib/stores/githubConnection';
@@ -25,7 +24,6 @@ import { useMCPStore, type ConnectorId } from '~/lib/stores/mcp';
 import { netlifyConnection } from '~/lib/stores/netlify';
 import { rulesSkillsStore } from '~/lib/stores/rulesSkills';
 import { LOCAL_PROVIDERS } from '~/lib/stores/settings';
-import { supabaseConnection } from '~/lib/stores/supabase';
 import { terminalContextAttachments } from '~/lib/stores/terminalContext';
 import { vercelConnection } from '~/lib/stores/vercel';
 import type { DesignScheme } from '~/types/design-scheme';
@@ -106,8 +104,6 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
   const desktop = useStore(desktopStore);
   const codexQuota = desktop.isDesktop ? desktop.codexStatus?.quota : webCodex.quota;
 
-  const supabaseConnectionState = useStore(supabaseConnection);
-  const supabaseConnected = !!supabaseConnectionState.isConnected;
   const githubConnected = useStore(isGitHubConnected);
   const gitlabConnected = useStore(isGitLabConnected);
   const vercelConnected = !!useStore(vercelConnection).user;
@@ -136,12 +132,6 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
         available: netlifyConnected,
       },
       {
-        id: 'supabase',
-        name: 'Supabase',
-        icon: <img className="w-4 h-4" height="16" width="16" src="https://cdn.simpleicons.org/supabase" alt="" />,
-        available: supabaseConnected,
-      },
-      {
         id: 'browserUseCloud',
         name: 'Browser Use Cloud',
         icon: <div className="i-ph:browser text-lg" />,
@@ -161,7 +151,6 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
       gitlab: gitlabConnected,
       vercel: vercelConnected,
       netlify: netlifyConnected,
-      supabase: supabaseConnected,
       browserUseCloud: browserUseCloudAvailable,
     };
 
@@ -179,7 +168,6 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
     mcpSettings.connectorEnabled.github,
     mcpSettings.connectorEnabled,
     setConnectorEnabled,
-    supabaseConnected,
   ]);
 
   return (
@@ -421,11 +409,6 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
               )}
             </ClientOnly>
             <ClientOnly>{() => <ToolAccessMenu compact={props.chatStarted} />}</ClientOnly>
-            {PLATFORM_CONFIG.features.externalCloudConnectors.supabase && (
-              <div className="hidden">
-                <SupabaseConnection />
-              </div>
-            )}
             {isDesignDialogOpen !== undefined && (
               <React.Suspense fallback={null}>
                 <ColorSchemeDialog

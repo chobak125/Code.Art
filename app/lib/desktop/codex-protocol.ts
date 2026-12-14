@@ -1,25 +1,15 @@
 import { appendCodexPermissionArgs } from './codex-permission-policy';
+import { getProductArchitectMandate } from '~/lib/common/prompts/product-architect';
+import {
+  cleanMessageMarkerPrefix as cleanSharedMessageMarkerPrefix,
+  formatCanonicalConversationContext,
+  serializeCanonicalRequest as serializeSharedCanonicalRequest,
+  type CanonicalRequestPayload,
+} from '~/lib/orchestrator/canonical-request-contract';
+import { getUnifiedExecutionContractDirective } from '~/lib/orchestrator/execution-contract';
+import { detectIsPersianPrompt } from '~/lib/templates/codeart-shadcn-starter';
 
-export interface CanonicalRequestPayload {
-  version: 1;
-  prompt: string;
-  model?: string;
-  provider?: string;
-  mode?: 'build' | 'discuss';
-  projectId?: string;
-  workspaceId?: string;
-  conversation?: Array<{ role: string; text: string }>;
-  files?: Record<string, unknown>;
-  lockedFiles?: string[];
-  rulesSkills?: unknown[];
-  images?: unknown[];
-  terminalAttachments?: unknown[];
-  capabilities?: Record<string, boolean>;
-}
-
-export function serializeCanonicalRequest(request: CanonicalRequestPayload): string {
-  return request.prompt;
-}
+export type { CanonicalRequestPayload };
 
 export function buildCodexExecArgs(input: {
   prompt?: string;
@@ -61,7 +51,7 @@ export function buildCodexExecArgs(input: {
   if (input.useStdin || !prompt) {
     args.push('-');
   } else {
-    args.push(serializeCanonicalRequest(request ?? { version: 1, prompt }));
+    args.push(serializeSharedCanonicalRequest({ request: request ?? { version: 1, prompt } }));
   }
 
   return args;
@@ -421,20 +411,13 @@ export function parseCodexDeviceAuthOutput(rawOutput: string): {
   };
 }
 
-import { getProductArchitectMandate } from '~/lib/common/prompts/product-architect';
-import { getUnifiedExecutionContractDirective } from '~/lib/orchestrator/execution-contract';
-import { detectIsPersianPrompt } from '~/lib/templates/codeart-shadcn-starter';
-
 export interface CodexConversationTurn {
   role: string;
   text: string;
 }
 
 export function cleanMessageMarkerPrefix(text: string): string {
-  return text
-    .replace(/^\[Model:[^\]]*\]\s*/i, '')
-    .replace(/^\[Provider:[^\]]*\]\s*/i, '')
-    .trim();
+  return cleanSharedMessageMarkerPrefix(text);
 }
 
 /**
@@ -442,47 +425,14 @@ export function cleanMessageMarkerPrefix(text: string): string {
  * Discuss -> Agent/Build mode switches while bounding total prompt size.
  */
 export function formatCodexConversationContext(turns: CodexConversationTurn[], maxChars = 36_000): string {
-  const cleaned = turns
-    .map((t) => ({
-      role: t.role === 'assistant' ? 'Assistant' : t.role === 'user' ? 'User' : '',
-      text: cleanMessageMarkerPrefix(t.text || ''),
-    }))
-    .filter((t) => t.role && t.text && !t.text.startsWith('خطا در اجرای Codex CLI:'));
-
-  if (cleaned.length === 0) {
-    return '';
-  }
-
-  const renderTurn = (t: { role: string; text: string }) => `[${t.role}]:\n${t.text}`;
-  const full = cleaned.map(renderTurn).join('\n\n---\n\n');
-
-  if (full.length <= maxChars) {
-    return full;
-  }
-
-  // Preserve earliest specification turns + most recent turns cleanly within budget
-  const head = renderTurn(cleaned[0]);
-  const tailParts: string[] = [];
-
-  let budget = maxChars - head.length - 120;
-
-  for (let i = cleaned.length - 1; i >= 1; i--) {
-    const rendered = renderTurn(cleaned[i]);
-
-    if (rendered.length > budget && tailParts.length > 0) {
-      break;
-    }
-
-    tailParts.unshift(rendered.slice(0, Math.max(400, budget)));
-    budget -= rendered.length + 12;
-  }
-
-  const omittedCount = Math.max(0, cleaned.length - 1 - tailParts.length);
-  const middleNote = omittedCount > 0 ? `\n\n[... ${omittedCount} پیام میانی خلاصه شدند ...]\n\n` : '\n\n---\n\n';
-
-  return `${head}${middleNote}${tailParts.join('\n\n---\n\n')}`;
+  return formatCanonicalConversationContext(turns, maxChars);
 }
 
+/**
+ * Builds the Codex prompt from the canonical request envelope.
+ * The prompt policy itself lives in the shared serializer, so this function
+ * only supplies the engine-specific context blocks (mandate, execution contract).
+ */
 export function buildCodexOrchestratedPrompt(input: {
   chatMode: 'build' | 'discuss';
   userPrompt: string;
@@ -493,8 +443,7 @@ export function buildCodexOrchestratedPrompt(input: {
   webResearchContext?: string;
   hasCliWebBridge?: boolean;
 }): string {
-  const historyText = input.conversationTurns?.length ? formatCodexConversationContext(input.conversationTurns) : '';
-  const files = input.existingFilePaths ?? [];
+  const existingFiles = input.existingFilePaths ?? [];
   const isPersian = detectIsPersianPrompt(input.userPrompt);
 
   const architectMandate =
@@ -525,7 +474,7 @@ export function buildCodexOrchestratedPrompt(input: {
           '[ROLE & MODE: CODEART ARCHITECT — DISCUSS ONLY]',
           '- Answer thoughtfully and concretely in the user’s language (natural Persian if Persian, English if English).',
           '- Do NOT modify workspace files.',
-          '- INFRASTRUCTURE IDENTITY: Every project runs on **سرور ابری CodeArt (CodeArt Cloud)** which provides an isolated Linux container (Node.js/TypeScript backend) AND built-in **دیتابیس داخلی PostgreSQL سرور ابری CodeArt**. Prefer CodeArt Cloud over external Supabase/Firebase unless the user explicitly asks for another provider.',
+          '- INFRASTRUCTURE IDENTITY: Every project runs on **سرور ابری CodeArt (CodeArt Cloud)** which provides an isolated Linux container (Node.js/TypeScript backend) AND built-in **دیتابیس داخلی PostgreSQL سرور ابری CodeArt**. Prefer CodeArt Cloud over any external database or BaaS provider unless the user explicitly asks for another provider.',
           '- Reference the prior conversation context below seamlessly.',
         ].join('\n')
       : [
@@ -533,21 +482,26 @@ export function buildCodexOrchestratedPrompt(input: {
           '- You have FULL read/write & shell execution access inside this workspace directory (`-C` root). Never modify files outside this workspace.',
           '- ALWAYS prioritize `<current_user_request>` as the primary task to analyze, architect, and implement right now. NEVER waste turns searching git history to "recover" deleted files or asking for a ZIP/snapshot.',
           '- If `<conversation_history>` already specifies features/architecture from earlier turns, execute them IMMEDIATELY without re-asking clarifying questions.',
-          files.length === 0
+          existingFiles.length === 0
             ? '- The workspace currently has 0 project files. Scaffold a complete, production-quality, runnable app tailored to the user’s request.'
-            : `- Existing workspace files (${files.length}): ${files.slice(0, 60).join(', ')}${files.length > 60 ? ' ...' : ''}`,
+            : `- Existing workspace files (${existingFiles.length}): ${existingFiles.slice(0, 60).join(', ')}${existingFiles.length > 60 ? ' ...' : ''}`,
           '- NEVER launch persistent dev/watch servers (`npm run dev`, `vite`, `vite preview`, `--watch`) inside shell calls; only run bounded checks that terminate cleanly.',
           '- NEVER include local host filesystem paths (`D:\\...`, `C:\\...`), `cd "..."` snippets, or `<boltArtifact>`/`<boltAction>` XML tags in your text summary — CodeArt auto-syncs your workspace files and runs the preview automatically.',
         ].join('\n');
 
-  return [
-    modeDirective,
-    executionContract,
-    architectMandate,
-    input.rulesAndSkillsPrompt || '',
-    historyText ? `<conversation_history>\n${historyText}\n</conversation_history>` : '',
-    `<current_user_request>\n${input.userPrompt.trim()}\n</current_user_request>`,
-  ]
-    .filter(Boolean)
-    .join('\n\n');
+  return serializeSharedCanonicalRequest({
+    request: {
+      version: 1,
+      prompt: input.userPrompt,
+      mode: input.chatMode,
+      conversation: input.conversationTurns,
+    },
+    context: {
+      modeDirective,
+      executionContract,
+      architectMandate,
+      rulesAndSkillsPrompt: input.rulesAndSkillsPrompt,
+      existingFilePaths: input.existingFilePaths,
+    },
+  });
 }

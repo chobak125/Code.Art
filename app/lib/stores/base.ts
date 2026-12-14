@@ -2,7 +2,7 @@
  * Base types for service connection stores
  *
  * These interfaces provide a consistent structure across all service integrations
- * (Netlify, Vercel, GitHub, Supabase, etc.) while allowing service-specific extensions.
+ * (Netlify, Vercel, GitHub, etc.) while allowing service-specific extensions.
  */
 
 /**
@@ -33,7 +33,7 @@ export interface ServiceConnectionState<
 /**
  * Extended state for services that support resource/project selection
  *
- * Used by services like Supabase where you select a specific project to work with.
+ * Used by services where you select a specific project to work with.
  *
  * @template TUser - The user/account type
  * @template TStats - The statistics type  

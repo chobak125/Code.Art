@@ -1,3 +1,4 @@
+import { useStore } from '@nanostores/react';
 import type { UIMessage } from 'ai';
 import { forwardRef, Fragment, memo, useCallback, useMemo, type ForwardedRef } from 'react';
 import { useLocation, useNavigate } from 'react-router';
@@ -9,6 +10,7 @@ import { forkChat } from '~/lib/persistence/db';
 import { getMessageText, hasMessageFlag } from '~/lib/persistence/messageMigration';
 import { db, chatId } from '~/lib/persistence/useChatHistory';
 import { EnhancedStreamingMessageParser } from '~/lib/runtime/enhanced-message-parser';
+import { canonicalActivityHasPending } from '~/lib/stores/canonicalActivity';
 import type { ProviderInfo } from '~/types/model';
 import { classNames } from '~/utils/classNames';
 
@@ -41,6 +43,7 @@ const MessagesWithRef = forwardRef<HTMLDivElement, MessagesProps>(
     const { id, isStreaming = false, messages = [], archivedMessages } = props;
     const location = useLocation();
     const navigate = useNavigate();
+    const hasPendingActivity = useStore(canonicalActivityHasPending);
 
     const archivedTranscript = useMemo<DisplayMessage[]>(() => {
       if (!archivedMessages?.length) {
@@ -136,7 +139,11 @@ const MessagesWithRef = forwardRef<HTMLDivElement, MessagesProps>(
               );
             })
           : null}
-        {isModelThinking(messages, isStreaming) && <ThinkingIndicator />}
+        {/*
+         * The indicator is driven by real pending canonical activity events or by an
+         * active model request. Plain network loading never renders as reasoning.
+         */}
+        {(hasPendingActivity || isModelThinking(messages, isStreaming)) && <ThinkingIndicator />}
       </div>
     );
   },

@@ -125,7 +125,7 @@ ${LANGUAGE_SEPARATION_POLICY}
   6. Limit total actions to 4-5 maximum to avoid overwhelming the user
   7. Make button text concise (1-5 words) but message can be more detailed
   8. Ensure each action provides clear next steps for the conversation
-  9. For button text and message, only capitalize the first word and proper nouns (e.g., "Implement this plan", "Use Redux", "Open Supabase docs")
+   9. For button text and message, only capitalize the first word and proper nouns (e.g., "Implement this plan", "Use Redux", "Open database docs")
 </bolt_quick_actions>
 
 <system_constraints>

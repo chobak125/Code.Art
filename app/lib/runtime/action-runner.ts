@@ -7,7 +7,14 @@ import {
   upsertActivityEntry,
 } from '~/lib/stores/activityTimeline';
 import { markWorkspaceUsed } from '~/lib/webcontainer/workspace-usage';
-import type { ActionAlert, BoltAction, DeployAlert, FileHistory, SupabaseAction, SupabaseAlert } from '~/types/actions';
+import type {
+  ActionAlert,
+  BoltAction,
+  DeployAlert,
+  FileHistory,
+  ProjectDatabaseAction,
+  ProjectDatabaseAlert,
+} from '~/types/actions';
 import { createScopedLogger } from '~/utils/logger';
 import { path as nodePath } from '~/utils/path';
 import type { BoltShell } from '~/utils/shell';
@@ -102,7 +109,7 @@ export class ActionRunner {
   runnerId = atom<string>(`${Date.now()}`);
   actions: ActionsMap = map({});
   onAlert?: (alert: ActionAlert) => void;
-  onSupabaseAlert?: (alert: SupabaseAlert) => void;
+  onProjectDatabaseAlert?: (alert: ProjectDatabaseAlert) => void;
   onDeployAlert?: (alert: DeployAlert) => void;
   buildOutput?: { path: string; exitCode: number; output: string };
 
@@ -110,13 +117,13 @@ export class ActionRunner {
     webcontainerPromise: Promise<WebContainer>,
     getShellTerminal: () => BoltShell,
     onAlert?: (alert: ActionAlert) => void,
-    onSupabaseAlert?: (alert: SupabaseAlert) => void,
+    onProjectDatabaseAlert?: (alert: ProjectDatabaseAlert) => void,
     onDeployAlert?: (alert: DeployAlert) => void,
   ) {
     this.#webcontainer = webcontainerPromise;
     this.#shellTerminal = getShellTerminal;
     this.onAlert = onAlert;
-    this.onSupabaseAlert = onSupabaseAlert;
+    this.onProjectDatabaseAlert = onProjectDatabaseAlert;
     this.onDeployAlert = onDeployAlert;
   }
 
@@ -212,14 +219,14 @@ export class ActionRunner {
           await this.#runFileAction(action);
           break;
         }
-        case 'supabase': {
+        case 'project-db': {
           try {
-            await this.handleSupabaseAction(action as SupabaseAction);
+            await this.handleProjectDatabaseAction(action as ProjectDatabaseAction);
           } catch (error: any) {
             // Update action status
             this.#updateAction(actionId, {
               status: 'failed',
-              error: error instanceof Error ? error.message : 'Supabase action failed',
+              error: error instanceof Error ? error.message : 'Project database action failed',
             });
 
             // Return early without re-throwing
@@ -609,9 +616,9 @@ export class ActionRunner {
 
     return buildResult;
   }
-  async handleSupabaseAction(action: SupabaseAction) {
+  async handleProjectDatabaseAction(action: ProjectDatabaseAction) {
     const { operation, content, filePath } = action;
-    logger.debug('[Supabase Action]:', { operation, filePath, content });
+    logger.debug('[Project Database Action]:', { operation, filePath, content });
 
     switch (operation) {
       case 'migration':
@@ -619,29 +626,29 @@ export class ActionRunner {
           throw new Error('Migration requires a filePath');
         }
 
-        this.onSupabaseAlert?.({
+        this.onProjectDatabaseAlert?.({
           type: 'info',
           title: 'مهاجرت دیتابیس داخلی (Migration)',
           description: `ایجاد فایل SQL: ${filePath}`,
           content,
-          source: 'supabase',
+          source: 'project-db',
         });
 
         await this.#runFileAction({
           type: 'file',
           filePath,
           content,
-          changeSource: 'supabase',
+          changeSource: 'external',
         } as any);
         return { success: true };
 
       case 'query': {
-        this.onSupabaseAlert?.({
+        this.onProjectDatabaseAlert?.({
           type: 'info',
           title: 'اجرای کوئری دیتابیس داخلی',
           description: 'اجرای دستور SQL روی دیتابیس اختصاصی پروژه',
           content,
-          source: 'supabase',
+          source: 'project-db',
         });
 
         return { pending: true };

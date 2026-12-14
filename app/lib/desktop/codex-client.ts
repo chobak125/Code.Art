@@ -3,6 +3,7 @@ import { atom } from 'nanostores';
 import type { CanonicalRequestPayload } from './codex-protocol';
 import { API_KEYS_UPDATED_EVENT } from '~/lib/api/apiKeys';
 import { setSecureCookie } from '~/lib/api/secure-cookies';
+import { canonicalEventToProgressInfo } from '~/lib/common/canonical-activity';
 import type { ModelInfo } from '~/lib/modules/llm/types';
 import {
   createExecutionRunId,
@@ -883,8 +884,9 @@ export async function executeWebCodexPromptStreaming(input: {
   onChunk: (fullText: string) => void;
   onProgress?: (progress: CodexProgressInfo) => void;
   onUsage?: (usage: CodexUsagePayload) => void;
+  onRunId?: (runId: string) => void;
   signal?: AbortSignal;
-}): Promise<{ text: string; exitCode: number; usage?: CodexUsagePayload; syncedCount?: number }> {
+}): Promise<{ text: string; exitCode: number; usage?: CodexUsagePayload; syncedCount?: number; runId?: string }> {
   const workbenchStore = await getWorkbenchStore();
   workbenchStore.writeToBoltTerminal('\r\n[Codex CLI] در حال پردازش با اکانت ChatGPT شما...\r\n');
 
@@ -915,6 +917,7 @@ export async function executeWebCodexPromptStreaming(input: {
   let response: Response;
 
   const runId = createExecutionRunId('web-codex');
+  input.onRunId?.(runId);
 
   try {
     response = await fetch('/api/codex/chat', {
@@ -982,6 +985,13 @@ export async function executeWebCodexPromptStreaming(input: {
     } else if (event.type === 'completion') {
       sawDone = true;
       exitCode = payload.outcome === 'complete' ? 0 : payload.outcome === 'cancelled' ? 130 : 1;
+    } else {
+      // Canonical reasoning/tool lifecycle uses the same vocabulary as the API path.
+      const activity = canonicalEventToProgressInfo(event);
+
+      if (activity) {
+        input.onProgress?.(activity);
+      }
     }
   };
 
@@ -1108,5 +1118,6 @@ export async function executeWebCodexPromptStreaming(input: {
     exitCode,
     usage: lastUsage,
     syncedCount,
+    runId,
   };
 }

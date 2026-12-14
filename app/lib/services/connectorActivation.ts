@@ -3,25 +3,17 @@ import { githubConnectionStore } from '~/lib/stores/githubConnection';
 import { gitlabConnection, gitlabConnectionStore } from '~/lib/stores/gitlabConnection';
 import { useMCPStore } from '~/lib/stores/mcp';
 import { netlifyConnection, updateNetlifyConnection } from '~/lib/stores/netlify';
-import { supabaseConnection, updateSupabaseConnection } from '~/lib/stores/supabase';
 import { updateVercelConnection, vercelConnection } from '~/lib/stores/vercel';
 import type { NetlifyUser } from '~/types/netlify';
-import type { SupabaseStats, SupabaseUser } from '~/types/supabase';
 import type { VercelUser, VercelUserResponse } from '~/types/vercel';
 
-export type ConnectorActivationId = 'github' | 'gitlab' | 'vercel' | 'netlify' | 'supabase' | 'browserUseCloud';
+export type ConnectorActivationId = 'github' | 'gitlab' | 'vercel' | 'netlify' | 'browserUseCloud';
 
 // Browser Use Cloud MCP server configuration
 const BROWSER_USE_SERVER = 'browser-use-cloud';
 const BROWSER_USE_URL = 'https://api.browser-use.com/v3/mcp';
 const BROWSER_USE_KEY_HEADER = 'X-Browser-Use-API-Key';
 const BROWSER_USE_KEY_PREFIX = 'bu_';
-
-interface SupabaseConnectionResponse {
-  error?: string;
-  user?: SupabaseUser;
-  stats?: SupabaseStats;
-}
 
 async function ensureServerCredential(endpoint: string) {
   const response = await fetch(endpoint);
@@ -123,32 +115,6 @@ export async function activateConnector(connector: ConnectorActivationId, entere
 
       const user = (await response.json()) as NetlifyUser;
       updateNetlifyConnection({ user, token });
-
-      return;
-    }
-
-    case 'supabase': {
-      const token = apiKey || supabaseConnection.get().token || import.meta.env?.VITE_SUPABASE_ACCESS_TOKEN;
-
-      if (!token) {
-        await ensureServerCredential('/api/supabase-user');
-
-        return;
-      }
-
-      const response = await fetch('/api/supabase', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token }),
-      });
-
-      const data = (await response.json()) as SupabaseConnectionResponse;
-
-      if (!response.ok) {
-        throw new Error(data.error || 'Supabase rejected this token. Check it and try again.');
-      }
-
-      updateSupabaseConnection({ user: data.user, stats: data.stats, token });
 
       return;
     }

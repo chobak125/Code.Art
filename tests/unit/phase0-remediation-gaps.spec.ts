@@ -38,7 +38,9 @@ describe('Phase 0 remediation gap characterization', () => {
   it('VER-01: browser verification no longer defaults unavailable audits to success', async () => {
     const source = await readFile(repositoryPath('app/lib/orchestrator/unified-build-pipeline.ts'), 'utf8');
 
-    expect(source).toContain("let browserState: BrowserVerificationState = previewRequired ? 'unavailable' : 'not-required';");
+    expect(source).toContain(
+      "let browserState: BrowserVerificationState = previewRequired ? 'unavailable' : 'not-required';",
+    );
     expect(source).toContain("const browserPassed = browserState === 'passed';");
     expect(source).toContain('browserVerificationAllowsCompletion(browserState, previewRequired)');
     expect(source).not.toContain('let browserPassed = true;');

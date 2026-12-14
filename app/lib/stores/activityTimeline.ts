@@ -129,6 +129,35 @@ export function openTimelineForMessage(messageId: string): boolean {
   return true;
 }
 
+/**
+ * Saves the current timeline locally and mirrors it to the owner-scoped server
+ * journal so it survives a refresh, a login on another device, or a reconnect.
+ */
+export function saveTimelineForMessageOnServer(input: {
+  messageId: string;
+  runId: string;
+  engine: string;
+  workspaceId: string;
+}): void {
+  saveTimelineForMessage(input.messageId);
+
+  const cur = activityTimelineStore.get();
+
+  if (cur.entries.length === 0) {
+    return;
+  }
+
+  void import('./activityTimelinePersistence').then(({ persistTimelineOnServer }) =>
+    persistTimelineOnServer({
+      runId: input.runId,
+      messageId: input.messageId,
+      engine: input.engine,
+      workspaceId: input.workspaceId,
+      entries: cur.entries,
+    }),
+  );
+}
+
 function loadInitialTimelineState(): ActivityTimelineState {
   if (typeof window === 'undefined') {
     return { turnStartedAt: null, turnFinishedAt: null, entries: [] };

@@ -7,7 +7,7 @@ import { activeProjectId } from '~/lib/stores/project';
 const MCP_SETTINGS_KEY = 'mcp_settings';
 const isBrowser = typeof window !== 'undefined';
 
-export type ConnectorId = 'github' | 'gitlab' | 'vercel' | 'netlify' | 'supabase' | 'browserUseCloud';
+export type ConnectorId = 'github' | 'gitlab' | 'vercel' | 'netlify' | 'browserUseCloud';
 
 type MCPSettings = {
   mcpConfig: MCPConfig;
@@ -27,7 +27,6 @@ const defaultSettings = {
     gitlab: false,
     vercel: false,
     netlify: false,
-    supabase: false,
     browserUseCloud: false,
   },
   mcpConfig: {

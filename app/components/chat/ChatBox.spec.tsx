@@ -8,7 +8,6 @@ vi.mock('remix-utils/client-only', () => ({ ClientOnly: () => null }));
 vi.mock('./AttachmentMenu', () => ({ AttachmentMenu: () => null }));
 vi.mock('./TerminalContextAttachments', () => ({ TerminalContextAttachments: () => null }));
 vi.mock('./ToolAccessMenu', () => ({ ToolAccessMenu: () => null }));
-vi.mock('./SupabaseConnection', () => ({ SupabaseConnection: () => null }));
 vi.mock('~/lib/stores/workbench', () => ({ workbenchStore: {} }));
 
 const noop = () => undefined;

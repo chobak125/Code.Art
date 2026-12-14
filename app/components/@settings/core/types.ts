@@ -16,7 +16,7 @@ export type TabType =
   | 'gitlab'
   | 'netlify'
   | 'vercel'
-  | 'supabase'
+  | 'project-db'
   | 'event-logs'
   | 'mcp'
   | 'plugins';
@@ -81,7 +81,7 @@ export const TAB_LABELS: Record<TabType, string> = {
   gitlab: 'گیت‌لب (GitLab)',
   netlify: 'نِتلیفای (Netlify)',
   vercel: 'وِرسل (Vercel)',
-  supabase: 'سوپابیس / دیتابیس',
+  'project-db': 'دیتابیس داخلی',
   'event-logs': 'گزارش رویدادها',
   mcp: 'سرورهای MCP',
   plugins: 'افزونه‌ها',

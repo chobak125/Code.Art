@@ -1,6 +1,6 @@
 /**
  * Frame Rate Monitor Unit Tests
- * 
+ *
  * Tests frame rate monitoring functionality and statistics calculation
  */
 
@@ -38,7 +38,7 @@ describe('FrameRateMonitor', () => {
     it('should start monitoring', () => {
       const monitor = new FrameRateMonitor();
       monitor.start();
-      
+
       // Should not throw
       expect(() => monitor.stop()).not.toThrow();
     });
@@ -47,7 +47,7 @@ describe('FrameRateMonitor', () => {
       const monitor = new FrameRateMonitor();
       monitor.start();
       monitor.start(); // Second start should be ignored
-      
+
       monitor.stop();
     });
 
@@ -55,7 +55,7 @@ describe('FrameRateMonitor', () => {
       const monitor = new FrameRateMonitor();
       monitor.start();
       monitor.stop();
-      
+
       // Stopping again should not throw
       expect(() => monitor.stop()).not.toThrow();
     });
@@ -94,15 +94,15 @@ describe('FrameRateMonitor', () => {
   describe('reset', () => {
     it('should reset all statistics', () => {
       const monitor = new FrameRateMonitor();
-      
+
       // Start and simulate some frames
       monitor.start();
       vi.advanceTimersByTime(100);
       monitor.stop();
-      
+
       // Reset
       monitor.reset();
-      
+
       const stats = monitor.getStats();
       expect(stats.currentFps).toBe(0);
     });
@@ -112,16 +112,18 @@ describe('FrameRateMonitor', () => {
     it('should call callback with fps and dropped frames', () => {
       const callback = vi.fn();
       const monitor = new FrameRateMonitor(60, callback);
-      
+
       monitor.start();
-      
+
       // Advance time to trigger callback
       vi.advanceTimersByTime(1000);
-      
+
       monitor.stop();
-      
-      // Callback should have been called
-      // Note: Actual behavior depends on requestAnimationFrame mock
+
+      /*
+       * Callback should have been called
+       * Note: Actual behavior depends on requestAnimationFrame mock
+       */
     });
   });
 });

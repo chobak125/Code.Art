@@ -3,18 +3,19 @@ import { createHash } from 'node:crypto';
 import { promises as fs, realpathSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { serializeCanonicalRequest, type CanonicalRequestPayload } from '../../../shared/canonical-request';
 import { appendCodexPermissionArgs } from '../../../shared/codex-permission-policy';
 import {
   appendExecutionEvent,
   createExecutionRun,
   isTerminalExecutionStatus,
-  normalizeLegacyExecutionEvent,
+  normalizeAdapterExecutionEvent,
   replayExecutionEvents,
   terminalStatusForReport,
+  type AdapterExecutionEvent,
   type ExecutionEvent,
   type ExecutionCompletionReport,
   type ExecutionRunSnapshot,
-  type LegacyExecutionEvent,
 } from '../../../shared/execution-product-contract';
 import {
   createWorkspaceManifest,
@@ -23,6 +24,8 @@ import {
   type WorkspaceContinuationSnapshot,
   type WorkspaceFileRevision,
 } from '../../../shared/workspace-continuation-contract';
+
+export type { CanonicalRequestPayload };
 
 export interface CodexQuotaWindowInfo {
   usedPercent: number;
@@ -547,22 +550,7 @@ export function buildCodexExecArgs(input: {
   workspaceDir?: string;
   bypassSandbox?: boolean;
   imagePaths?: string[];
-  canonicalRequest?: {
-    version: 1;
-    prompt: string;
-    model?: string;
-    provider?: string;
-    mode?: 'build' | 'discuss';
-    projectId?: string;
-    workspaceId?: string;
-    conversation?: Array<{ role: string; text: string }>;
-    files?: Record<string, unknown>;
-    lockedFiles?: string[];
-    rulesSkills?: unknown[];
-    images?: unknown[];
-    terminalAttachments?: unknown[];
-    capabilities?: Record<string, boolean>;
-  };
+  canonicalRequest?: CanonicalRequestPayload;
 }): string[] {
   const args = ['exec', '--skip-git-repo-check', '--json'];
   const request = input.canonicalRequest;
@@ -593,7 +581,7 @@ export function buildCodexExecArgs(input: {
   if (input.useStdin || !prompt) {
     args.push('-');
   } else {
-    args.push(prompt);
+    args.push(serializeCanonicalRequest({ request: request ?? { version: 1, prompt } }));
   }
 
   return args;
@@ -785,22 +773,7 @@ export function spawnCodexExec(input: {
   requestId: string;
   workspaceDir: string;
   prompt: string;
-  canonicalRequest?: {
-    version: 1;
-    prompt: string;
-    model?: string;
-    provider?: string;
-    mode?: 'build' | 'discuss';
-    projectId?: string;
-    workspaceId?: string;
-    conversation?: Array<{ role: string; text: string }>;
-    files?: Record<string, unknown>;
-    lockedFiles?: string[];
-    rulesSkills?: unknown[];
-    images?: unknown[];
-    terminalAttachments?: unknown[];
-    capabilities?: Record<string, boolean>;
-  };
+  canonicalRequest?: CanonicalRequestPayload;
   model?: string;
   fullAuto?: boolean;
   chatMode?: 'build' | 'discuss';
@@ -808,12 +781,13 @@ export function spawnCodexExec(input: {
   journalDir: string;
   onEvent: (event: {
     requestId: string;
-    type: 'chunk' | 'log' | 'error' | 'done' | 'progress' | 'usage' | 'files' | 'ping';
+    type: AdapterExecutionEvent['type'];
     text?: string;
     exitCode?: number;
     usage?: Record<string, unknown>;
     files?: unknown[];
     progress?: Record<string, unknown>;
+    payload?: unknown;
     completion?: ExecutionCompletionReport;
     runId?: string;
     event?: ExecutionEvent;
@@ -847,7 +821,12 @@ export function spawnCodexExec(input: {
   });
 
   if (child.stdin) {
-    child.stdin.write(input.prompt, 'utf8');
+    // Desktop consumes the same canonical serializer as the other transports.
+    const canonicalPrompt = serializeCanonicalRequest({
+      request: input.canonicalRequest ?? { version: 1, prompt: input.prompt },
+    });
+
+    child.stdin.write(canonicalPrompt, 'utf8');
     child.stdin.end();
   }
 
@@ -864,8 +843,8 @@ export function spawnCodexExec(input: {
   desktopRunSnapshots.set(input.requestId, snapshot);
   void persistDesktopRun(input.journalDir, snapshot);
 
-  const emit = (legacy: LegacyExecutionEvent & { requestId?: string }) => {
-    const normalized = normalizeLegacyExecutionEvent(legacy);
+  const emit = (legacy: AdapterExecutionEvent & { requestId?: string }) => {
+    const normalized = normalizeAdapterExecutionEvent(legacy);
 
     const next = appendExecutionEvent(
       snapshot,
@@ -966,27 +945,47 @@ export function spawnCodexExec(input: {
             emit({ type: 'log', text: `${completionSignal.name} evidence recorded` });
           }
 
-          if (rawType === 'item.started' || rawType === 'item.completed') {
-            if (itemType === 'file_change') {
+          if (rawType === 'item.started' || rawType === 'item.updated' || rawType === 'item.completed') {
+            const itemId = String(rawItem.id || 'item');
+
+            if (itemType === 'reasoning') {
+              const rawText = String(rawItem.text || rawItem.summary || '')
+                .replace(/\s+/g, ' ')
+                .trim();
+
+              const summary = rawText.length > 240 ? `${rawText.slice(0, 239)}…` : rawText;
+
+              emit({
+                requestId: input.requestId,
+                type: isDone
+                  ? 'thinking.completed'
+                  : rawType === 'item.updated'
+                    ? 'thinking.updated'
+                    : 'thinking.started',
+                payload: { id: `codex-${itemId}`, summary, state: isDone ? 'complete' : 'in-progress' },
+              });
+            } else if (itemType === 'file_change') {
               sawFileChange = true;
               emit({
                 requestId: input.requestId,
-                type: 'progress',
-                progress: {
-                  label: `codex-file-${String(rawItem.id || 'item')}`,
-                  status: isDone ? 'complete' : 'in-progress',
-                  message: isDone ? 'تغییرات فایل در پروژه محلی اعمال شد' : 'در حال ویرایش فایل در پروژه محلی...',
+                type: isDone ? 'tool.completed' : 'tool.started',
+                payload: {
+                  toolCallId: `codex-file-${itemId}`,
+                  toolName: 'file_change',
+                  state: isDone ? 'complete' : 'in-progress',
+                  summary: isDone ? 'تغییرات فایل در پروژه محلی اعمال شد' : 'در حال ویرایش فایل در پروژه محلی...',
                 },
               });
             } else if (itemType === 'command_execution') {
               const cmd = String(rawItem.command || '').slice(0, 45);
               emit({
                 requestId: input.requestId,
-                type: 'progress',
-                progress: {
-                  label: `codex-cmd-${String(rawItem.id || 'item')}`,
-                  status: isDone ? 'complete' : 'in-progress',
-                  message: isDone ? `اجرای دستور تکمیل شد: ${cmd}` : `در حال اجرای دستور: ${cmd}`,
+                type: isDone ? 'tool.completed' : 'tool.started',
+                payload: {
+                  toolCallId: `codex-cmd-${itemId}`,
+                  toolName: 'command_execution',
+                  state: isDone ? 'complete' : 'in-progress',
+                  summary: isDone ? `اجرای دستور تکمیل شد: ${cmd}` : `در حال اجرای دستور: ${cmd}`,
                 },
               });
             }

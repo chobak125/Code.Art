@@ -1,4 +1,11 @@
-import type { ActionType, BoltAction, BoltActionData, FileAction, ShellAction, SupabaseAction } from '~/types/actions';
+import type {
+  ActionType,
+  BoltAction,
+  BoltActionData,
+  FileAction,
+  ProjectDatabaseAction,
+  ShellAction,
+} from '~/types/actions';
 import type { BoltArtifactData } from '~/types/artifact';
 import { createScopedLogger } from '~/utils/logger';
 import { unreachable } from '~/utils/unreachable';
@@ -319,15 +326,15 @@ export class StreamingMessageParser {
       content: '',
     };
 
-    if (actionType === 'supabase') {
+    if (actionType === 'project-db') {
       const operation = extractAttribute(actionTag, 'operation');
 
       if (!operation || !['migration', 'query'].includes(operation)) {
-        logger.warn(`Invalid or missing operation for Supabase action: ${operation}`);
-        throw new Error(`Invalid Supabase operation: ${operation}`);
+        logger.warn(`Invalid or missing operation for project database action: ${operation}`);
+        throw new Error(`Invalid project database operation: ${operation}`);
       }
 
-      (actionAttributes as SupabaseAction).operation = operation as 'migration' | 'query';
+      (actionAttributes as ProjectDatabaseAction).operation = operation as 'migration' | 'query';
 
       if (operation === 'migration') {
         const filePath = extractAttribute(actionTag, 'filePath');
@@ -337,7 +344,7 @@ export class StreamingMessageParser {
           throw new Error('Migration requires a filePath');
         }
 
-        (actionAttributes as SupabaseAction).filePath = filePath;
+        (actionAttributes as ProjectDatabaseAction).filePath = filePath;
       }
     } else if (actionType === 'file') {
       const filePath = extractAttribute(actionTag, 'filePath') as string;

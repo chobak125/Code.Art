@@ -8,7 +8,7 @@ import { description } from '~/lib/persistence';
 import { ActionRunner } from '~/lib/runtime/action-runner';
 import type { ActionCallbackData, ArtifactCallbackData } from '~/lib/runtime/message-parser';
 import { webcontainer, webcontainerContext } from '~/lib/webcontainer';
-import type { ActionAlert, BoltAction, DeployAlert, SupabaseAlert } from '~/types/actions';
+import type { ActionAlert, BoltAction, DeployAlert, ProjectDatabaseAlert } from '~/types/actions';
 import type { ITerminal } from '~/types/terminal';
 import { extractRelativePath } from '~/utils/diff';
 import { createScopedLogger } from '~/utils/logger';
@@ -55,8 +55,8 @@ export class WorkbenchStore {
   unsavedFiles: WritableAtom<Set<string>> = import.meta.hot?.data?.unsavedFiles ?? atom(new Set<string>());
   actionAlert: WritableAtom<ActionAlert | undefined> =
     import.meta.hot?.data?.actionAlert ?? atom<ActionAlert | undefined>(undefined);
-  supabaseAlert: WritableAtom<SupabaseAlert | undefined> =
-    import.meta.hot?.data?.supabaseAlert ?? atom<SupabaseAlert | undefined>(undefined);
+  projectDatabaseAlert: WritableAtom<ProjectDatabaseAlert | undefined> =
+    import.meta.hot?.data?.projectDatabaseAlert ?? atom<ProjectDatabaseAlert | undefined>(undefined);
   deployAlert: WritableAtom<DeployAlert | undefined> =
     import.meta.hot?.data?.deployAlert ?? atom<DeployAlert | undefined>(undefined);
   modifiedFiles = new Set<string>();
@@ -78,7 +78,7 @@ export class WorkbenchStore {
       import.meta.hot.data.currentView = this.currentView;
       import.meta.hot.data.userSelectedView = this.userSelectedView;
       import.meta.hot.data.actionAlert = this.actionAlert;
-      import.meta.hot.data.supabaseAlert = this.supabaseAlert;
+      import.meta.hot.data.projectDatabaseAlert = this.projectDatabaseAlert;
       import.meta.hot.data.deployAlert = this.deployAlert;
 
       // Ensure binary files are properly preserved across hot reloads
@@ -199,12 +199,12 @@ export class WorkbenchStore {
     this.actionAlert.set(undefined);
   }
 
-  get SupabaseAlert() {
-    return this.supabaseAlert;
+  get ProjectDatabaseAlert() {
+    return this.projectDatabaseAlert;
   }
 
-  clearSupabaseAlert() {
-    this.supabaseAlert.set(undefined);
+  clearProjectDatabaseAlert() {
+    this.projectDatabaseAlert.set(undefined);
   }
 
   get DeployAlert() {
@@ -270,7 +270,7 @@ export class WorkbenchStore {
     this.setSelectedFile(undefined);
     this.#editorStore.setDocuments({});
     this.clearAlert();
-    this.clearSupabaseAlert();
+    this.clearProjectDatabaseAlert();
     this.clearDeployAlert();
     this.#reloadedMessages.clear();
 
@@ -709,7 +709,7 @@ export class WorkbenchStore {
             return;
           }
 
-          this.supabaseAlert.set(alert);
+          this.projectDatabaseAlert.set(alert);
         },
         (alert) => {
           if (this.#reloadedMessages.has(messageId)) {

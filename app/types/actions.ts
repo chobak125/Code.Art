@@ -1,6 +1,6 @@
 import type { Change } from 'diff';
 
-export type ActionType = 'file' | 'shell' | 'supabase';
+export type ActionType = 'file' | 'shell' | 'project-db';
 
 export interface BaseAction {
   content: string;
@@ -23,14 +23,14 @@ export interface BuildAction extends BaseAction {
   type: 'build';
 }
 
-export interface SupabaseAction extends BaseAction {
-  type: 'supabase';
+export interface ProjectDatabaseAction extends BaseAction {
+  type: 'project-db';
   operation: 'migration' | 'query';
   filePath?: string;
   projectId?: string;
 }
 
-export type BoltAction = FileAction | ShellAction | StartAction | BuildAction | SupabaseAction;
+export type BoltAction = FileAction | ShellAction | StartAction | BuildAction | ProjectDatabaseAction;
 
 export type BoltActionData = BoltAction | BaseAction;
 
@@ -42,12 +42,12 @@ export interface ActionAlert {
   source?: 'terminal' | 'preview'; // Add source to differentiate between terminal and preview errors
 }
 
-export interface SupabaseAlert {
+export interface ProjectDatabaseAlert {
   type: string;
   title: string;
   description: string;
   content: string;
-  source?: 'supabase';
+  source?: 'project-db';
 }
 
 export interface DeployAlert {

@@ -59,6 +59,7 @@ describe('homepage starter project import', () => {
     render(<StarterTemplateImport />);
     await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith('/chat/react-starter', { replace: true }));
     expect(mocks.getTemplates).toHaveBeenCalledWith('Vite React', 'قالب React', expect.any(AbortSignal));
+
     const [database, title, messages] = mocks.createChatFromMessages.mock.calls[0];
     expect(database).toBe(mocks.db);
     expect(title).toBe('قالب React');
@@ -110,6 +111,7 @@ describe('homepage starter project import', () => {
           resolveTemplate = resolve;
         }),
     );
+
     const { unmount } = render(<StarterTemplateImport />);
     unmount();
     await act(async () => {

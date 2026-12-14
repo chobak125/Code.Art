@@ -40,8 +40,8 @@ export const REQUEST_LIMITS = {
    * crafted request from asking for thousands.
    */
   MAX_LLM_STEPS: 50,
-  MAX_SUPABASE_URL_CHARS: 2048,
-  MAX_ANON_KEY_CHARS: 512,
+  MAX_PROJECT_DATABASE_URL_CHARS: 2048,
+  MAX_PROJECT_DATABASE_KEY_CHARS: 512,
 } as const;
 
 /**
@@ -156,7 +156,7 @@ const canonicalRequestSchema = z.looseObject({
  * Body of POST /api/chat.
  *
  * Matches what Chat.client.tsx sends (see the `bodyRef` there): messages plus
- * files, promptId, contextOptimization, chatMode, designScheme, supabase and
+ * files, promptId, contextOptimization, chatMode, designScheme, projectDatabase and
  * maxLLMSteps.
  *
  * The client still includes `apiKeys` in that body, but the server reads
@@ -186,7 +186,6 @@ export const chatRequestSchema = z
         gitlab: z.boolean().optional(),
         vercel: z.boolean().optional(),
         netlify: z.boolean().optional(),
-        supabase: z.boolean().optional(),
         browserUseCloud: z.boolean().optional(),
       })
       .optional(),

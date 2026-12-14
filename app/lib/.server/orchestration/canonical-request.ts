@@ -1,18 +1,14 @@
 import type { UIMessage } from 'ai';
 import { DEFAULT_PROVIDER_NAME } from '~/lib/modules/llm/provider-metadata';
+import {
+  CANONICAL_REQUEST_VERSION,
+  type CanonicalRequestCapabilities,
+  type CanonicalRequestMode,
+} from '~/lib/orchestrator/canonical-request-contract';
 import { DEFAULT_MODEL } from '~/utils/constants';
 
-export const CANONICAL_REQUEST_VERSION = 1 as const;
-
-export type CanonicalRequestMode = 'build' | 'discuss';
-
-export interface CanonicalRequestCapabilities {
-  webSearch?: boolean;
-  browserUseCloud?: boolean;
-  terminal?: boolean;
-  images?: boolean;
-  database?: boolean;
-}
+export { CANONICAL_REQUEST_VERSION };
+export type { CanonicalRequestCapabilities, CanonicalRequestMode };
 
 export interface CanonicalRequest {
   version: typeof CANONICAL_REQUEST_VERSION;

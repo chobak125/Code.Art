@@ -4,16 +4,16 @@ import { useState } from 'react';
 import { toast } from 'react-toastify';
 import { chatId } from '~/lib/persistence/useChatHistory';
 import { projectDbStore, provisionProjectDb } from '~/lib/stores/projectDb';
-import type { SupabaseAlert } from '~/types/actions';
+import type { ProjectDatabaseAlert } from '~/types/actions';
 import { classNames } from '~/utils/classNames';
 
 interface Props {
-  alert: SupabaseAlert;
+  alert: ProjectDatabaseAlert;
   clearAlert: () => void;
   postMessage: (message: string) => void;
 }
 
-export function SupabaseChatAlert({ alert, clearAlert, postMessage }: Props) {
+export function ProjectDatabaseChatAlert({ alert, clearAlert, postMessage }: Props) {
   const { content, description } = alert;
   const projectDb = useStore(projectDbStore);
   const currentChatId = useStore(chatId);

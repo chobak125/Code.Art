@@ -34,7 +34,7 @@ export function isModelThinking(messages: AnyMessage[], isStreaming: boolean): b
   return ['output-available', 'output-error', 'output-denied'].includes(getToolState(activity) ?? '');
 }
 
-export function ThinkingIndicator() {
+export function ThinkingIndicator({ label }: { label?: string }) {
   return (
     <div
       role="status"
@@ -43,7 +43,7 @@ export function ThinkingIndicator() {
     >
       <span className="i-ph:brain h-4 w-4 shrink-0" aria-hidden="true" />
       <span>
-        در حال تحلیل
+        {label ?? 'در حال تحلیل'}
         <span className="thinking-ellipsis" aria-hidden="true">
           <span>.</span>
           <span>.</span>

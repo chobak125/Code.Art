@@ -1,10 +1,10 @@
-import { createReadableStreamFromReadable } from '@react-router/node';
-import type { ServerBuild } from 'react-router';
-import mime from 'mime';
 import { createReadStream, promises as fs } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { createReadableStreamFromReadable } from '@react-router/node';
 import { app } from 'electron';
+import mime from 'mime';
+import type { ServerBuild } from 'react-router';
 import { isDev } from './constants';
 
 export async function loadServerBuild(): Promise<any> {

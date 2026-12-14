@@ -41,16 +41,6 @@ const NetlifyIcon = () => (
   </svg>
 );
 
-// Supabase icon component
-const SupabaseIcon = () => (
-  <svg viewBox="0 0 24 24" className="w-4 h-4">
-    <path
-      fill="currentColor"
-      d="M21.362 9.354H12V.396a.396.396 0 0 0-.716-.233L2.203 12.424l-.401.562a1.04 1.04 0 0 0 .836 1.659H12V21.6a.396.396 0 0 0 .716.233l9.081-12.261.401-.562a1.04 1.04 0 0 0-.836-1.656z"
-    />
-  </svg>
-);
-
 export const TAB_ICONS: Record<TabType, React.ComponentType<{ className?: string }>> = {
   profile: User,
   settings: Settings,
@@ -64,7 +54,7 @@ export const TAB_ICONS: Record<TabType, React.ComponentType<{ className?: string
   gitlab: () => <GitLabIcon />,
   netlify: () => <NetlifyIcon />,
   vercel: () => <VercelIcon />,
-  supabase: () => <SupabaseIcon />,
+  'project-db': Database,
   'event-logs': List,
   mcp: Wrench,
   plugins: Blocks,
@@ -83,7 +73,7 @@ export const TAB_LABELS: Record<TabType, string> = {
   gitlab: 'گیت‌لب (GitLab)',
   netlify: 'نِتلیفای (Netlify)',
   vercel: 'وِرسل (Vercel)',
-  supabase: 'سوپابیس / دیتابیس',
+  'project-db': 'دیتابیس داخلی',
   'event-logs': 'گزارش رویدادها',
   mcp: 'سرورهای MCP',
   plugins: 'افزونه‌ها',
@@ -102,7 +92,7 @@ export const TAB_DESCRIPTIONS: Record<TabType, string> = {
   gitlab: 'مدیریت اتصال و پروژه‌های گیت‌لب',
   netlify: 'تنظیمات انتشار در Netlify',
   vercel: 'مدیریت پروژه‌ها و انتشار در Vercel',
-  supabase: 'تنظیمات اتصال دیتابیس',
+  'project-db': 'مدیریت دیتابیس داخلی اختصاصی پروژه',
   'event-logs': 'مشاهده رخدادها و لاگ‌های عملکرد سیستم',
   mcp: 'پیکربندی سرورهای MCP (پروتکل زمینه مدل)',
   plugins: 'نصب، مدیریت و پیکربندی افزونه‌ها',
@@ -126,7 +116,7 @@ export const DEFAULT_TAB_CONFIG = [
   { id: 'gitlab', visible: false, window: 'user' as const, order: 11 },
   { id: 'netlify', visible: false, window: 'user' as const, order: 12 },
   { id: 'vercel', visible: false, window: 'user' as const, order: 13 },
-  { id: 'supabase', visible: false, window: 'user' as const, order: 14 },
+  { id: 'project-db', visible: false, window: 'user' as const, order: 14 },
 
   // User Window Tabs (In dropdown, initially hidden)
 ];

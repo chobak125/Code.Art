@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
+import { createSession, getSessionFromRequest } from '~/lib/.server/auth/session';
+import { authenticateUser, AuthError, registerUser } from '~/lib/.server/auth/users';
 import { adminGrantUserCredits, adminUpdateUserAccount } from '~/lib/.server/billing/admin-repo';
 import { BillingError, reserveCreditsForRequest, settleCreditReservation } from '~/lib/.server/billing/credits';
 import { createZarinpalPaymentOrder, verifyZarinpalPaymentOrder } from '~/lib/.server/billing/zarinpal';
@@ -13,8 +15,6 @@ import {
   saveUserChat,
   updateUserChatSnapshot,
 } from '~/lib/.server/persistence/chats-repo';
-import { authenticateUser, AuthError, registerUser } from '~/lib/.server/auth/users';
-import { createSession, getSessionFromRequest } from '~/lib/.server/auth/session';
 
 /**
  * Lightweight stateful in-memory DbBackend simulating PostgreSQL row locking & constraints
@@ -73,18 +73,21 @@ class InMemoryPgBackend implements DbBackend {
     if (sql.startsWith('SELECT id, role FROM users WHERE LOWER(email)')) {
       const email = String(params[0]).toLowerCase();
       const rows = this.users.filter((u) => u.email.toLowerCase() === email).map((u) => ({ id: u.id, role: u.role }));
+
       return { rows: rows as T[], rowCount: rows.length };
     }
 
     if (sql.startsWith('SELECT id FROM users WHERE LOWER(email)')) {
       const email = String(params[0]).toLowerCase();
       const rows = this.users.filter((u) => u.email.toLowerCase() === email).map((u) => ({ id: u.id }));
+
       return { rows: rows as T[], rowCount: rows.length };
     }
 
     if (sql.startsWith('SELECT * FROM users WHERE LOWER(email)')) {
       const email = String(params[0]).toLowerCase();
       const rows = this.users.filter((u) => u.email.toLowerCase() === email);
+
       return { rows: rows as T[], rowCount: rows.length };
     }
 
@@ -119,6 +122,7 @@ class InMemoryPgBackend implements DbBackend {
         updated_at: new Date(),
       };
       this.users.push(row);
+
       return { rows: [row] as T[], rowCount: 1 };
     }
 
@@ -132,6 +136,7 @@ class InMemoryPgBackend implements DbBackend {
 
       user.credit_balance -= delta;
       user.updated_at = new Date();
+
       return { rows: [{ credit_balance: user.credit_balance }] as T[], rowCount: 1 };
     }
 
@@ -145,6 +150,7 @@ class InMemoryPgBackend implements DbBackend {
 
       user.credit_balance += delta;
       user.updated_at = new Date();
+
       return { rows: [{ credit_balance: user.credit_balance }] as T[], rowCount: 1 };
     }
 
@@ -158,6 +164,7 @@ class InMemoryPgBackend implements DbBackend {
 
       user.credit_balance = nextBal;
       user.updated_at = new Date();
+
       return { rows: [user] as T[], rowCount: 1 };
     }
 
@@ -184,6 +191,7 @@ class InMemoryPgBackend implements DbBackend {
       const [id, user_id, amount, balance_after, kind, reference_id, description] = params as any[];
       const row = { id, user_id, amount, balance_after, kind, reference_id, description, created_at: new Date() };
       this.creditLedger.push(row);
+
       return { rows: [row] as T[], rowCount: 1 };
     }
 
@@ -193,6 +201,7 @@ class InMemoryPgBackend implements DbBackend {
         { id: personalId, user_id: userId, entitlement: 'personal_api', reference_id: referenceId },
         { id: codexId, user_id: userId, entitlement: 'codex', reference_id: referenceId },
       );
+
       return { rows: [], rowCount: 2 };
     }
 
@@ -236,6 +245,7 @@ class InMemoryPgBackend implements DbBackend {
         created_at: new Date(),
       };
       this.usageLogs.push(row);
+
       return { rows: [row] as T[], rowCount: 1 };
     }
 
@@ -279,12 +289,14 @@ class InMemoryPgBackend implements DbBackend {
     if (sql.startsWith('INSERT INTO subscriptions')) {
       const [id, user_id, plan_id] = params as any[];
       this.subscriptions.push({ id, user_id, plan_id, status: 'active', expires_at: new Date(Date.now() + 86400_000) });
+
       return { rows: [], rowCount: 1 };
     }
 
     if (sql.startsWith('INSERT INTO sessions')) {
       const [id, token_hash, user_id, client_type, expires_at] = params as any[];
       this.sessions.push({ id, token_hash, user_id, client_type, expires_at: new Date(expires_at) });
+
       return { rows: [], rowCount: 1 };
     }
 
@@ -317,6 +329,7 @@ class InMemoryPgBackend implements DbBackend {
 
     if (sql.startsWith('INSERT INTO payment_orders')) {
       const [id, user_id, plan_id, order_type, amount_rials, credits_amount, authority] = params as any[];
+
       const row = {
         id,
         user_id,
@@ -332,6 +345,7 @@ class InMemoryPgBackend implements DbBackend {
         verified_at: null,
       };
       this.paymentOrders.push(row);
+
       return { rows: [row] as T[], rowCount: 1 };
     }
 
@@ -383,6 +397,7 @@ class InMemoryPgBackend implements DbBackend {
 
     if (sql.startsWith('INSERT INTO chats')) {
       const [id, user_id, project_id, url_id, description, metadataStr, snapshotStr] = params as any[];
+
       const row = {
         id,
         user_id,
@@ -395,6 +410,7 @@ class InMemoryPgBackend implements DbBackend {
         updated_at: new Date(),
       };
       this.chats.push(row);
+
       return { rows: [row] as T[], rowCount: 1 };
     }
 
@@ -408,12 +424,14 @@ class InMemoryPgBackend implements DbBackend {
 
       chat.snapshot_json = JSON.parse(snapshotStr);
       chat.updated_at = new Date();
+
       return { rows: [chat] as T[], rowCount: 1 };
     }
 
     if (sql.startsWith('SELECT id FROM chats WHERE user_id = $1 AND (id = $2 OR url_id = $2)')) {
       const [userId, mixedId] = params as [string, string];
       const chat = this.chats.find((c) => c.user_id === userId && (c.id === mixedId || c.url_id === mixedId));
+
       return { rows: (chat ? [{ id: chat.id }] : []) as T[], rowCount: chat ? 1 : 0 };
     }
 
@@ -434,6 +452,7 @@ class InMemoryPgBackend implements DbBackend {
       const [id, chat_id, sort_order, role, contentStr] = params as any[];
       const row = { id, chat_id, sort_order, role, content_json: JSON.parse(contentStr), created_at: new Date() };
       this.messages.push(row);
+
       return { rows: [row] as T[], rowCount: 1 };
     }
 
@@ -447,6 +466,7 @@ class InMemoryPgBackend implements DbBackend {
 
   async withTransaction<T>(fn: (tx: DbExecutor) => Promise<T>): Promise<T> {
     const previous = this._lock;
+
     let release!: () => void;
     this._lock = new Promise<void>((res) => {
       release = res;
@@ -490,6 +510,7 @@ describe('Phase 2 Auth, Atomic Credits, Zarinpal, Admin & Chat Persistence Flows
     expect(authUser.id).toBe(user.id);
 
     const desktopSess = await createSession(user.id, 'desktop');
+
     const resolved = await getSessionFromRequest(
       new Request('http://localhost/api/auth/me', {
         headers: { Authorization: `Bearer ${desktopSess.token}` },
@@ -533,6 +554,7 @@ describe('Phase 2 Auth, Atomic Credits, Zarinpal, Admin & Chat Persistence Flows
 
     // Grant admin role and verify Admin is exempt from credits while usage is recorded
     await adminUpdateUserAccount({ targetUserId: user.id, role: 'admin' });
+
     const adminReserve = await reserveCreditsForRequest({
       userId: user.id,
       estimatedCredits: 50,

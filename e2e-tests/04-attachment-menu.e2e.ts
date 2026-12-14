@@ -70,11 +70,9 @@ test.describe('Attachment Menu', () => {
 
     // Search remains available without a connector account.
     const searchOption = page.locator('text=Web Search');
-    const supabaseOption = page.getByRole('menuitem', { name: 'Supabase' });
     const githubOption = page.getByRole('menuitem', { name: 'GitHub' });
 
     await expect(searchOption).toBeVisible({ timeout: 5000 });
-    await expect(supabaseOption).toHaveCount(0);
     await expect(githubOption).toHaveCount(0);
   });
 

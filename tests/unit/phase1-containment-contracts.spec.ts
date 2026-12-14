@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import { buildIsolatedPublishDockerArgs } from '~/lib/.server/deployments/publish-executor';
+import { resolveCodexPermissionPolicy } from '~/lib/desktop/codex-permission-policy';
+import { buildCodexExecArgs } from '~/lib/desktop/codex-protocol';
 import {
   browserVerificationAllowsCompletion,
   readLegacyBrowserVerification,
   type BrowserVerificationState,
 } from '~/lib/orchestrator/browser-verification';
-import { resolveCodexPermissionPolicy } from '~/lib/desktop/codex-permission-policy';
-import { buildCodexExecArgs } from '~/lib/desktop/codex-protocol';
-import { buildIsolatedPublishDockerArgs } from '~/lib/.server/deployments/publish-executor';
 
 describe('Phase 1 containment contracts', () => {
   it.each<[BrowserVerificationState, boolean]>([
@@ -45,6 +45,7 @@ describe('Phase 1 containment contracts', () => {
     const args = buildIsolatedPublishDockerArgs('C:\\snapshot', ['npm', 'run', 'build'], {
       CODEART_SANDBOX_IMAGE: 'codeart-sandbox:test',
     });
+
     const joined = args.join(' ');
     expect(joined).toContain('--rm');
     expect(joined).toContain('no-new-privileges:true');

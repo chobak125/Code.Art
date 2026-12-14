@@ -4,14 +4,7 @@ export const PROVIDER_ADAPTER_CONTRACT_VERSION = 1 as const;
 
 export type ProviderTransport = 'ai-sdk' | 'codex-cli';
 export type ProviderCapability =
-  | 'text'
-  | 'streaming'
-  | 'reasoning-summary'
-  | 'tools'
-  | 'workspace-read'
-  | 'workspace-write'
-  | 'images'
-  | 'usage';
+  'text' | 'streaming' | 'reasoning-summary' | 'tools' | 'workspace-read' | 'workspace-write' | 'images' | 'usage';
 
 export interface ProviderAdapterContract {
   version: typeof PROVIDER_ADAPTER_CONTRACT_VERSION;

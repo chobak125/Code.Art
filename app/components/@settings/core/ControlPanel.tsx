@@ -18,10 +18,10 @@ import NetlifyTab from '~/components/@settings/tabs/netlify/NetlifyTab';
 import NotificationsTab from '~/components/@settings/tabs/notifications/NotificationsTab';
 import PluginTab from '~/components/@settings/tabs/plugins/PluginTab';
 import ProfileTab from '~/components/@settings/tabs/profile/ProfileTab';
+import ProjectDatabaseTab from '~/components/@settings/tabs/project-db/ProjectDatabaseTab';
 import CloudProvidersTab from '~/components/@settings/tabs/providers/cloud/CloudProvidersTab';
 import LocalProvidersTab from '~/components/@settings/tabs/providers/local/LocalProvidersTab';
 import SettingsTab from '~/components/@settings/tabs/settings/SettingsTab';
-import SupabaseTab from '~/components/@settings/tabs/supabase/SupabaseTab';
 import VercelTab from '~/components/@settings/tabs/vercel/VercelTab';
 import { DialogTitle } from '~/components/ui/Dialog';
 import { DocumentationPanel } from '~/components/ui/DocumentationPanel';
@@ -155,8 +155,8 @@ export const ControlPanel = ({ open, onClose, initialTab }: ControlPanelProps) =
         return <GitHubTab />;
       case 'gitlab':
         return <GitLabTab />;
-      case 'supabase':
-        return <SupabaseTab />;
+      case 'project-db':
+        return <ProjectDatabaseTab />;
       case 'vercel':
         return <VercelTab />;
       case 'netlify':
@@ -182,7 +182,7 @@ export const ControlPanel = ({ open, onClose, initialTab }: ControlPanelProps) =
       case 'connectors':
       case 'github':
       case 'gitlab':
-      case 'supabase':
+      case 'project-db':
       case 'vercel':
       case 'netlify':
         return hasConnectionIssues;
@@ -200,7 +200,7 @@ export const ControlPanel = ({ open, onClose, initialTab }: ControlPanelProps) =
       case 'connectors':
       case 'github':
       case 'gitlab':
-      case 'supabase':
+      case 'project-db':
       case 'vercel':
       case 'netlify':
         return currentIssue === 'disconnected'
@@ -232,7 +232,7 @@ export const ControlPanel = ({ open, onClose, initialTab }: ControlPanelProps) =
       case 'connectors':
       case 'github':
       case 'gitlab':
-      case 'supabase':
+      case 'project-db':
       case 'vercel':
       case 'netlify':
         acknowledgeIssue();

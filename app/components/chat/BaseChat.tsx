@@ -15,10 +15,10 @@ import LlmErrorAlert from './LLMApiAlert';
 import type { DisplayMessage } from './Messages.client';
 import { ActivePlanHost } from './PlanArtifactCard';
 import ProgressCompilation from './ProgressCompilation';
+import { ProjectDatabaseChatAlert } from './ProjectDatabaseAlert';
 import { RepositoryWorkspaceManager } from './RepositoryWorkspaceManager';
 import StarterTemplates from './StarterTemplates';
 import { SuggestionChips } from './SuggestionChips';
-import { SupabaseChatAlert } from './SupabaseAlert';
 import { ToolApprovalTray } from './ToolApprovalTray';
 import { loadTranscript, transcriptModule } from './load-transcript';
 import { ExamplePrompts } from '~/components/chat/ExamplePrompts';
@@ -41,7 +41,7 @@ import type { ModelInfo } from '~/lib/modules/llm/types';
 import type { IChatMetadata } from '~/lib/persistence/db';
 import { expoUrlAtom } from '~/lib/stores/qrCodeStore';
 import { workbenchStore } from '~/lib/stores/workbench';
-import type { ActionAlert, DeployAlert, LlmErrorAlertType, SupabaseAlert } from '~/types/actions';
+import type { ActionAlert, DeployAlert, LlmErrorAlertType, ProjectDatabaseAlert } from '~/types/actions';
 import type { ProgressAnnotation } from '~/types/context';
 import type { DesignScheme } from '~/types/design-scheme';
 import type { ProviderInfo } from '~/types/model';
@@ -90,8 +90,8 @@ interface BaseChatProps {
   clearAlert?: () => void;
   deployAlert?: DeployAlert;
   _clearDeployAlert?: () => void;
-  supabaseAlert?: SupabaseAlert;
-  clearSupabaseAlert?: () => void;
+  projectDatabaseAlert?: ProjectDatabaseAlert;
+  clearProjectDatabaseAlert?: () => void;
   llmErrorAlert?: LlmErrorAlertType;
   clearLlmErrorAlert?: () => void;
   progressAnnotations?: ProgressAnnotation[];
@@ -142,8 +142,8 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       clearAlert,
       deployAlert,
       _clearDeployAlert,
-      supabaseAlert,
-      clearSupabaseAlert,
+      projectDatabaseAlert,
+      clearProjectDatabaseAlert,
       llmErrorAlert,
       clearLlmErrorAlert,
       progressAnnotations: incomingProgressAnnotations,
@@ -523,13 +523,13 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                       }}
                     />
                   )}
-                  {supabaseAlert && (
-                    <SupabaseChatAlert
-                      alert={supabaseAlert}
-                      clearAlert={() => clearSupabaseAlert?.()}
+                  {projectDatabaseAlert && (
+                    <ProjectDatabaseChatAlert
+                      alert={projectDatabaseAlert}
+                      clearAlert={() => clearProjectDatabaseAlert?.()}
                       postMessage={(message) => {
                         sendMessage?.({} as any, message);
-                        clearSupabaseAlert?.();
+                        clearProjectDatabaseAlert?.();
                       }}
                     />
                   )}

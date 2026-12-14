@@ -5,7 +5,7 @@ import BrowserUseCloudTab from '~/components/@settings/tabs/connectors/BrowserUs
 import GitHubTab from '~/components/@settings/tabs/github/GitHubTab';
 import GitLabTab from '~/components/@settings/tabs/gitlab/GitLabTab';
 import NetlifyTab from '~/components/@settings/tabs/netlify/NetlifyTab';
-import SupabaseTab from '~/components/@settings/tabs/supabase/SupabaseTab';
+import ProjectDatabaseTab from '~/components/@settings/tabs/project-db/ProjectDatabaseTab';
 import VercelTab from '~/components/@settings/tabs/vercel/VercelTab';
 import { Dialog, DialogDescription, DialogRoot, DialogTitle, DialogButton } from '~/components/ui/Dialog';
 import { Switch } from '~/components/ui/Switch';
@@ -14,7 +14,7 @@ import { activateConnector, type ConnectorActivationId } from '~/lib/services/co
 import { useMCPStore, type ConnectorId } from '~/lib/stores/mcp';
 import { classNames } from '~/utils/classNames';
 
-type ConnectorType = 'github' | 'gitlab' | 'vercel' | 'netlify' | 'supabase' | 'browser-use-cloud';
+type ConnectorType = 'github' | 'gitlab' | 'vercel' | 'netlify' | 'project-db' | 'browser-use-cloud';
 
 interface Connector {
   id: ConnectorType;
@@ -61,22 +61,11 @@ const NetlifyIcon = () => (
   </svg>
 );
 
-// Supabase icon
-const SupabaseIcon = () => (
-  <svg viewBox="0 0 109 113" className="w-5 h-5">
-    <path
-      fill="currentColor"
-      d="M63.7076 110.284C60.8481 113.885 55.0502 111.912 54.9813 107.314L53.9738 40.0627L99.1935 40.0627C107.384 40.0627 111.952 49.5228 106.859 55.9374L63.7076 110.284Z"
-    />
-    <path
-      fillOpacity="0.2"
-      fill="currentColor"
-      d="M63.7076 110.284C60.8481 113.885 55.0502 111.912 54.9813 107.314L53.9738 40.0627L99.1935 40.0627C107.384 40.0627 111.952 49.5228 106.859 55.9374L63.7076 110.284Z"
-    />
-    <path
-      fill="currentColor"
-      d="M45.317 2.07103C48.1765 -1.53037 53.9745 0.442937 54.0434 5.041L54.4849 72.2922H9.83113C1.64038 72.2922 -2.92775 62.8321 2.1655 56.4175L45.317 2.07103Z"
-    />
+const DatabaseIcon = () => (
+  <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.6">
+    <ellipse cx="12" cy="5.5" rx="7.5" ry="3" />
+    <path d="M4.5 5.5v13c0 1.66 3.36 3 7.5 3s7.5-1.34 7.5-3v-13" />
+    <path d="M4.5 12c0 1.66 3.36 3 7.5 3s7.5-1.34 7.5-3" />
   </svg>
 );
 
@@ -110,10 +99,10 @@ const CONNECTORS: Connector[] = [
     category: 'deployment',
   },
   {
-    id: 'supabase',
-    name: 'دیتابیس داخلی (Supabase جایگزین)',
-    description: 'اتصال به دیتابیس، احراز هویت و فضای ذخیره‌سازی (در نسخه ابری غیرفعال؛ دیتابیس بومی سرور در فاز ۴)',
-    icon: <SupabaseIcon />,
+    id: 'project-db',
+    name: 'دیتابیس داخلی CodeArt',
+    description: 'دیتابیس PostgreSQL ایزوله و اختصاصی برای هر پروژه روی سرور CodeArt',
+    icon: <DatabaseIcon />,
     category: 'database',
   },
   {
@@ -150,14 +139,19 @@ export default function ConnectorsTab() {
     }
   }, [initialize, isInitialized]);
 
-  const getActivationId = (connector: Connector): ConnectorActivationId =>
-    connector.id === 'browser-use-cloud' ? 'browserUseCloud' : connector.id;
+  const getActivationId = (connector: Connector): ConnectorActivationId | null =>
+    connector.id === 'browser-use-cloud' ? 'browserUseCloud' : connector.id === 'project-db' ? null : connector.id;
 
-  const getSettingsId = (connector: Connector): ConnectorId =>
-    connector.id === 'browser-use-cloud' ? 'browserUseCloud' : connector.id;
+  const getSettingsId = (connector: Connector): ConnectorId | null =>
+    connector.id === 'browser-use-cloud' ? 'browserUseCloud' : connector.id === 'project-db' ? null : connector.id;
 
   const handleConnectorToggle = async (connector: Connector, enabled: boolean) => {
     const settingsId = getSettingsId(connector);
+
+    if (!settingsId) {
+      setSelectedConnector(connector.id);
+      return;
+    }
 
     if (!enabled) {
       setConnectorEnabled(settingsId, false);
@@ -169,7 +163,7 @@ export default function ConnectorsTab() {
     setIsActivating(true);
 
     try {
-      await activateConnector(getActivationId(connector));
+      await activateConnector(getActivationId(connector)!);
       setConnectorEnabled(settingsId, true);
       toast.success(`${connector.name} فعال شد. می‌توانید تنظیمات آن را در همین بخش انجام دهید.`);
     } catch (error) {
@@ -188,12 +182,20 @@ export default function ConnectorsTab() {
       return;
     }
 
+    const activationId = getActivationId(credentialConnector);
+    const settingsId = getSettingsId(credentialConnector);
+
+    if (!activationId || !settingsId) {
+      setCredentialConnector(null);
+      return;
+    }
+
     setIsActivating(true);
     setCredentialError('');
 
     try {
-      await activateConnector(getActivationId(credentialConnector), apiKey);
-      setConnectorEnabled(getSettingsId(credentialConnector), true);
+      await activateConnector(activationId, apiKey);
+      setConnectorEnabled(settingsId, true);
       toast.success(`${credentialConnector.name} فعال شد. اکنون می‌توانید آن را پیکربندی کنید.`);
       setCredentialConnector(null);
       setApiKey('');
@@ -220,11 +222,18 @@ export default function ConnectorsTab() {
     }
   };
 
-  // Filter out external cloud deployment/browser connectors disabled in v1, keeping Database visible as disabled
-  const visibleConnectors = CONNECTORS.filter((connector) => {
+  const isPlatformEnabled = (connector: Connector): boolean => {
+    if (connector.id === 'project-db') {
+      return true;
+    }
+
     const settingsId = connector.id === 'browser-use-cloud' ? 'browserUseCloud' : connector.id;
-    return isConnectorEnabledInPlatform(settingsId) || connector.id === 'supabase';
-  });
+
+    return isConnectorEnabledInPlatform(settingsId);
+  };
+
+  // Filter out external cloud deployment/browser connectors disabled in v1, keeping the internal database visible
+  const visibleConnectors = CONNECTORS.filter(isPlatformEnabled);
 
   // Group connectors by category
   const connectorsByCategory = visibleConnectors.reduce(
@@ -254,8 +263,8 @@ export default function ConnectorsTab() {
         return <VercelTab />;
       case 'netlify':
         return <NetlifyTab />;
-      case 'supabase':
-        return <SupabaseTab />;
+      case 'project-db':
+        return <ProjectDatabaseTab />;
       case 'browser-use-cloud':
         return <BrowserUseCloudTab />;
       default:
@@ -338,7 +347,7 @@ export default function ConnectorsTab() {
               <div className="space-y-3">
                 {connectors.map((connector, index) => {
                   const settingsId = getSettingsId(connector);
-                  const platformEnabled = isConnectorEnabledInPlatform(settingsId);
+                  const platformEnabled = isPlatformEnabled(connector);
 
                   return (
                     <motion.div
@@ -371,17 +380,23 @@ export default function ConnectorsTab() {
                         <p className="text-sm text-bolt-elements-textSecondary">{connector.description}</p>
                       </div>
                       <div className="flex shrink-0 items-center gap-4">
-                        <div className="flex items-center gap-2">
+                        {settingsId ? (
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs text-bolt-elements-textSecondary">
+                              {platformEnabled && connectorEnabled[settingsId] ? 'روشن' : 'خاموش'}
+                            </span>
+                            <Switch
+                              checked={platformEnabled && connectorEnabled[settingsId]}
+                              disabled={!platformEnabled || !isInitialized || isActivating}
+                              aria-label={`${connectorEnabled[settingsId] ? 'خاموش کردن' : 'روشن کردن'} ${connector.name}`}
+                              onCheckedChange={(enabled) => void handleConnectorToggle(connector, enabled)}
+                            />
+                          </div>
+                        ) : (
                           <span className="text-xs text-bolt-elements-textSecondary">
-                            {platformEnabled && connectorEnabled[settingsId] ? 'روشن' : 'خاموش'}
+                            {connector.id === 'project-db' ? 'قابلیت داخلی — بدون کلید API' : ''}
                           </span>
-                          <Switch
-                            checked={platformEnabled && connectorEnabled[settingsId]}
-                            disabled={!platformEnabled || !isInitialized || isActivating}
-                            aria-label={`${connectorEnabled[settingsId] ? 'خاموش کردن' : 'روشن کردن'} ${connector.name}`}
-                            onCheckedChange={(enabled) => void handleConnectorToggle(connector, enabled)}
-                          />
-                        </div>
+                        )}
                         <button
                           type="button"
                           disabled={!platformEnabled}
