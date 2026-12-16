@@ -69,3 +69,7 @@ playwright-report
 test-results
 test-results.json
 test-results-summary.txt
+
+# Local editor configuration - may contain local credentials.
+.kilo/kilo.jsonc
+
