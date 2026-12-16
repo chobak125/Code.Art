@@ -1,6 +1,7 @@
 import type { LoaderFunctionArgs } from 'react-router';
 import { requireAuthenticatedUser } from '~/lib/.server/auth/session';
 import type { RuntimeEnv } from '~/lib/.server/db/client';
+import { canonicalErrorResponse } from '~/lib/common/canonical-error';
 import { MCPService } from '~/lib/services/mcpService';
 import { createScopedLogger } from '~/utils/logger';
 
@@ -14,10 +15,17 @@ export async function loader({ request, context }: LoaderFunctionArgs) {
     const projectId = url.searchParams.get('projectId')?.trim();
 
     if (!projectId) {
-      return Response.json({ error: 'projectId is required' }, { status: 400 });
+      return canonicalErrorResponse({
+        code: 'invalid_request',
+        message: 'projectId is required',
+      });
     }
 
-    const mcpService = MCPService.getInstance(`${session.user.id}:${projectId}`, getAllowedStdioCommands(env));
+    const mcpService = MCPService.getInstance(`${session.user.id}:${projectId}`, getAllowedStdioCommands(env), {
+      allowedHosts: getAllowedHosts(env),
+      allowLoopback: isLoopbackAllowed(env),
+    });
+
     const serverTools = await mcpService.checkServersAvailabilities();
 
     return Response.json(serverTools);
@@ -26,9 +34,12 @@ export async function loader({ request, context }: LoaderFunctionArgs) {
       return error;
     }
 
-    logger.error('Error checking MCP servers:', error);
+    logger.error('Error checking MCP servers');
 
-    return Response.json({ error: 'Failed to check MCP servers' }, { status: 500 });
+    return canonicalErrorResponse({
+      code: 'internal_error',
+      message: 'Failed to check MCP servers',
+    });
   }
 }
 
@@ -37,4 +48,15 @@ function getAllowedStdioCommands(env?: RuntimeEnv): string[] {
     .split(',')
     .map((value) => value.trim())
     .filter(Boolean);
+}
+
+function getAllowedHosts(env?: RuntimeEnv): string[] {
+  return (env?.CODEART_MCP_ALLOWED_HOSTS || process.env.CODEART_MCP_ALLOWED_HOSTS || '')
+    .split(',')
+    .map((value) => value.trim())
+    .filter(Boolean);
+}
+
+function isLoopbackAllowed(env?: RuntimeEnv): boolean {
+  return /^(1|true|yes)$/i.test(env?.CODEART_MCP_ALLOW_LOOPBACK || process.env.CODEART_MCP_ALLOW_LOOPBACK || '');
 }

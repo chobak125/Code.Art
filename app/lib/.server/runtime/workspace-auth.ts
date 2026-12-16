@@ -1,6 +1,7 @@
 import { getBillingMode } from '~/lib/.server/auth/platform-policy';
 import { getSessionFromRequest } from '~/lib/.server/auth/session';
 import { isDatabaseConfigured, type RuntimeEnv } from '~/lib/.server/db/client';
+import { canonicalErrorResponse } from '~/lib/common/canonical-error';
 
 export interface WorkspaceOwnerContext {
   ownerKey: string;
@@ -24,14 +25,11 @@ export async function resolveWorkspaceOwner(
   }
 
   if (dbConfigured && getBillingMode(env) === 'credits') {
-    return Response.json(
-      {
-        error: true,
-        code: 'unauthorized',
-        message: 'برای دسترسی به فضای اجرای پروژه، ابتدا وارد حساب کاربری خود شوید.',
-      },
-      { status: 401 },
-    );
+    return canonicalErrorResponse({
+      code: 'unauthorized',
+      message: 'برای دسترسی به فضای اجرای پروژه، ابتدا وارد حساب کاربری خود شوید.',
+      action: 'login',
+    });
   }
 
   return {

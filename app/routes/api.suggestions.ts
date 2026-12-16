@@ -1,5 +1,6 @@
 import type { ActionFunctionArgs } from 'react-router';
 import { z } from 'zod';
+import { checkScopedRateLimit, rateLimitResponse } from '~/lib/.server/api/rate-limit';
 import { readJsonBody } from '~/lib/.server/api/read-body';
 import { prepareGuardedLlmExecution } from '~/lib/.server/billing/request-guard';
 import { getServerCodexStatus, runServerCodexQuickCompletion } from '~/lib/.server/codex/server-codex';
@@ -7,6 +8,7 @@ import type { RuntimeEnv } from '~/lib/.server/db/client';
 import { resolveProviderModelsForRouting } from '~/lib/.server/llm/resolve-routing-models';
 import { streamText } from '~/lib/.server/llm/stream-text';
 import { resolveWorkspaceOwner } from '~/lib/.server/runtime/workspace-auth';
+import { canonicalErrorResponse, classifyError } from '~/lib/common/canonical-error';
 import { LLMManager } from '~/lib/modules/llm/manager';
 import { AUTO_MODEL_ID, routeTaskToModel } from '~/lib/modules/llm/model-router';
 import { withSecurity } from '~/lib/security';
@@ -149,7 +151,6 @@ function parseJsonSuggestions(raw: string): NextStepSuggestion[] {
 
 export const action = withSecurity(suggestionsAction, {
   allowedMethods: ['POST'],
-  rateLimit: false,
 });
 
 async function suggestionsAction({ request, context }: ActionFunctionArgs) {
@@ -160,12 +161,28 @@ async function suggestionsAction({ request, context }: ActionFunctionArgs) {
     const parsed = suggestionsSchema.safeParse(raw);
 
     if (!parsed.success) {
-      return Response.json({ suggestions: [] }, { status: 400 });
+      return canonicalErrorResponse({
+        code: 'invalid_request',
+        message: 'درخواست پیشنهاد بعدی نامعتبر است.',
+      });
     }
 
     body = parsed.data;
   } catch {
-    return Response.json({ suggestions: [] }, { status: 400 });
+    return canonicalErrorResponse({
+      code: 'invalid_request',
+      message: 'خطا در خواندن درخواست پیشنهاد بعدی.',
+    });
+  }
+
+  const scopedLimit = checkScopedRateLimit({
+    endpoint: '/api/suggestions',
+    ownerKey: 'local-workspace',
+    model: body.model,
+  });
+
+  if (!scopedLimit.allowed) {
+    return rateLimitResponse(scopedLimit);
   }
 
   const fallback = buildFallbackContextSuggestions({
@@ -257,7 +274,17 @@ async function suggestionsAction({ request, context }: ActionFunctionArgs) {
     });
 
     if (guard instanceof Response) {
-      return Response.json({ suggestions: fallback, source: 'fallback' });
+      const errBody = (await guard
+        .clone()
+        .json()
+        .catch(() => ({}))) as { message?: string; code?: string };
+
+      return canonicalErrorResponse({
+        code: (errBody.code as never) ?? 'provider_unavailable',
+        message: errBody.message || 'دسترسی یا اعتبار لازم برای تولید پیشنهاد در دسترس نیست.',
+        status: guard.status,
+        source: 'llm-ai',
+      });
     }
 
     const transcriptSnippet = body.recentMessages
@@ -297,14 +324,21 @@ async function suggestionsAction({ request, context }: ActionFunctionArgs) {
 
       return Response.json({
         suggestions: parsedSuggestions.length > 0 ? parsedSuggestions : fallback,
-        source: parsedSuggestions.length > 0 ? 'llm-light' : 'fallback',
+        source: parsedSuggestions.length > 0 ? 'llm-ai' : 'context-synthesizer',
         modelUsed: routed.model,
       });
     } catch (err) {
       await guard.settle({ promptTokens: 0, completionTokens: 0, failed: true });
       throw err;
     }
-  } catch {
-    return Response.json({ suggestions: fallback, source: 'fallback' });
+  } catch (error) {
+    const classified = classifyError(error);
+
+    return canonicalErrorResponse({
+      code: classified.code,
+      message: classified.message,
+      status: classified.code === 'timeout' ? 408 : 502,
+      source: 'llm-ai',
+    });
   }
 }

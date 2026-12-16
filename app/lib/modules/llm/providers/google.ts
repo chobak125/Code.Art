@@ -2,7 +2,7 @@ import { createGoogleGenerativeAI } from '@ai-sdk/google';
 import type { LanguageModel } from 'ai';
 import { BaseProvider } from '~/lib/modules/llm/base-provider';
 import { PROVIDER_METADATA } from '~/lib/modules/llm/provider-metadata';
-import type { ModelInfo } from '~/lib/modules/llm/types';
+import type { ModelInfo, ProviderModelInstanceOptions } from '~/lib/modules/llm/types';
 import type { IProviderSetting } from '~/types/model';
 
 export default class GoogleProvider extends BaseProvider {
@@ -95,12 +95,7 @@ export default class GoogleProvider extends BaseProvider {
     });
   }
 
-  getModelInstance(options: {
-    model: string;
-    serverEnv: any;
-    apiKeys?: Record<string, string>;
-    providerSettings?: Record<string, IProviderSetting>;
-  }): LanguageModel {
+  getModelInstance(options: ProviderModelInstanceOptions): LanguageModel {
     const { model, serverEnv, apiKeys, providerSettings } = options;
 
     const { apiKey } = this.getProviderBaseUrlAndKey({

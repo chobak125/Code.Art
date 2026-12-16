@@ -12,6 +12,7 @@ import { getSessionFromRequest } from '~/lib/.server/auth/session';
 import { getActiveUserEntitlements, getUserWithActiveSubscription } from '~/lib/.server/auth/users';
 import type { RuntimeEnv } from '~/lib/.server/db/client';
 import type { BilledMode } from '~/lib/.server/db/types';
+import { ProjectQuotaExceededError, reserveInfrastructureQuota } from '~/lib/.server/runtime/project-db-quota';
 import { getApiKeysFromCookie, getProviderSettingsFromCookie } from '~/lib/api/cookies';
 import { createScopedLogger } from '~/utils/logger';
 
@@ -73,6 +74,7 @@ export async function prepareGuardedLlmExecution(input: {
   chatId?: string | null;
   estimatedPromptChars?: number;
   maxSteps?: number;
+  projectDatabase?: { isProvisioned?: boolean } | null;
 }): Promise<PreparedLlmExecution | Response> {
   const cookieHeader = input.request.headers.get('Cookie');
   const rawApiKeys = getApiKeysFromCookie(cookieHeader);
@@ -161,6 +163,35 @@ export async function prepareGuardedLlmExecution(input: {
     }
 
     throw error;
+  }
+
+  /*
+   * Phase 7 — infrastructure quota.
+   *
+   * A request that runs against a provisioned project database consumes shared
+   * server capacity, so it is metered per owner. The reservation is refused
+   * (402) rather than silently downgraded when the owner's budget is spent.
+   */
+  if (input.projectDatabase?.isProvisioned) {
+    try {
+      await reserveInfrastructureQuota({ ownerKey: session.user.id, env: input.env });
+    } catch (error) {
+      if (error instanceof ProjectQuotaExceededError) {
+        return Response.json(
+          {
+            error: true,
+            code: error.code,
+            statusCode: 402,
+            isRetryable: false,
+            provider: input.provider || 'unknown',
+            message: error.message,
+          },
+          { status: 402 },
+        );
+      }
+
+      throw error;
+    }
   }
 
   let settled = false;

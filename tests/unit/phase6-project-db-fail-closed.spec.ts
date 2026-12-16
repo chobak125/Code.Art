@@ -3,16 +3,18 @@ import { action as projectDbQueryAction } from '~/routes/api.project-db.query';
 import { loader as projectDbTablesLoader } from '~/routes/api.project-db.tables';
 
 const mocks = vi.hoisted(() => ({
-  executeProjectSql: vi.fn(),
-  listProjectTables: vi.fn(),
-  readProjectTableRows: vi.fn(),
+  executeInstanceSql: vi.fn(),
+  listInstanceTables: vi.fn(),
+  readInstanceTableRows: vi.fn(),
+  resolveScopedInstance: vi.fn(),
   resolveWorkspaceOwner: vi.fn(),
 }));
 
-vi.mock('~/lib/.server/project-db/manager', () => ({
-  executeProjectSql: mocks.executeProjectSql,
-  listProjectTables: mocks.listProjectTables,
-  readProjectTableRows: mocks.readProjectTableRows,
+vi.mock('~/lib/.server/runtime/project-db-tenant', () => ({
+  resolveScopedInstance: mocks.resolveScopedInstance,
+  executeInstanceSql: mocks.executeInstanceSql,
+  listInstanceTables: mocks.listInstanceTables,
+  readInstanceTableRows: mocks.readInstanceTableRows,
 }));
 
 vi.mock('~/lib/.server/runtime/workspace-auth', () => ({
@@ -20,6 +22,7 @@ vi.mock('~/lib/.server/runtime/workspace-auth', () => ({
 }));
 
 vi.mock('~/lib/.server/db/client', () => ({
+  ensureDatabaseReady: async () => ({ query: async () => ({ rows: [], rowCount: 0 }) }),
   isDatabaseConfigured: () => true,
 }));
 
@@ -35,10 +38,39 @@ function createRequest(body: unknown) {
   });
 }
 
+function readyInstance(ownerKey: string, projectId: string) {
+  return {
+    id: `pdb-${ownerKey}-${projectId}`,
+    ownerKey,
+    projectId,
+    dbName: 'ca_app_test',
+    dbUser: 'ca_user_test',
+    dbSchema: 'app_test',
+    engineVersion: 'codeart-internal-pg@1',
+    contractVersion: 1,
+    status: 'ready',
+    quota: {
+      maxTables: 64,
+      maxRows: 100_000,
+      maxStorageMb: 256,
+      maxMigrations: 200,
+      usedStorageMb: 0,
+      usedMigrations: 0,
+    },
+    migrationState: {},
+    lastError: null,
+    createdAt: new Date(0).toISOString(),
+    updatedAt: new Date(0).toISOString(),
+    readyAt: new Date(0).toISOString(),
+    suspendedAt: null,
+    destroyedAt: null,
+  };
+}
+
 describe('Phase 6 project database fail-closed behavior', () => {
   it('rejects a database query when the project database is not provisioned', async () => {
     mocks.resolveWorkspaceOwner.mockResolvedValue({ ownerKey: 'owner-a', userId: 'user-a' });
-    mocks.executeProjectSql.mockRejectedValue(new Error('ابتدا دیتابیس داخلی این پروژه را راه‌اندازی کنید.'));
+    mocks.resolveScopedInstance.mockResolvedValue(null);
 
     const response = await projectDbQueryAction({
       request: createRequest({ workspaceId: 'ws-a', sql: 'select 1' }),
@@ -46,7 +78,7 @@ describe('Phase 6 project database fail-closed behavior', () => {
       params: {},
     } as any);
 
-    expect(response.status).toBe(400);
+    expect(response.status).toBe(404);
 
     const payload = (await response.json()) as Record<string, unknown>;
 
@@ -54,17 +86,23 @@ describe('Phase 6 project database fail-closed behavior', () => {
     expect(payload.ok).toBeUndefined();
     expect(payload.result).toBeUndefined();
     expect(payload.message).toContain('دیتابیس داخلی');
+    expect(mocks.executeInstanceSql).not.toHaveBeenCalled();
   });
 
   it('never returns a mocked success when provisioning is unavailable', async () => {
     mocks.resolveWorkspaceOwner.mockResolvedValue({ ownerKey: 'owner-a', userId: 'user-a' });
-    mocks.executeProjectSql.mockRejectedValue(new Error('دیتابیس داخلی در دسترس نیست.'));
+    mocks.resolveScopedInstance.mockResolvedValue(readyInstance('owner-a', 'ws-a'));
+    mocks.executeInstanceSql.mockRejectedValue(
+      Object.assign(new Error('دیتابیس داخلی در دسترس نیست.'), { code: 'database_unavailable' }),
+    );
 
     const response = await projectDbQueryAction({
       request: createRequest({ workspaceId: 'ws-a', sql: 'select 1' }),
       context: createContext(),
       params: {},
     } as any);
+
+    expect(response.status).toBe(503);
 
     const payload = (await response.json()) as Record<string, unknown>;
 
@@ -75,18 +113,25 @@ describe('Phase 6 project database fail-closed behavior', () => {
 
   it('rejects a query for another owner workspace before touching the database', async () => {
     mocks.resolveWorkspaceOwner.mockResolvedValue({ ownerKey: 'owner-a', userId: 'user-a' });
-    mocks.executeProjectSql.mockResolvedValue({ rows: [], rowCount: 0, durationMs: 1 });
-    await projectDbQueryAction({
+    mocks.resolveScopedInstance.mockResolvedValue(null);
+    mocks.executeInstanceSql.mockResolvedValue({ rows: [], rowCount: 0, durationMs: 1 });
+
+    const response = await projectDbQueryAction({
       request: createRequest({ workspaceId: 'ws-b', sql: 'select 1' }),
       context: createContext(),
       params: {},
     } as any);
 
     /*
-     * The database layer resolves the tenant by owner + workspace, so a foreign
-     * workspace can never borrow another tenant's connection.
+     * The instance lookup is scoped by owner + project inside the query
+     * itself, so a foreign workspace resolves to `null` and the SQL is never
+     * executed against another tenant's database.
      */
-    expect(mocks.executeProjectSql).toHaveBeenCalledWith('owner-a', 'ws-b', 'select 1', expect.anything());
+    expect(mocks.resolveScopedInstance).toHaveBeenCalledWith(
+      expect.objectContaining({ ownerKey: 'owner-a', projectId: 'ws-b' }),
+    );
+    expect(mocks.executeInstanceSql).not.toHaveBeenCalled();
+    expect(response.status).toBe(404);
   });
 
   it('rejects an empty or invalid SQL statement before execution', async () => {
@@ -99,12 +144,12 @@ describe('Phase 6 project database fail-closed behavior', () => {
     } as any);
 
     expect(response.status).toBe(400);
-    expect(mocks.executeProjectSql).not.toHaveBeenCalled();
+    expect(mocks.executeInstanceSql).not.toHaveBeenCalled();
   });
 
   it('reports table inspection as unavailable instead of an empty success', async () => {
     mocks.resolveWorkspaceOwner.mockResolvedValue({ ownerKey: 'owner-a', userId: 'user-a' });
-    mocks.listProjectTables.mockRejectedValue(new Error('ابتدا دیتابیس داخلی این پروژه را راه‌اندازی کنید.'));
+    mocks.resolveScopedInstance.mockResolvedValue(null);
 
     const response = await projectDbTablesLoader({
       request: new Request('http://localhost/api/project-db/tables?workspaceId=ws-a'),
@@ -112,7 +157,7 @@ describe('Phase 6 project database fail-closed behavior', () => {
       params: {},
     } as any);
 
-    expect(response.status).toBe(400);
+    expect(response.status).toBe(404);
 
     const payload = (await response.json()) as Record<string, unknown>;
 
@@ -132,6 +177,6 @@ describe('Phase 6 project database fail-closed behavior', () => {
     } as any);
 
     expect(response.status).toBe(401);
-    expect(mocks.executeProjectSql).not.toHaveBeenCalled();
+    expect(mocks.executeInstanceSql).not.toHaveBeenCalled();
   });
 });

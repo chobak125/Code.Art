@@ -108,6 +108,7 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
     model: resolvedModel,
     estimatedPromptChars,
     maxSteps: agentLoopEnabled ? Math.min(maxLLMSteps ?? 12, 12) : (maxLLMSteps ?? 1),
+    projectDatabase,
   });
 
   if (guard instanceof Response) {
@@ -246,15 +247,24 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
 
       if (part.type === 'error') {
         const err = part.error;
-        const message = err instanceof Error ? err.message : err ? String(err) : 'unknown error';
 
-        const details =
-          err && typeof err === 'object'
-            ? JSON.stringify(err, Object.getOwnPropertyNames(err))
-            : String(err ?? 'unknown error');
+        /*
+         * Phase 11 — no provider diagnostics in the log.
+         *
+         * The previous implementation serialized the whole error object. A
+         * provider SDK error routinely carries the request URL, and several
+         * providers embed the key in the query string, so this wrote the
+         * credential to the log. Only the error *type* is logged now; the
+         * message goes through the canonical safe-message mapper.
+         */
+        const errorType =
+          err instanceof Error
+            ? err.name
+            : err && typeof err === 'object'
+              ? ((err as { name?: unknown }).name ?? 'UnknownError')
+              : 'UnknownError';
 
-        logger.error(`Streaming provider error: ${message}`);
-        logger.error(`Streaming provider error details: ${details}`);
+        logger.error(`Streaming provider error (type=${errorType})`);
       }
     };
 

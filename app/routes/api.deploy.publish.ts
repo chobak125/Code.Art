@@ -2,6 +2,7 @@ import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router';
 import { z } from 'zod';
 import { readJsonBody } from '~/lib/.server/api/read-body';
 import type { RuntimeEnv } from '~/lib/.server/db/client';
+import { PublishDatabaseError } from '~/lib/.server/deployments/publish-database';
 import {
   getPublishBaseDomain,
   getWorkspaceDeployment,
@@ -14,6 +15,7 @@ import { resolveWorkspaceOwner } from '~/lib/.server/runtime/workspace-auth';
 const publishSchema = z.object({
   workspaceId: z.string().trim().min(1).max(80),
   slug: z.string().trim().max(60).optional(),
+  deployMode: z.enum(['static', 'fullstack']).optional(),
   filesSnapshot: z
     .array(
       z.object({
@@ -105,6 +107,7 @@ export async function action({ request, context }: ActionFunctionArgs) {
       workspaceId: parsed.data.workspaceId,
       requestedSlug: parsed.data.slug,
       filesSnapshot: parsed.data.filesSnapshot,
+      deployMode: parsed.data.deployMode,
       requestOrigin: url.origin,
       env,
     });
@@ -115,9 +118,15 @@ export async function action({ request, context }: ActionFunctionArgs) {
       publishBaseDomain: getPublishBaseDomain(env),
     });
   } catch (error) {
+    const code = error instanceof PublishDatabaseError ? error.code : undefined;
+
     return Response.json(
-      { ok: false, error: error instanceof Error ? error.message : 'انتشار پروژه با خطا مواجه شد.' },
-      { status: 500 },
+      {
+        ok: false,
+        code,
+        error: error instanceof Error ? error.message : 'انتشار پروژه با خطا مواجه شد.',
+      },
+      { status: code === 'database_unavailable' || code === 'database_migration_failed' ? 503 : 500 },
     );
   }
 }

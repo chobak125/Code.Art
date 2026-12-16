@@ -1,5 +1,6 @@
 import type { ActionFunctionArgs } from 'react-router';
 import { z } from 'zod';
+import { checkScopedRateLimit, rateLimitResponse } from '~/lib/.server/api/rate-limit';
 import { readJsonBody } from '~/lib/.server/api/read-body';
 import { prepareGuardedLlmExecution } from '~/lib/.server/billing/request-guard';
 import { getServerCodexStatus, runServerCodexQuickCompletion } from '~/lib/.server/codex/server-codex';
@@ -9,7 +10,9 @@ import { resolveProviderModelsForRouting } from '~/lib/.server/llm/resolve-routi
 import { streamText } from '~/lib/.server/llm/stream-text';
 import { runAiDrivenWebResearch } from '~/lib/.server/llm/unified-web-research';
 import { summarizeReasoning } from '~/lib/.server/orchestration/canonical-events';
+import { savePlanRevision } from '~/lib/.server/persistence/plan-repo';
 import { resolveWorkspaceOwner } from '~/lib/.server/runtime/workspace-auth';
+import { canonicalErrorResponse, classifyError, type CanonicalErrorCode } from '~/lib/common/canonical-error';
 import { formatPlanWorkspaceContext, type PlanWorkspaceContext } from '~/lib/common/project-context';
 import { LLMManager } from '~/lib/modules/llm/manager';
 import { AUTO_MODEL_ID, routeTaskToModel } from '~/lib/modules/llm/model-router';
@@ -58,7 +61,6 @@ const planRequestSchema = z.object({
 
 export const action = withSecurity(planAction, {
   allowedMethods: ['POST'],
-  rateLimit: false,
 });
 
 async function planAction({ request, context }: ActionFunctionArgs) {
@@ -69,12 +71,18 @@ async function planAction({ request, context }: ActionFunctionArgs) {
     const parsed = planRequestSchema.safeParse(raw);
 
     if (!parsed.success) {
-      return Response.json({ error: 'درخواست تولید پلن نامعتبر است.' }, { status: 400 });
+      return canonicalErrorResponse({
+        code: 'invalid_request',
+        message: 'درخواست تولید پلن نامعتبر است.',
+      });
     }
 
     body = parsed.data;
   } catch {
-    return Response.json({ error: 'خطا در خواندن درخواست پلن.' }, { status: 400 });
+    return canonicalErrorResponse({
+      code: 'invalid_request',
+      message: 'خطا در خواندن درخواست پلن.',
+    });
   }
 
   const env = context.cloudflare?.env as RuntimeEnv | undefined;
@@ -85,6 +93,7 @@ async function planAction({ request, context }: ActionFunctionArgs) {
   const wantsNdjson = (request.headers.get('accept') || '').includes('application/x-ndjson');
 
   let workspaceContext: PlanWorkspaceContext | undefined;
+  let ownerKey = 'local-workspace';
 
   if (body.workspaceId) {
     const owner = await resolveWorkspaceOwner(request, env);
@@ -93,6 +102,8 @@ async function planAction({ request, context }: ActionFunctionArgs) {
       return owner;
     }
 
+    ownerKey = owner.ownerKey;
+
     workspaceContext = await loadPlanWorkspaceContext({
       ownerKey: owner.ownerKey,
       workspaceId: body.workspaceId,
@@ -100,6 +111,24 @@ async function planAction({ request, context }: ActionFunctionArgs) {
       clientFallback: body.workspaceContext,
       env,
     });
+  }
+
+  /*
+   * Owner/model scoped budget.
+   *
+   * Plan generation used to opt out of the rate limiter entirely, which made
+   * it the most expensive endpoint in the product completely unbounded. The
+   * budget is evaluated per owner and per selected model so one caller cannot
+   * drain a shared model pool.
+   */
+  const scopedLimit = checkScopedRateLimit({
+    endpoint: '/api/plan',
+    ownerKey,
+    model: body.model,
+  });
+
+  if (!scopedLimit.allowed) {
+    return rateLimitResponse(scopedLimit);
   }
 
   const formattedWorkspaceContext = formatPlanWorkspaceContext(workspaceContext);
@@ -113,7 +142,8 @@ async function planAction({ request, context }: ActionFunctionArgs) {
       detail?: string;
     }) => void,
   ): Promise<
-    { ok: true; plan: StructuredPlan; source: string; modelUsed: string } | { ok: false; status: number; error: string }
+    | { ok: true; plan: StructuredPlan; source: string; modelUsed: string }
+    | { ok: false; status: number; error: string; code: CanonicalErrorCode }
   > => {
     const buildLlmPromptWithResearch = async (
       decideSearchWithAi?: (decisionPrompt: string) => Promise<string | null>,
@@ -160,13 +190,23 @@ async function planAction({ request, context }: ActionFunctionArgs) {
       const owner = await resolveWorkspaceOwner(request, env);
 
       if (owner instanceof Response) {
-        return { ok: false, status: owner.status, error: 'برای تولید پلن ابتدا وارد حساب کاربری خود شوید.' };
+        return {
+          ok: false,
+          status: owner.status,
+          error: 'برای تولید پلن ابتدا وارد حساب کاربری خود شوید.',
+          code: 'unauthorized',
+        };
       }
 
       const status = await getServerCodexStatus(owner.ownerKey, env);
 
       if (!status.installed || !status.loggedIn) {
-        return { ok: false, status: 401, error: status.hintFa || 'اکانت Codex CLI متصل نیست.' };
+        return {
+          ok: false,
+          status: 401,
+          error: status.hintFa || 'اکانت Codex CLI متصل نیست.',
+          code: 'provider_unavailable',
+        };
       }
 
       const lightRouted = routeTaskToModel({
@@ -213,6 +253,7 @@ async function planAction({ request, context }: ActionFunctionArgs) {
         ok: false,
         status: 502,
         error: 'پاسخ کامل پلن از مدل دریافت نشد (زمان تحلیل طولانی شد یا خروجی ناقص بود). لطفاً دوباره امتحان کنید.',
+        code: 'upstream_error',
       };
     }
 
@@ -240,8 +281,13 @@ async function planAction({ request, context }: ActionFunctionArgs) {
         const errBody = (await guard
           .clone()
           .json()
-          .catch(() => ({}))) as { message?: string };
-        return { ok: false, status: guard.status, error: errBody.message || 'خطا در بررسی دسترسی یا اعتبار.' };
+          .catch(() => ({}))) as { message?: string; code?: CanonicalErrorCode };
+        return {
+          ok: false,
+          status: guard.status,
+          error: errBody.message || 'خطا در بررسی دسترسی یا اعتبار.',
+          code: errBody.code ?? (guard.status === 402 ? 'internal_error' : 'provider_unavailable'),
+        };
       }
 
       try {
@@ -345,19 +391,61 @@ async function planAction({ request, context }: ActionFunctionArgs) {
           return { ok: true, plan: structured, source: 'llm', modelUsed: routed.model };
         }
 
-        return { ok: false, status: 502, error: 'خروجی پلن کامل نبود. لطفاً دوباره امتحان کنید.' };
-      } catch (error) {
-        await guard.settle({ promptTokens: 0, completionTokens: 0, failed: true });
-
         return {
           ok: false,
           status: 502,
+          error: 'خروجی پلن کامل نبود. لطفاً دوباره امتحان کنید.',
+          code: 'upstream_error',
+        };
+      } catch (error) {
+        await guard.settle({ promptTokens: 0, completionTokens: 0, failed: true });
+
+        const classified = classifyError(error);
+
+        return {
+          ok: false,
+          status: classified.code === 'timeout' ? 408 : 502,
           error: error instanceof Error ? error.message : 'خطا در ارتباط با مدل برای تولید پلن.',
+          code: classified.code,
         };
       }
     }
 
-    return { ok: false, status: 400, error: 'هیچ ارائه‌دهنده فعالی برای تولید پلن متصل نیست.' };
+    return {
+      ok: false,
+      status: 400,
+      error: 'هیچ ارائه‌دهنده فعالی برای تولید پلن متصل نیست.',
+      code: 'provider_unavailable',
+    };
+  };
+
+  /*
+   * Phase 9 — the generated plan is persisted as a **server-side revision**
+   * before it is handed to the client. The client cache is only a copy of
+   * this record, so a refresh, a logout/login, a device change and a
+   * reconnect all restore the same plan.
+   */
+  const persistGeneratedPlan = async (plan: StructuredPlan, ownerKey: string): Promise<StructuredPlan> => {
+    if (!body.workspaceId) {
+      return plan;
+    }
+
+    try {
+      const record = await savePlanRevision({
+        ownerKey,
+        workspaceId: body.workspaceId,
+        planId: plan.id,
+        title: plan.title,
+        markdown: plan.markdown,
+        originalPrompt: plan.originalPrompt,
+        env,
+      });
+
+      return { ...plan, version: record.revision };
+    } catch {
+      // A persistence failure must not lose the plan the user is looking at.
+      return plan;
+    }
   };
 
   if (wantsNdjson) {
@@ -378,12 +466,24 @@ async function planAction({ request, context }: ActionFunctionArgs) {
             const outcome = await executePlanPipeline((evt) => emit({ type: 'progress', ...evt }));
 
             if (outcome.ok) {
+              const owner = await resolveWorkspaceOwner(request, env);
+
+              if (!(owner instanceof Response)) {
+                outcome.plan = await persistGeneratedPlan(outcome.plan, owner.ownerKey);
+              }
+
               emit({ type: 'plan', plan: outcome.plan, source: outcome.source, modelUsed: outcome.modelUsed });
             } else {
-              emit({ type: 'error', error: outcome.error, status: outcome.status });
+              emit({ type: 'error', error: outcome.error, status: outcome.status, code: outcome.code });
             }
           } catch (err) {
-            emit({ type: 'error', error: err instanceof Error ? err.message : 'خطا در تولید پلن اجرایی.' });
+            const classified = classifyError(err);
+            emit({
+              type: 'error',
+              error: err instanceof Error ? err.message : 'خطا در تولید پلن اجرایی.',
+              status: classified.code === 'timeout' ? 408 : 500,
+              code: classified.code,
+            });
           } finally {
             try {
               controller.close();
@@ -407,8 +507,14 @@ async function planAction({ request, context }: ActionFunctionArgs) {
   const outcome = await executePlanPipeline();
 
   if (outcome.ok) {
+    const owner = await resolveWorkspaceOwner(request, env);
+
+    if (!(owner instanceof Response)) {
+      outcome.plan = await persistGeneratedPlan(outcome.plan, owner.ownerKey);
+    }
+
     return Response.json({ plan: outcome.plan, source: outcome.source, modelUsed: outcome.modelUsed });
   }
 
-  return Response.json({ error: outcome.error }, { status: outcome.status });
+  return canonicalErrorResponse({ code: outcome.code, message: outcome.error, status: outcome.status });
 }

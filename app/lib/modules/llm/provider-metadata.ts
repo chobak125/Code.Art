@@ -64,6 +64,7 @@ export const PROVIDER_METADATA = {
     getApiKeyLink: 'https://console.anthropic.com/settings/keys',
 
     config: {
+      baseUrl: 'https://api.anthropic.com/v1',
       apiTokenKey: 'ANTHROPIC_API_KEY',
     },
 
@@ -125,6 +126,7 @@ export const PROVIDER_METADATA = {
     getApiKeyLink: 'https://cloud.cerebras.ai/settings',
 
     config: {
+      baseUrl: 'https://api.cerebras.ai/v1',
       apiTokenKey: 'CEREBRAS_API_KEY',
     },
 
@@ -249,6 +251,7 @@ export const PROVIDER_METADATA = {
     getApiKeyLink: 'https://platform.deepseek.com/apiKeys',
 
     config: {
+      baseUrl: 'https://api.deepseek.com',
       apiTokenKey: 'DEEPSEEK_API_KEY',
     },
 
@@ -310,6 +313,7 @@ export const PROVIDER_METADATA = {
     getApiKeyLink: 'https://fireworks.ai/api-keys',
 
     config: {
+      baseUrl: 'https://api.fireworks.ai/v1',
       apiTokenKey: 'FIREWORKS_API_KEY',
     },
 
@@ -370,6 +374,7 @@ export const PROVIDER_METADATA = {
     getApiKeyLink: 'https://github.com/settings/personal-access-tokens',
 
     config: {
+      baseUrl: 'https://models.github.ai/inference',
       apiTokenKey: 'GITHUB_API_KEY',
     },
 
@@ -505,6 +510,7 @@ export const PROVIDER_METADATA = {
     getApiKeyLink: 'https://console.groq.com/keys',
 
     config: {
+      baseUrl: 'https://api.groq.com/openai/v1',
       apiTokenKey: 'GROQ_API_KEY',
     },
 
@@ -573,6 +579,7 @@ export const PROVIDER_METADATA = {
     getApiKeyLink: 'https://huggingface.co/settings/tokens',
 
     config: {
+      baseUrl: 'https://api-inference.huggingface.co/v1',
       apiTokenKey: 'HuggingFace_API_KEY',
     },
 
@@ -651,6 +658,7 @@ export const PROVIDER_METADATA = {
     getApiKeyLink: 'https://app.hyperbolic.xyz/settings',
 
     config: {
+      baseUrl: 'https://api.hyperbolic.xyz/v1',
       apiTokenKey: 'HYPERBOLIC_API_KEY',
     },
 
@@ -791,6 +799,7 @@ export const PROVIDER_METADATA = {
     getApiKeyLink: 'https://platform.moonshot.ai/console/api-keys',
 
     config: {
+      baseUrl: 'https://api.moonshot.ai/v1',
       apiTokenKey: 'MOONSHOT_API_KEY',
     },
 
@@ -857,6 +866,7 @@ export const PROVIDER_METADATA = {
     getApiKeyLink: 'https://platform.openai.com/api-keys',
 
     config: {
+      baseUrl: 'https://api.openai.com/v1',
       apiTokenKey: 'OPENAI_API_KEY',
     },
 
@@ -941,6 +951,7 @@ export const PROVIDER_METADATA = {
     getApiKeyLink: 'https://openrouter.ai/settings/keys',
 
     config: {
+      baseUrl: 'https://openrouter.ai/api/v1',
       apiTokenKey: 'OPEN_ROUTER_API_KEY',
     },
 
@@ -972,6 +983,7 @@ export const PROVIDER_METADATA = {
     getApiKeyLink: 'https://www.perplexity.ai/settings/api',
 
     config: {
+      baseUrl: 'https://api.perplexity.ai',
       apiTokenKey: 'PERPLEXITY_API_KEY',
     },
 
@@ -1002,6 +1014,7 @@ export const PROVIDER_METADATA = {
     getApiKeyLink: 'https://api.together.xyz/settings/api-keys',
 
     config: {
+      baseUrl: 'https://api.together.xyz/v1',
       baseUrlKey: 'TOGETHER_API_BASE_URL',
       apiTokenKey: 'TOGETHER_API_KEY',
     },
@@ -1035,6 +1048,7 @@ export const PROVIDER_METADATA = {
     getApiKeyLink: 'https://docs.x.ai/docs/quickstart#creating-an-api-key',
 
     config: {
+      baseUrl: 'https://api.x.ai/v1',
       apiTokenKey: 'XAI_API_KEY',
     },
 

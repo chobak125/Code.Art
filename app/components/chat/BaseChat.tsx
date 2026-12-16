@@ -105,6 +105,13 @@ interface BaseChatProps {
   selectedElement?: ElementInfo | null;
   setSelectedElement?: (element: ElementInfo | null) => void;
   addToolOutput?: (options: { tool: string; toolCallId: string; output: unknown }) => void;
+
+  /** Phase 10 — the conversation actions. Each one creates a new run. */
+  onEditMessage?: (messageId: string, text: string) => void;
+  onRegenerate?: (messageId: string) => void;
+  onRetry?: (messageId: string) => void;
+  onContinue?: (messageId: string) => void;
+  onBranch?: (messageId: string) => void;
 }
 
 export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
@@ -159,6 +166,11 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       addToolOutput = () => {
         throw new Error('addToolOutput not implemented');
       },
+      onEditMessage,
+      onRegenerate,
+      onRetry,
+      onContinue,
+      onBranch,
     },
     ref,
   ) => {
@@ -486,6 +498,11 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                     provider={provider}
                     model={model}
                     addToolResult={addToolOutput}
+                    onEditMessage={onEditMessage}
+                    onRegenerate={onRegenerate}
+                    onRetry={onRetry}
+                    onContinue={onContinue}
+                    onBranch={onBranch}
                   />
                 )}
                 {chatStarted && !Transcript && (

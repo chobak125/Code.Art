@@ -7,6 +7,18 @@ export interface StructuredPlan {
 }
 
 /**
+ * Phase 9 — the identity of a plan.
+ *
+ * A plan id is stable across its revisions: a revision of the same plan keeps
+ * the same id and only bumps `version`. Two different plans never share an
+ * id. The id is what the server scopes the revision history by, so it must
+ * not change when the user edits the plan.
+ */
+export function isSamePlan(a: StructuredPlan | null | undefined, b: StructuredPlan | null | undefined): boolean {
+  return Boolean(a && b && a.id === b.id);
+}
+
+/**
  * Adaptive Planning Prompt (Lovable / Cursor Plan Mode standard).
  * Zero rigid 7-section templates: instructs the AI to dynamically scale sections,
  * depth, and length to fit the exact scope of the user's request.
@@ -76,6 +88,7 @@ export function parseMarkdownPlanResponse(
   rawText: string,
   originalPrompt: string,
   previousVersion = 0,
+  planId?: string,
 ): StructuredPlan | null {
   const cleaned = rawText
     .replace(/^```(?:markdown|md)?\s*/i, '')
@@ -95,7 +108,7 @@ export function parseMarkdownPlanResponse(
   const title = headingMatch ? headingMatch[1].replace(/[*_`]/g, '').trim().slice(0, 120) : `پلن اجرایی CodeArt`;
 
   return {
-    id: `plan-${Date.now()}`,
+    id: planId?.trim() || `plan-${Date.now()}`,
     title,
     markdown: cleaned,
     originalPrompt,
@@ -107,6 +120,14 @@ export function serializeApprovedPlanToBuildPrompt(plan: StructuredPlan): string
   return [
     '[APPROVED CODEART IMPLEMENTATION PLAN — EXECUTE END-TO-END]',
     `عنوان پروژه: ${plan.title}`,
+
+    /*
+     * Phase 9 — the execution envelope carries the **approved revision**, so
+     * the journal and the prompt name the exact revision that was approved
+     * and not just "some plan".
+     */
+    `شناسه پلن: ${plan.id}`,
+    `نسخهٔ تأییدشده: ${plan.version}`,
     '',
     'درخواست اصلی کاربر:',
     plan.originalPrompt.trim(),

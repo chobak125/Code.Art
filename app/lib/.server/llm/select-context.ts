@@ -141,7 +141,7 @@ export async function selectContext(props: {
         `,
     model: provider.getModelInstance({
       model: currentModel,
-      serverEnv,
+      serverEnv: serverEnv as unknown as Record<string, string> | undefined,
       apiKeys,
       providerSettings,
     }),

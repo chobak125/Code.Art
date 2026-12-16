@@ -26,6 +26,24 @@ interface AssistantMessageProps {
   messageId?: string;
   onRewind?: (messageId: string) => void;
   onFork?: (messageId: string) => void;
+
+  /** Regenerates this answer with the same prompt, context and model selection. */
+  onRegenerate?: (messageId: string) => void;
+
+  /** Retries a failed run from its last valid checkpoint. */
+  onRetry?: (messageId: string) => void;
+
+  /** Continues the conversation from this message. */
+  onContinue?: (messageId: string) => void;
+
+  /** The real status of the run that produced this message. */
+  runStatus?: 'queued' | 'running' | 'blocked' | 'failed' | 'cancelled' | 'completed';
+
+  /** The revision of this message inside its branch. */
+  revision?: number;
+
+  /** The branch this message belongs to. */
+  rootRunId?: string;
   append?: (message: UIMessage) => void;
   chatMode?: 'discuss' | 'build';
   setChatMode?: (mode: 'discuss' | 'build') => void;
@@ -37,6 +55,21 @@ interface AssistantMessageProps {
   /** When true, the parent message is still receiving tokens from the LLM. */
   isStreaming?: boolean;
 }
+
+/**
+ * Phase 10 — the real status of a run, shown instead of a spinner.
+ *
+ * The labels are shared with the user message bubble so both sides of a turn
+ * describe the same run in the same words.
+ */
+export const RUN_STATUS_LABELS: Record<string, string> = {
+  queued: 'در صف',
+  running: 'در حال اجرا',
+  blocked: 'متوقف‌شده',
+  failed: 'ناموفق',
+  cancelled: 'لغو شده',
+  completed: 'کامل شده',
+};
 
 function openArtifactInWorkbench(filePath: string) {
   filePath = normalizedFilePath(filePath);
@@ -69,6 +102,12 @@ export const AssistantMessage = memo(
     messageId,
     onRewind,
     onFork,
+    onRegenerate,
+    onRetry,
+    onContinue,
+    runStatus,
+    revision,
+    rootRunId,
     append,
     chatMode,
     setChatMode,
@@ -140,6 +179,33 @@ export const AssistantMessage = memo(
       (annotation) => annotation.type === 'toolCall',
     ) as ToolCallAnnotation[];
 
+    const runStatusLabel = runStatus ? RUN_STATUS_LABELS[runStatus] : undefined;
+
+    const runMeta = (runStatusLabel || (revision && revision > 1) || rootRunId) && (
+      <div className="flex items-center gap-2 text-xs text-bolt-elements-textSecondary mt-1">
+        {runStatusLabel && (
+          <span
+            data-run-status={runStatus}
+            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 bg-bolt-elements-bg-secondary"
+          >
+            {runStatusLabel}
+          </span>
+        )}
+        {revision && revision > 1 && (
+          <span data-run-revision={revision} title="نسخهٔ این پاسخ در شاخهٔ گفتگو">
+            نسخه {revision}
+          </span>
+        )}
+        {rootRunId && (
+          <span data-run-root={rootRunId} title="شاخهٔ گفتگو" className="truncate max-w-[12rem]">
+            شاخه {rootRunId.slice(0, 8)}
+          </span>
+        )}
+      </div>
+    );
+
+    const hasConversationActions = Boolean(onRegenerate || onRetry || onContinue);
+
     return (
       <div className="overflow-hidden w-full">
         <>
@@ -202,48 +268,80 @@ export const AssistantMessage = memo(
                   )}
                 </div>
               )}
-              {(onRewind || onFork || (messageId && hasTimelineForMessage(messageId))) && messageId && (
-                <div className="flex gap-2 flex-col lg:flex-row ms-auto">
-                  {hasTimelineForMessage(messageId) && (
-                    <WithTooltip tooltip="جزئیات مسیر اجرا">
-                      <button
-                        aria-label="جزئیات مسیر اجرا"
-                        onClick={() => {
-                          if (openTimelineForMessage(messageId)) {
-                            workbenchStore.showWorkbench.set(true);
-                            workbenchStore.selectWorkbenchView('details', { userInitiated: true });
-                          }
-                        }}
-                        key="i-ph:list-bullets"
-                        className="i-ph:list-bullets text-xl text-bolt-elements-textSecondary hover:text-accent-400 transition-colors"
-                      />
-                    </WithTooltip>
-                  )}
-                  {onRewind && (
-                    <WithTooltip tooltip="بازگشت به این مرحله">
-                      <button
-                        aria-label="بازگشت به این مرحله"
-                        onClick={() => onRewind(messageId)}
-                        key="i-ph:arrow-u-up-left"
-                        className="i-ph:arrow-u-up-left text-xl text-bolt-elements-textSecondary hover:text-bolt-elements-textPrimary transition-colors"
-                      />
-                    </WithTooltip>
-                  )}
-                  {onFork && (
-                    <WithTooltip tooltip="انشعاب گفتگو از این پیام">
-                      <button
-                        onClick={() => onFork(messageId)}
-                        key="i-ph:git-fork"
-                        className="i-ph:git-fork text-xl text-bolt-elements-textSecondary hover:text-bolt-elements-textPrimary transition-colors"
-                      />
-                    </WithTooltip>
-                  )}
-                </div>
-              )}
+              {(onRewind || onFork || hasConversationActions || (messageId && hasTimelineForMessage(messageId))) &&
+                messageId && (
+                  <div className="flex gap-2 flex-col lg:flex-row ms-auto">
+                    {hasTimelineForMessage(messageId) && (
+                      <WithTooltip tooltip="جزئیات مسیر اجرا">
+                        <button
+                          aria-label="جزئیات مسیر اجرا"
+                          onClick={() => {
+                            if (openTimelineForMessage(messageId)) {
+                              workbenchStore.showWorkbench.set(true);
+                              workbenchStore.selectWorkbenchView('details', { userInitiated: true });
+                            }
+                          }}
+                          key="i-ph:list-bullets"
+                          className="i-ph:list-bullets text-xl text-bolt-elements-textSecondary hover:text-accent-400 transition-colors"
+                        />
+                      </WithTooltip>
+                    )}
+                    {onRewind && (
+                      <WithTooltip tooltip="بازگشت به این مرحله">
+                        <button
+                          aria-label="بازگشت به این مرحله"
+                          onClick={() => onRewind(messageId)}
+                          key="i-ph:arrow-u-up-left"
+                          className="i-ph:arrow-u-up-left text-xl text-bolt-elements-textSecondary hover:text-bolt-elements-textPrimary transition-colors"
+                        />
+                      </WithTooltip>
+                    )}
+                    {onFork && (
+                      <WithTooltip tooltip="انشعاب گفتگو از این پیام">
+                        <button
+                          onClick={() => onFork(messageId)}
+                          key="i-ph:git-fork"
+                          className="i-ph:git-fork text-xl text-bolt-elements-textSecondary hover:text-bolt-elements-textPrimary transition-colors"
+                        />
+                      </WithTooltip>
+                    )}
+                    {onRegenerate && (
+                      <WithTooltip tooltip="تولید دوبارهٔ این پاسخ">
+                        <button
+                          aria-label="تولید دوبارهٔ این پاسخ"
+                          onClick={() => onRegenerate(messageId)}
+                          key="i-ph:arrow-clockwise"
+                          className="i-ph:arrow-clockwise text-xl text-bolt-elements-textSecondary hover:text-bolt-elements-textPrimary transition-colors"
+                        />
+                      </WithTooltip>
+                    )}
+                    {onContinue && (
+                      <WithTooltip tooltip="ادامه از این پیام">
+                        <button
+                          aria-label="ادامه از این پیام"
+                          onClick={() => onContinue(messageId)}
+                          key="i-ph:play"
+                          className="i-ph:play text-xl text-bolt-elements-textSecondary hover:text-bolt-elements-textPrimary transition-colors"
+                        />
+                      </WithTooltip>
+                    )}
+                    {onRetry && (
+                      <WithTooltip tooltip="تلاش دوباره">
+                        <button
+                          aria-label="تلاش دوباره"
+                          onClick={() => onRetry(messageId)}
+                          key="i-ph:arrow-u-up-left"
+                          className="i-ph:arrow-u-up-left text-xl text-bolt-elements-textSecondary hover:text-bolt-elements-textPrimary transition-colors"
+                        />
+                      </WithTooltip>
+                    )}
+                  </div>
+                )}
             </div>
           </div>
         </>
         <ThinkingDetails text={reasoningText} />
+        {runMeta}
         {chatMode === 'build' && toolInvocations && toolInvocations.length > 0 && (
           <ToolInvocations
             toolInvocations={toolInvocations}

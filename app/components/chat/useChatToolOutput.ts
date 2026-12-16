@@ -14,6 +14,7 @@ import { executeTextUtility, getPluginToolName, isSupportedAdapter } from '~/lib
 import { pluginDatabase } from '~/lib/plugins/database';
 import { pluginManifestSchema } from '~/lib/plugins/schema';
 import { PROJECT_TOOL_NAMES } from '~/lib/runtime/projectMcp.tools';
+import { activeRunId, collectBranchRunIds, findEffect, recordEffect } from '~/lib/stores/conversationRuns';
 import { workbenchStore } from '~/lib/stores/workbench';
 import { TOOL_EXECUTION_APPROVAL } from '~/utils/constants';
 import { resolveProjectCallContext } from '~/utils/projectCallContext';
@@ -192,6 +193,24 @@ export function useChatToolOutput(
         return;
       }
 
+      /*
+       * Phase 10 — the effect ledger.
+       *
+       * A retry continues the branch of the failed run. When the very same
+       * call already produced a result in that branch, the recorded result is
+       * reused instead of executing it again, so a retry cannot write the same
+       * file or mutate the same database row twice.
+       */
+      const runId = activeRunId.get();
+      const branchRunIds = collectBranchRunIds(undefined, runId ?? undefined);
+      const recorded = runId ? findEffect(branchRunIds, tool, input) : undefined;
+
+      if (recorded) {
+        addToolOutput({ tool, toolCallId, output: recorded.output });
+
+        return;
+      }
+
       executingProjectCallsRef.current.add(toolCallId);
 
       const abortController = new AbortController();
@@ -226,6 +245,11 @@ export function useChatToolOutput(
                 error: mcpResult.structuredContent?.error ?? (resultText || 'Project MCP tool failed.'),
               }
             : (mcpResult.structuredContent ?? { content: mcpResult.content ?? [] });
+
+          if (runId) {
+            recordEffect(runId, tool, input, toolOutput);
+          }
+
           addToolOutput({ tool, toolCallId, output: toolOutput });
         })
         .catch((error) => {

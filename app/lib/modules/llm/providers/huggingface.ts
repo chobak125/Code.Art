@@ -2,19 +2,14 @@ import { createOpenAI } from '@ai-sdk/openai';
 import type { LanguageModel } from 'ai';
 import { BaseProvider } from '~/lib/modules/llm/base-provider';
 import { PROVIDER_METADATA } from '~/lib/modules/llm/provider-metadata';
-import type { IProviderSetting } from '~/types/model';
+import type { ProviderModelInstanceOptions } from '~/lib/modules/llm/types';
 
 export default class HuggingFaceProvider extends BaseProvider {
   constructor() {
     super(PROVIDER_METADATA.HuggingFace);
   }
 
-  getModelInstance(options: {
-    model: string;
-    serverEnv: Env;
-    apiKeys?: Record<string, string>;
-    providerSettings?: Record<string, IProviderSetting>;
-  }): LanguageModel {
+  getModelInstance(options: ProviderModelInstanceOptions): LanguageModel {
     const { model, serverEnv, apiKeys, providerSettings } = options;
 
     const { apiKey } = this.getProviderBaseUrlAndKey({
@@ -30,7 +25,7 @@ export default class HuggingFaceProvider extends BaseProvider {
     }
 
     const openai = createOpenAI({
-      baseURL: 'https://api-inference.huggingface.co/v1/',
+      baseURL: this.config.baseUrl,
       apiKey,
     });
 

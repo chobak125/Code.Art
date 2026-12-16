@@ -1,5 +1,6 @@
 import type { ActionFunctionArgs } from 'react-router';
 import { z } from 'zod';
+import { checkScopedRateLimit, rateLimitResponse } from '~/lib/.server/api/rate-limit';
 import { readJsonBody } from '~/lib/.server/api/read-body';
 import { prepareGuardedLlmExecution } from '~/lib/.server/billing/request-guard';
 import { getServerCodexStatus, runServerCodexQuickCompletion } from '~/lib/.server/codex/server-codex';
@@ -7,6 +8,7 @@ import type { RuntimeEnv } from '~/lib/.server/db/client';
 import { resolveProviderModelsForRouting } from '~/lib/.server/llm/resolve-routing-models';
 import { streamText } from '~/lib/.server/llm/stream-text';
 import { resolveWorkspaceOwner } from '~/lib/.server/runtime/workspace-auth';
+import { canonicalErrorResponse, classifyError } from '~/lib/common/canonical-error';
 import { LLMManager } from '~/lib/modules/llm/manager';
 import { AUTO_MODEL_ID, routeTaskToModel } from '~/lib/modules/llm/model-router';
 import {
@@ -138,7 +140,6 @@ export function buildClarifyLlmPrompt(userPrompt: string, conversationSummary?: 
 
 export const action = withSecurity(clarifyAction, {
   allowedMethods: ['POST'],
-  rateLimit: false,
 });
 
 async function clarifyAction({ request, context }: ActionFunctionArgs) {
@@ -149,54 +150,127 @@ async function clarifyAction({ request, context }: ActionFunctionArgs) {
     const parsed = clarifySchema.safeParse(raw);
 
     if (!parsed.success) {
-      return Response.json(NO_CLARIFICATION, { status: 400 });
+      return canonicalErrorResponse({
+        code: 'invalid_request',
+        message: 'درخواست Clarify نامعتبر است.',
+      });
     }
 
     body = parsed.data;
   } catch {
-    return Response.json(NO_CLARIFICATION, { status: 200 });
+    return canonicalErrorResponse({
+      code: 'invalid_request',
+      message: 'خطا در خواندن درخواست Clarify.',
+    });
   }
 
   if (!shouldAskDiscoveryQuestions(body.prompt, body.mode)) {
-    return Response.json(NO_CLARIFICATION);
+    /*
+     * "No clarification is needed" is a legitimate success, not a failure.
+     * It keeps the 200 status and the sentinel body so the client can carry
+     * on without asking anything.
+     */
+    return Response.json({ ...NO_CLARIFICATION, source: 'context-synthesizer' });
   }
 
   const env = context.cloudflare?.env as RuntimeEnv | undefined;
+
+  /*
+   * Owner-scoped budget for the auxiliary engines.
+   *
+   * Clarify used to opt out of rate limiting entirely, so a caller could
+   * trigger an unbounded number of provider round-trips through this route.
+   */
+  const scopedLimit = checkScopedRateLimit({
+    endpoint: '/api/clarify',
+    ownerKey: 'local-workspace',
+    model: body.model,
+  });
+
+  if (!scopedLimit.allowed) {
+    return rateLimitResponse(scopedLimit);
+  }
+
+  /*
+   * A failure of the clarification engine must NOT be reported as
+   * "no clarification needed".
+   *
+   * Before Phase 11 every error path returned the `NO_CLARIFICATION`
+   * sentinel with a 200 status, so a timeout or a missing credential was
+   * indistinguishable from a perfectly clear request. The client silently
+   * proceeded to build without ever asking the clarifying question.
+   *
+   * The rule now is:
+   *  - the engine produced a valid plan  → return it (200);
+   *  - the engine produced no plan because nothing needs clarifying → return
+   *    the sentinel (200);
+   *  - the engine failed                → return the canonical error
+   *    envelope with a retryable code and a non-2xx status.
+   */
+  let lastFailure: { code: string; message: string; status: number } | null = null;
 
   // 1. Dynamic AI analysis for Codex CLI (with generous 25s timeout so it never falls back prematurely)
   if (body.provider === 'CodexCLI') {
     try {
       const owner = await resolveWorkspaceOwner(request, env);
 
-      if (!(owner instanceof Response)) {
-        const status = await getServerCodexStatus(owner.ownerKey, env);
-
-        if (status.installed && status.loggedIn) {
-          const routed = routeTaskToModel({
-            requestedModel: AUTO_MODEL_ID,
-            availableModels: status.models ?? [],
-            taskKind: 'suggestions',
-          });
-          const rawText = await runServerCodexQuickCompletion({
-            ownerKey: owner.ownerKey,
-            prompt: buildClarifyLlmPrompt(body.prompt, body.conversationSummary),
-            model: routed.model,
-            env,
-            timeoutMs: 45_000,
-          });
-
-          const dynamicPlan = rawText ? parseDynamicDiscoveryJson(rawText) : null;
-
-          if (dynamicPlan) {
-            return Response.json({ ...dynamicPlan, source: 'codex-ai' });
-          }
-        }
+      if (owner instanceof Response) {
+        return owner;
       }
-    } catch {
-      /* never show static canned questions on error — proceed directly */
+
+      const status = await getServerCodexStatus(owner.ownerKey, env);
+
+      if (status.installed && status.loggedIn) {
+        const routed = routeTaskToModel({
+          requestedModel: AUTO_MODEL_ID,
+          availableModels: status.models ?? [],
+          taskKind: 'suggestions',
+        });
+        const rawText = await runServerCodexQuickCompletion({
+          ownerKey: owner.ownerKey,
+          prompt: buildClarifyLlmPrompt(body.prompt, body.conversationSummary),
+          model: routed.model,
+          env,
+          timeoutMs: 45_000,
+        });
+
+        const dynamicPlan = rawText ? parseDynamicDiscoveryJson(rawText) : null;
+
+        if (dynamicPlan) {
+          return Response.json({ ...dynamicPlan, source: 'codex-ai' });
+        }
+
+        lastFailure = {
+          code: 'upstream_error',
+          message: 'پاسخ معتبر از موتور Clarify دریافت نشد.',
+          status: 502,
+        };
+      } else {
+        lastFailure = {
+          code: 'provider_unavailable',
+          message: status.hintFa || 'اکانت Codex CLI متصل نیست.',
+          status: 503,
+        };
+      }
+    } catch (error) {
+      const classified = classifyError(error);
+      lastFailure = {
+        code: classified.code,
+        message: classified.message,
+        status: classified.code === 'timeout' ? 408 : 502,
+      };
     }
 
-    return Response.json(NO_CLARIFICATION);
+    if (lastFailure) {
+      return canonicalErrorResponse({
+        code: lastFailure.code as never,
+        message: lastFailure.message,
+        status: lastFailure.status,
+        source: 'codex-ai',
+      });
+    }
+
+    return Response.json({ ...NO_CLARIFICATION, source: 'codex-ai' });
   }
 
   // 2. Dynamic AI analysis for User API Keys & Admin Site Credit Models
@@ -219,48 +293,84 @@ async function clarifyAction({ request, context }: ActionFunctionArgs) {
         maxSteps: 1,
       });
 
-      if (!(guard instanceof Response)) {
-        try {
-          const result = await streamText({
-            messages: [
-              {
-                role: 'user',
-                parts: [
-                  {
-                    type: 'text',
-                    text: `[Model: ${routed.model}]\n\n[Provider: ${body.provider}]\n\n${buildClarifyLlmPrompt(body.prompt, body.conversationSummary)}`,
-                  },
-                ],
-              },
-            ],
-            env: guard.serverEnv as any,
-            apiKeys: guard.apiKeys,
-            providerSettings: guard.providerSettings,
-            options: { maxOutputTokens: 900 },
-          });
+      if (guard instanceof Response) {
+        const errBody = (await guard
+          .clone()
+          .json()
+          .catch(() => ({}))) as { message?: string; code?: string };
 
-          const text = await result.text;
-          const usage = await Promise.resolve(result.usage).catch(() => undefined);
-          await guard.settle({
-            promptTokens: usage?.inputTokens ?? 0,
-            completionTokens: usage?.outputTokens ?? 0,
-            totalTokens: usage?.totalTokens ?? 0,
-          });
-
-          const dynamicPlan = parseDynamicDiscoveryJson(text);
-
-          if (dynamicPlan) {
-            return Response.json({ ...dynamicPlan, source: 'llm-ai' });
-          }
-        } catch (err) {
-          await guard.settle({ promptTokens: 0, completionTokens: 0, failed: true });
-          throw err;
-        }
+        return canonicalErrorResponse({
+          code: (errBody.code as never) ?? 'provider_unavailable',
+          message: errBody.message || 'دسترسی یا اعتبار لازم برای اجرای Clarify در دسترس نیست.',
+          status: guard.status,
+          source: 'llm-ai',
+        });
       }
-    } catch {
-      /* never show static canned questions on error — proceed directly */
+
+      try {
+        const result = await streamText({
+          messages: [
+            {
+              role: 'user',
+              parts: [
+                {
+                  type: 'text',
+                  text: `[Model: ${routed.model}]\n\n[Provider: ${body.provider}]\n\n${buildClarifyLlmPrompt(body.prompt, body.conversationSummary)}`,
+                },
+              ],
+            },
+          ],
+          env: guard.serverEnv as any,
+          apiKeys: guard.apiKeys,
+          providerSettings: guard.providerSettings,
+          options: { maxOutputTokens: 900 },
+        });
+
+        const text = await result.text;
+        const usage = await Promise.resolve(result.usage).catch(() => undefined);
+        await guard.settle({
+          promptTokens: usage?.inputTokens ?? 0,
+          completionTokens: usage?.outputTokens ?? 0,
+          totalTokens: usage?.totalTokens ?? 0,
+        });
+
+        const dynamicPlan = parseDynamicDiscoveryJson(text);
+
+        if (dynamicPlan) {
+          return Response.json({ ...dynamicPlan, source: 'llm-ai' });
+        }
+
+        return canonicalErrorResponse({
+          code: 'upstream_error',
+          message: 'پاسخ معتبر از موتور Clarify دریافت نشد.',
+          status: 502,
+          source: 'llm-ai',
+        });
+      } catch (err) {
+        await guard.settle({ promptTokens: 0, completionTokens: 0, failed: true });
+        throw err;
+      }
+    } catch (error) {
+      const classified = classifyError(error);
+
+      return canonicalErrorResponse({
+        code: classified.code,
+        message: classified.message,
+        status: classified.code === 'timeout' ? 408 : 502,
+        source: 'llm-ai',
+      });
     }
   }
 
-  return Response.json(NO_CLARIFICATION);
+  /*
+   * No provider was selected at all. This is a configuration problem, not a
+   * "nothing to clarify" answer, so it must not be reported as the
+   * `NO_CLARIFICATION` sentinel.
+   */
+  return canonicalErrorResponse({
+    code: 'provider_unavailable',
+    message: 'هیچ ارائه‌دهنده فعالی برای اجرای Clarify انتخاب نشده است.',
+    status: 400,
+    source: 'llm-ai',
+  });
 }

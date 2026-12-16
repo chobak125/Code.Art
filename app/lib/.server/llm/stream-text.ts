@@ -357,7 +357,7 @@ export async function streamText(props: {
   // Honor explicit routing options. Forcing require_parameters can exclude usable OpenRouter providers.
   const selectedModel = provider.getModelInstance({
     model: modelDetails.name,
-    serverEnv,
+    serverEnv: serverEnv as unknown as Record<string, string> | undefined,
     apiKeys,
     providerSettings,
   });

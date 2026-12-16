@@ -37,6 +37,14 @@ import {
   createAutoHealState,
   evaluateAutoHealAttempt,
 } from '~/lib/orchestrator/auto-heal-controller';
+import {
+  buildBranchAction,
+  buildContinueAction,
+  buildEditAction,
+  buildRegenerateAction,
+  buildRetryAction,
+  type ConversationActionResult,
+} from '~/lib/orchestrator/conversation-actions';
 import { createExecutionRunId } from '~/lib/orchestrator/execution-product-contract';
 import { serializeApprovedPlanToBuildPrompt, type StructuredPlan } from '~/lib/orchestrator/plan-protocol';
 import {
@@ -53,8 +61,20 @@ import {
 } from '~/lib/orchestrator/unified-build-pipeline';
 import { journeys } from '~/lib/performance/metrics';
 import { description, useChatHistory } from '~/lib/persistence';
+import {
+  reserveConversationRun,
+  updateConversationRunStatus as persistConversationRunStatus,
+} from '~/lib/persistence/conversationRunPersistence';
 import type { IChatMetadata } from '~/lib/persistence/db';
-import { createMessage, getMessageParts, getMessageText, getToolName } from '~/lib/persistence/messageMigration';
+import {
+  createMessage,
+  getMessageParts,
+  getMessageText,
+  getToolName,
+  withMessageRunInfo,
+  type AnyMessage,
+} from '~/lib/persistence/messageMigration';
+import { resolveApprovedPlan, restorePlan, savePlanToServer } from '~/lib/persistence/planPersistence';
 import { chatId } from '~/lib/persistence/useChatHistory';
 import type { PluginManifest } from '~/lib/plugins/schema';
 import { compileRulesAndSkillsPrompt } from '~/lib/rules-skills/types';
@@ -68,6 +88,7 @@ import {
 import { authStore, getApiBaseUrl, getClientHeaders, refreshAuthSession } from '~/lib/stores/auth';
 import { recordCanonicalProgress, resetCanonicalActivity } from '~/lib/stores/canonicalActivity';
 import { chatStore } from '~/lib/stores/chat';
+import { setActiveRun, setMessageRunMetadata, setRunStatus } from '~/lib/stores/conversationRuns';
 import { logStore } from '~/lib/stores/logs';
 import { useMCPStore } from '~/lib/stores/mcp';
 import { usePluginStore } from '~/lib/stores/plugins';
@@ -465,8 +486,20 @@ export const ChatImpl = memo(
     /*
      * One canonical run id per turn, shared by the server journal, the timeline
      * persistence and the reconnect/replay flow.
+     *
+     * Phase 10: the id is consumed by the request that is sent and released
+     * again when the turn ends. Reusing it would make the server reject the
+     * second turn of a conversation as a replay of the first one, so every turn
+     * gets its own run.
      */
     const currentRunIdRef = useRef<string | null>(null);
+
+    /*
+     * Phase 10: a conversation action (edit, regenerate, retry, continue) knows
+     * the run it must use before the request is built, so the id is prepared
+     * here and consumed by the transport body.
+     */
+    const pendingRunIdRef = useRef<string | null>(null);
 
     const [transport] = useState(
       () =>
@@ -483,7 +516,10 @@ export const ChatImpl = memo(
              * One canonical run id per turn so the server journal, the timeline and
              * the reconnect flow all address the same run.
              */
-            if (!currentRunIdRef.current) {
+            if (pendingRunIdRef.current) {
+              currentRunIdRef.current = pendingRunIdRef.current;
+              pendingRunIdRef.current = null;
+            } else if (!currentRunIdRef.current) {
               currentRunIdRef.current = createExecutionRunId('api');
             }
 
@@ -556,6 +592,21 @@ export const ChatImpl = memo(
         setFakeLoading(false);
         finishActivityTimelineTurn();
         resetCanonicalActivity();
+
+        /*
+         * Phase 10: the failure is a real terminal state of the run. The UI
+         * shows it and the server keeps it, so a retry can start from it
+         * instead of from an unknown state.
+         */
+        if (currentRunIdRef.current) {
+          setRunStatus(currentRunIdRef.current, 'failed');
+          void persistConversationRunStatus({
+            workspaceId: getIsolatedWorkspaceId(),
+            runId: currentRunIdRef.current,
+            status: 'failed',
+          });
+        }
+
         void refreshAuthSession(true);
         handleError(e, 'chat');
       },
@@ -571,6 +622,31 @@ export const ChatImpl = memo(
             workspaceId: getIsolatedWorkspaceId(),
           });
         }
+
+        /*
+         * Phase 10: the run reached a terminal state. The status is recorded on
+         * the server so a retry or a regenerate in another device knows what
+         * happened, and the run id is released so the next turn gets its own.
+         */
+        if (currentRunIdRef.current) {
+          setRunStatus(currentRunIdRef.current, 'completed');
+          void persistConversationRunStatus({
+            workspaceId: getIsolatedWorkspaceId(),
+            runId: currentRunIdRef.current,
+            status: 'completed',
+          });
+
+          if (message?.id) {
+            setMessageRunMetadata(message.id, {
+              runId: currentRunIdRef.current,
+              rootRunId: currentRunIdRef.current,
+              revision: 1,
+            });
+          }
+        }
+
+        currentRunIdRef.current = null;
+        setActiveRun(null);
 
         const userMessages = messagesRef.current.filter((item) => item.role === 'user');
 
@@ -745,34 +821,63 @@ export const ChatImpl = memo(
         pendingDiscoveryStore.set(null);
 
         const nextChatKey = chatId.get() || 'default';
-        const restoredPlan = loadPersistedPlan(nextChatKey);
 
-        if (restoredPlan) {
-          activePlanStore.set({
-            plan: restoredPlan,
-            chatKey: nextChatKey,
-            onApproveAndBuild: (approvedPlan) => {
-              persistActivePlan(nextChatKey, null);
-              requestSettingsRef.current = {
-                ...requestSettingsRef.current,
-                chatMode: 'build',
-                agentMode: true,
-              };
-              setChatMode('build');
-              setAgentMode(true);
-              workbenchStore.clearUserSelectedView();
-              workbenchStore.selectWorkbenchView('code', { userInitiated: false });
+        /*
+         * Phase 9 — the server is the source of truth for the plan. The local
+         * cache only makes the plan visible before the network answers; the
+         * server record is what survives a refresh, a logout/login, a device
+         * change and a reconnect.
+         */
+        const restoreServerPlan = async () => {
+          const restoredPlan = (await restorePlan(nextChatKey)) ?? loadPersistedPlan(nextChatKey);
 
-              const buildBrief = serializeApprovedPlanToBuildPrompt(approvedPlan);
-              void sendMessageRef.current?.({} as React.UIEvent, buildBrief, {
-                skipDiscovery: true,
-                forceMode: 'build',
-              });
-            },
-          });
-        } else {
-          activePlanStore.set(null);
-        }
+          if (restoredPlan) {
+            activePlanStore.set({
+              plan: restoredPlan,
+              chatKey: nextChatKey,
+              onApproveAndBuild: (approvedPlan) => {
+                /*
+                 * Phase 9 — the execution envelope must be built from the
+                 * revision the server approved, not from whatever the client
+                 * happens to hold. A plan that was edited after the approval
+                 * is refused here instead of being executed by accident.
+                 */
+                void resolveApprovedPlan(nextChatKey, approvedPlan.id, approvedPlan.version)
+                  .then((approved) => {
+                    if (!approved) {
+                      toast.error('این نسخهٔ پلن دیگر معتبر نیست؛ لطفاً آخرین نسخه را دوباره تأیید کنید.');
+
+                      return;
+                    }
+
+                    persistActivePlan(nextChatKey, null);
+                    requestSettingsRef.current = {
+                      ...requestSettingsRef.current,
+                      chatMode: 'build',
+                      agentMode: true,
+                    };
+                    setChatMode('build');
+                    setAgentMode(true);
+                    workbenchStore.clearUserSelectedView();
+                    workbenchStore.selectWorkbenchView('code', { userInitiated: false });
+
+                    const buildBrief = serializeApprovedPlanToBuildPrompt(approved);
+                    void sendMessageRef.current?.({} as React.UIEvent, buildBrief, {
+                      skipDiscovery: true,
+                      forceMode: 'build',
+                    });
+                  })
+                  .catch(() => {
+                    toast.error('تأیید پلن روی سرور ناموفق بود.');
+                  });
+              },
+            });
+          } else {
+            activePlanStore.set(null);
+          }
+        };
+
+        void restoreServerPlan();
       }
 
       parseMessages(initialMessages, false);
@@ -1076,6 +1181,7 @@ export const ChatImpl = memo(
         });
 
         let discoveryPlan: DiscoveryPlan | null = null;
+        let clarifyFailure: { message: string; code: string; action: string } | null = null;
 
         try {
           const resp = await fetchWithRetry(
@@ -1110,11 +1216,60 @@ export const ChatImpl = memo(
                 questions: dynamicData.questions,
               };
             }
+          } else {
+            /*
+             * Phase 11 — the clarify route now reports a real failure instead
+             * of the `NO_CLARIFICATION` sentinel. Silently ignoring it would
+             * rebuild the ambiguity the user asked us to resolve, so the
+             * failure is surfaced and the request is retried by the user.
+             */
+            const errorBody = (await resp.json().catch(() => ({}))) as {
+              message?: string;
+              code?: string;
+              action?: string;
+            };
+
+            clarifyFailure = {
+              message: errorBody.message || 'دریافت پرسش‌های تکمیلی با خطا مواجه شد.',
+              code: errorBody.code || 'upstream_error',
+              action: errorBody.action || 'retry',
+            };
           }
-        } catch {
-          discoveryPlan = null;
+        } catch (error) {
+          clarifyFailure = {
+            message: error instanceof Error ? error.message : 'ارتباط با سرویس Clarify برقرار نشد.',
+            code: 'upstream_error',
+            action: 'retry',
+          };
         } finally {
           clearBuildStage();
+        }
+
+        if (clarifyFailure) {
+          /*
+           * A failed clarification is not "nothing to clarify". The build is
+           * stopped so the user can retry explicitly instead of the agent
+           * silently guessing at the ambiguity.
+           */
+          toast.error(clarifyFailure.message);
+
+          const failedUserMsgId = `clarify-u-${Date.now()}`;
+          const failedAssistantMsgId = `clarify-a-${Date.now() + 1}`;
+
+          setMessages([
+            ...messages,
+            createMessage({ id: failedUserMsgId, role: 'user', text: messageContent }) as unknown as UIMessage,
+            createMessage({
+              id: failedAssistantMsgId,
+              role: 'assistant',
+              text: clarifyFailure.message,
+            }) as unknown as UIMessage,
+          ]);
+
+          setFakeLoading(false);
+          finishActivityTimelineTurn();
+
+          return;
         }
 
         if (discoveryPlan) {
@@ -1342,6 +1497,24 @@ export const ChatImpl = memo(
         const planChatKey = chatId.get() || 'default';
         persistActivePlan(planChatKey, generatedPlan);
 
+        /*
+         * Phase 9 — the generated plan becomes the first server-side revision,
+         * so a refresh, a logout/login or a device change restores exactly
+         * this plan.
+         */
+        void savePlanToServer({ workspaceId: planChatKey, plan: generatedPlan }).catch(() => {
+          /* the local cache still holds the plan; the server write is retried on the next edit */
+        });
+
+        /*
+         * Phase 9 — the generated plan becomes the first server-side revision,
+         * so a refresh, a logout/login or a device change restores exactly
+         * this plan.
+         */
+        void savePlanToServer({ workspaceId: planChatKey, plan: generatedPlan }).catch(() => {
+          /* the local cache still holds the plan; the server write is retried on the next edit */
+        });
+
         planBuildProviderRef.current = planProvider ?? null;
         planBuildModelRef.current = planModel || null;
 
@@ -1349,42 +1522,62 @@ export const ChatImpl = memo(
           plan: generatedPlan,
           chatKey: planChatKey,
           onApproveAndBuild: (approvedPlan) => {
-            persistActivePlan(planChatKey, null);
-            requestSettingsRef.current = {
-              ...requestSettingsRef.current,
-              chatMode: 'build',
-              agentMode: true,
-            };
-            setChatMode('build');
-            setAgentMode(true);
+            /*
+             * Phase 9 — the execution envelope is built from the revision the
+             * server approved. A plan that was edited after the approval is
+             * refused instead of being executed by accident.
+             */
+            void resolveApprovedPlan(planChatKey, approvedPlan.id, approvedPlan.version)
+              .then((approved) => {
+                if (!approved) {
+                  toast.error('این نسخهٔ پلن دیگر معتبر نیست؛ لطفاً آخرین نسخه را دوباره تأیید کنید.');
 
-            if (planBuildProviderRef.current) {
-              setProvider(planBuildProviderRef.current);
-            }
+                  return;
+                }
 
-            if (planBuildModelRef.current) {
-              setModel(planBuildModelRef.current);
-            }
+                persistActivePlan(planChatKey, null);
+                requestSettingsRef.current = {
+                  ...requestSettingsRef.current,
+                  chatMode: 'build',
+                  agentMode: true,
+                };
+                setChatMode('build');
+                setAgentMode(true);
 
-            workbenchStore.clearUserSelectedView();
-            workbenchStore.selectWorkbenchView('code', { userInitiated: false });
+                if (planBuildProviderRef.current) {
+                  setProvider(planBuildProviderRef.current);
+                }
 
-            const buildBrief = serializeApprovedPlanToBuildPrompt(approvedPlan);
-            upsertActivityEntry({
-              id: `approved-plan-${approvedPlan.id}`,
-              kind: 'narration',
-              status: 'complete',
-              title: 'پلن تأیید شد؛ اجرای ساخت از روی پلن شروع می‌شود.',
-              detail: 'تمام جریان‌های پلن تأییدشده باید به‌صورت end-to-end اجرا شوند.',
-            });
-            void sendMessage(_event, buildBrief, { skipDiscovery: true, forceMode: 'build' }).catch((error) => {
-              const message = error instanceof Error ? error.message : 'اجرای ساخت از روی پلن ناموفق بود.';
-              toast.error(message);
-              setMessages((current) => [
-                ...current,
-                createMessage({ role: 'assistant', text: `اجرای پلن شروع نشد:\n\n${message}` }) as unknown as UIMessage,
-              ]);
-            });
+                if (planBuildModelRef.current) {
+                  setModel(planBuildModelRef.current);
+                }
+
+                workbenchStore.clearUserSelectedView();
+                workbenchStore.selectWorkbenchView('code', { userInitiated: false });
+
+                const buildBrief = serializeApprovedPlanToBuildPrompt(approved);
+                upsertActivityEntry({
+                  id: `approved-plan-${approved.id}`,
+                  kind: 'narration',
+                  status: 'complete',
+                  title: 'پلن تأیید شد؛ اجرای ساخت از روی پلن شروع می‌شود.',
+                  detail: 'تمام جریان‌های پلن تأییدشده باید به‌صورت end-to-end اجرا شوند.',
+                });
+                void sendMessage(_event, buildBrief, { skipDiscovery: true, forceMode: 'build' }).catch((error) => {
+                  const message = error instanceof Error ? error.message : 'اجرای ساخت از روی پلن ناموفق بود.';
+                  toast.error(message);
+                  setMessages((current) => [
+                    ...current,
+                    createMessage({
+                      role: 'assistant',
+                      text: `اجرای پلن شروع نشد:\n\n${message}`,
+                    }) as unknown as UIMessage,
+                  ]);
+                });
+              })
+              .catch(() => {
+                toast.error('تأیید پلن روی سرور ناموفق بود.');
+              });
           },
         });
 
@@ -2158,6 +2351,167 @@ export const ChatImpl = memo(
       } as unknown as UIMessage;
     };
 
+    /*
+     * Phase 10 — the conversation actions.
+     *
+     * Every action follows the same three steps:
+     *
+     * 1. The pure builder produces the new transcript, the prompt and the
+     *    revision of the action.
+     * 2. The server reserves the run. The server is the authority on the dedupe
+     *    key: when it answers `created: false`, the action already ran and the
+     *    side effects must not be repeated.
+     * 3. The transcript is replaced and the request is sent with the reserved
+     *    run id, so the server journal, the timeline and the conversation tree
+     *    all address the same run.
+     */
+    const runConversationAction = useCallback(
+      async (action: 'edit' | 'regenerate' | 'retry' | 'continue' | 'branch', result: ConversationActionResult) => {
+        const workspaceId = getIsolatedWorkspaceId();
+        const runId = createExecutionRunId('api');
+
+        const reservation = await reserveConversationRun({
+          action,
+          workspaceId,
+          runId,
+          ...(result.parentRunId ? { parentRunId: result.parentRunId } : {}),
+          ...(result.rootRunId ? { rootRunId: result.rootRunId } : {}),
+          revision: result.revision,
+          sourceMessageId: result.sourceMessageId,
+          prompt: result.prompt,
+          model,
+          provider: provider.name,
+          mode: chatMode === 'build' ? 'build' : 'discuss',
+        });
+
+        if (!reservation.ok) {
+          toast.error(reservation.error || 'ثبت اجرای گفتگو روی سرور ناموفق بود.');
+
+          return;
+        }
+
+        if (!reservation.created) {
+          /*
+           * The action was already executed. Replaying it would write the same
+           * file or mutate the same database row a second time, so the run is
+           * only reported, not repeated.
+           */
+          setRunStatus(reservation.run?.runId ?? runId, 'completed');
+
+          return;
+        }
+
+        const rootRunId = reservation.run?.rootRunId ?? result.rootRunId ?? runId;
+        const revision = reservation.run?.revision ?? result.revision;
+
+        const nextMessages = result.messages.map((message) =>
+          withMessageRunInfo(message, {
+            runId,
+            ...(result.parentRunId ? { parentRunId: result.parentRunId } : {}),
+            rootRunId,
+            revision,
+            action,
+          }),
+        ) as unknown as UIMessage[];
+
+        setMessages(nextMessages);
+        setActiveRun(runId);
+        setRunStatus(runId, 'running');
+        pendingRunIdRef.current = runId;
+
+        for (const message of nextMessages) {
+          if (message.id) {
+            setMessageRunMetadata(message.id, {
+              runId,
+              ...(result.parentRunId ? { parentRunId: result.parentRunId } : {}),
+              rootRunId,
+              revision,
+              action,
+            });
+          }
+        }
+
+        try {
+          await sendChatMessage({
+            id: `conv-u-${runId}`,
+            role: 'user',
+            content: result.prompt,
+            parts: [{ type: 'text', text: result.prompt }],
+          } as any);
+        } catch (error) {
+          setRunStatus(runId, 'failed');
+          void persistConversationRunStatus({ workspaceId, runId, status: 'failed' });
+          toast.error(error instanceof Error ? error.message : 'اجرای گفتگو ناموفق بود.');
+        }
+      },
+      [chatMode, getIsolatedWorkspaceId, model, provider.name, sendChatMessage, setMessages],
+    );
+
+    const handleEditMessage = useCallback(
+      (messageId: string, text: string) => {
+        try {
+          const result = buildEditAction(messagesRef.current as AnyMessage[], messageId, text);
+
+          void runConversationAction('edit', result);
+        } catch (error) {
+          toast.error(error instanceof Error ? error.message : 'ویرایش پیام ناموفق بود.');
+        }
+      },
+      [runConversationAction],
+    );
+
+    const handleRegenerate = useCallback(
+      (messageId: string) => {
+        try {
+          const result = buildRegenerateAction(messagesRef.current as AnyMessage[], messageId);
+
+          void runConversationAction('regenerate', result);
+        } catch (error) {
+          toast.error(error instanceof Error ? error.message : 'تولید دوبارهٔ پاسخ ناموفق بود.');
+        }
+      },
+      [runConversationAction],
+    );
+
+    const handleRetry = useCallback(
+      (messageId: string) => {
+        try {
+          const result = buildRetryAction(messagesRef.current as AnyMessage[], messageId);
+
+          void runConversationAction('retry', result);
+        } catch (error) {
+          toast.error(error instanceof Error ? error.message : 'تلاش دوباره ناموفق بود.');
+        }
+      },
+      [runConversationAction],
+    );
+
+    const handleContinue = useCallback(
+      (messageId: string) => {
+        try {
+          const result = buildContinueAction(messagesRef.current as AnyMessage[], messageId);
+
+          void runConversationAction('continue', result);
+        } catch (error) {
+          toast.error(error instanceof Error ? error.message : 'ادامهٔ گفتگو ناموفق بود.');
+        }
+      },
+      [runConversationAction],
+    );
+
+    const handleBranch = useCallback(
+      (messageId: string) => {
+        try {
+          const result = buildBranchAction(messagesRef.current as AnyMessage[], messageId);
+
+          void runConversationAction('branch', result);
+        } catch (error) {
+          toast.error(error instanceof Error ? error.message : 'انشعاب گفتگو ناموفق بود.');
+        }
+      },
+      [runConversationAction],
+    );
+
     /**
      * Handles the change event for the textarea and updates the input state.
      * @param event - The change event from the textarea.
@@ -2252,6 +2606,11 @@ export const ChatImpl = memo(
         exportChat={exportChat}
         archivedMessages={archivedMessages}
         messages={displayMessages}
+        onEditMessage={handleEditMessage}
+        onRegenerate={handleRegenerate}
+        onRetry={handleRetry}
+        onContinue={handleContinue}
+        onBranch={handleBranch}
 
         /*
          * Markdown's quick-action buttons (__boltQuickAction__) call append to

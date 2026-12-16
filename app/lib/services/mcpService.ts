@@ -12,6 +12,7 @@ import {
   isToolPart,
   migrateLegacyMessages,
 } from '~/lib/persistence/messageMigration';
+import { checkMcpEndpointUrl, fetchWithMcpPolicy } from '~/lib/services/mcpEndpointPolicy';
 import type { ToolCallAnnotation } from '~/types/context';
 import {
   TOOL_EXECUTION_APPROVAL,
@@ -117,15 +118,26 @@ export class MCPService {
   private constructor(
     private readonly _scopeKey = 'legacy-local',
     private readonly _stdioPolicy?: { allowedCommands: Set<string> },
+    private readonly _allowedHosts: string[] = [],
+    private readonly _allowLoopback = false,
   ) {}
 
-  static getInstance(scopeKey = 'legacy-local', stdioAllowedCommands: string[] = []): MCPService {
+  static getInstance(
+    scopeKey = 'legacy-local',
+    stdioAllowedCommands: string[] = [],
+    endpointPolicy: { allowedHosts?: string[]; allowLoopback?: boolean } = {},
+  ): MCPService {
     const normalizedScope = scopeKey.trim() || 'legacy-local';
 
     let instance = MCPService._instances.get(normalizedScope);
 
     if (!instance) {
-      instance = new MCPService(normalizedScope, { allowedCommands: new Set(stdioAllowedCommands) });
+      instance = new MCPService(
+        normalizedScope,
+        { allowedCommands: new Set(stdioAllowedCommands) },
+        endpointPolicy.allowedHosts ?? [],
+        endpointPolicy.allowLoopback ?? false,
+      );
       MCPService._instances.set(normalizedScope, instance);
     }
 
@@ -187,6 +199,29 @@ export class MCPService {
       throw new Error(`missing "url" field.`);
     }
 
+    /*
+     * Phase 11 — remote MCP transports are restricted by the canonical
+     * endpoint policy.
+     *
+     * Before this, any URL was accepted for `sse` and `streamable-http`,
+     * which made the MCP configuration a server-side request forgery
+     * primitive: the server would fetch an arbitrary internal address with
+     * the application's network position. The stdio allowlist did not help
+     * here because it only governed the local transport.
+     */
+    if (['sse', 'streamable-http'].includes(config.type)) {
+      const decision = checkMcpEndpointUrl(String(config.url), {
+        allowedHosts: this._allowedHosts,
+        allowLoopback: this._allowLoopback,
+      });
+
+      if (!decision.allowed) {
+        throw new Error(
+          `MCP endpoint for server "${serverName}" is not permitted: ${decision.reason ?? 'policy violation'}.`,
+        );
+      }
+    }
+
     try {
       return mcpServerConfigSchema.parse(config);
     } catch (validationError) {
@@ -212,13 +247,25 @@ export class MCPService {
     serverName: string,
     config: StreamableHTTPServerConfig,
   ): Promise<MCPClient> {
-    logger.debug(`Creating Streamable-HTTP client for ${serverName} with URL: ${config.url}`);
+    logger.debug(`Creating Streamable-HTTP client for ${serverName}`);
 
     const client = await createMCPClient({
       transport: new StreamableHTTPClientTransport(new URL(config.url), {
         requestInit: {
-          headers: config.headers,
+          headers: {
+            ...config.headers,
+            'x-codeart-client': 'server',
+          },
         },
+        fetch: (url, init) =>
+          fetchWithMcpPolicy(
+            String(url),
+            {
+              ...init,
+              headers: { ...(init?.headers as Record<string, string> | undefined), ...config.headers },
+            },
+            { allowedHosts: this._allowedHosts, allowLoopback: this._allowLoopback },
+          ),
       }),
     });
 
@@ -226,7 +273,7 @@ export class MCPService {
   }
 
   private async _createSSEClient(serverName: string, config: SSEServerConfig): Promise<MCPClient> {
-    logger.debug(`Creating SSE client for ${serverName} with URL: ${config.url}`);
+    logger.debug(`Creating SSE client for ${serverName}`);
 
     const client = await createMCPClient({
       transport: config,

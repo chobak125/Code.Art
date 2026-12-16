@@ -1,8 +1,10 @@
 import { useStore } from '@nanostores/react';
 import { atom } from 'nanostores';
 import { useEffect, useState } from 'react';
+import { toast } from 'react-toastify';
 import { Markdown } from './Markdown';
 import type { StructuredPlan } from '~/lib/orchestrator/plan-protocol';
+import { approvePlanOnServer, savePlanToServer } from '~/lib/persistence/planPersistence';
 import { workbenchStore } from '~/lib/stores/workbench';
 
 export interface ActivePlanState {
@@ -36,6 +38,13 @@ function readPlanStorage(key: string): string | null {
   }
 }
 
+/**
+ * Phase 9 — the local cache.
+ *
+ * The cache exists so the plan is visible before the network answers. It is
+ * **not** the source of truth: the server record is what survives a refresh,
+ * a logout/login, a device change and a reconnect.
+ */
 export function persistActivePlan(chatKey: string, plan: StructuredPlan | null): void {
   if (typeof window === 'undefined') {
     return;
@@ -53,6 +62,41 @@ export function persistActivePlan(chatKey: string, plan: StructuredPlan | null):
   } catch {
     /* ignore storage quota errors */
   }
+}
+
+/**
+ * Phase 9 — saves a direct edit as a **new server-side revision**.
+ *
+ * The local cache is updated optimistically so the editor stays responsive,
+ * but the server revision is what the approval is pinned to.
+ */
+export async function persistActivePlanRevision(chatKey: string, plan: StructuredPlan): Promise<StructuredPlan | null> {
+  const result = await savePlanToServer({ workspaceId: chatKey || 'default', plan });
+
+  if (result.ok && result.plan) {
+    return result.plan;
+  }
+
+  return null;
+}
+
+/**
+ * Phase 9 — approves exactly the given revision.
+ *
+ * A stale revision fails closed: the server refuses to approve it and the
+ * caller must not start an execution.
+ */
+export async function approveActivePlanRevision(
+  chatKey: string,
+  plan: StructuredPlan,
+): Promise<{ ok: boolean; code?: string; error?: string }> {
+  const result = await approvePlanOnServer({
+    workspaceId: chatKey || 'default',
+    planId: plan.id,
+    revision: plan.version,
+  });
+
+  return { ok: result.ok, code: result.code, error: result.error };
 }
 
 export function loadPersistedPlan(chatKey: string): StructuredPlan | null {
@@ -117,11 +161,30 @@ export function ActivePlanHost() {
         <button
           type="button"
           onClick={() => {
-            const cb = active.onApproveAndBuild;
-            const approved = active.plan;
-            persistActivePlan(active.chatKey || 'default', null);
-            activePlanStore.set(null);
-            cb(approved);
+            /*
+             * Phase 9 — the approval is pinned to one exact revision. The
+             * server rejects a stale revision, and a rejected approval must
+             * not start an execution.
+             */
+            const chatKey = active.chatKey || 'default';
+            const approvedPlan = active.plan;
+
+            void approveActivePlanRevision(chatKey, approvedPlan)
+              .then((result) => {
+                if (!result.ok) {
+                  toast.error(result.error || 'تأیید این نسخهٔ پلن ممکن نیست.');
+
+                  return;
+                }
+
+                const cb = active.onApproveAndBuild;
+                persistActivePlan(chatKey, null);
+                activePlanStore.set(null);
+                cb(approvedPlan);
+              })
+              .catch(() => {
+                toast.error('تأیید پلن روی سرور ناموفق بود.');
+              });
           }}
           className="rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-500"
         >
@@ -140,11 +203,14 @@ export function PlanWorkbenchView() {
   const active = useStore(activePlanStore);
   const [draftMarkdown, setDraftMarkdown] = useState(active?.plan.markdown ?? '');
   const [isEditing, setIsEditing] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [approvalError, setApprovalError] = useState<string | null>(null);
 
   useEffect(() => {
     if (active?.plan) {
       setDraftMarkdown(active.plan.markdown);
       setIsEditing(false);
+      setApprovalError(null);
     }
   }, [active?.plan.id, active?.plan.version]);
 
@@ -190,14 +256,43 @@ export function PlanWorkbenchView() {
         <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
+            disabled={isSaving}
             onClick={() => {
-              if (isEditing) {
-                activePlanStore.set({ ...active, plan: currentPlan });
+              if (!isEditing) {
+                setIsEditing(true);
+
+                return;
               }
 
-              setIsEditing((v) => !v);
+              /*
+               * Phase 9 — a direct edit becomes a new server-side revision.
+               * The approval is pinned to that revision, so the version that
+               * runs is exactly the version the user approved.
+               */
+              const chatKey = active.chatKey || 'default';
+              const editedPlan: StructuredPlan = { ...currentPlan };
+
+              setIsSaving(true);
+              setApprovalError(null);
+
+              void persistActivePlanRevision(chatKey, editedPlan)
+                .then((saved) => {
+                  if (saved) {
+                    activePlanStore.set({ ...active, plan: { ...saved, markdown: draftMarkdown } });
+                    persistActivePlan(chatKey, { ...saved, markdown: draftMarkdown });
+                    setDraftMarkdown(draftMarkdown);
+                  }
+
+                  setIsEditing(false);
+                })
+                .catch(() => {
+                  setApprovalError('ذخیرهٔ نسخهٔ جدید پلن روی سرور ناموفق بود.');
+                })
+                .finally(() => {
+                  setIsSaving(false);
+                });
             }}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-bolt-elements-borderColor bg-bolt-elements-background-depth-1 px-3 py-1.5 text-xs font-medium text-bolt-elements-textPrimary hover:bg-bolt-elements-background-depth-3 transition-colors"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-bolt-elements-borderColor bg-bolt-elements-background-depth-1 px-3 py-1.5 text-xs font-medium text-bolt-elements-textPrimary hover:bg-bolt-elements-background-depth-3 transition-colors disabled:opacity-60"
           >
             <span className={isEditing ? 'i-ph:check text-xs text-emerald-400' : 'i-ph:pencil-simple text-xs'} />
             <span>{isEditing ? 'ذخیره ویرایش' : 'ویرایش مستقیم'}</span>
@@ -205,19 +300,52 @@ export function PlanWorkbenchView() {
 
           <button
             type="button"
+            disabled={isSaving}
             onClick={() => {
-              const cb = active.onApproveAndBuild;
-              persistActivePlan(active.chatKey || 'default', null);
-              activePlanStore.set(null);
-              cb(currentPlan);
+              /*
+               * Phase 9 — the approval is pinned to one exact revision. The
+               * server rejects a stale revision, and a rejected approval must
+               * not start an execution.
+               */
+              const chatKey = active.chatKey || 'default';
+              const approvedPlan: StructuredPlan = { ...currentPlan };
+
+              setIsSaving(true);
+              setApprovalError(null);
+
+              void approveActivePlanRevision(chatKey, approvedPlan)
+                .then((result) => {
+                  if (!result.ok) {
+                    setApprovalError(result.error || 'تأیید این نسخهٔ پلن ممکن نیست.');
+
+                    return;
+                  }
+
+                  const cb = active.onApproveAndBuild;
+                  persistActivePlan(chatKey, null);
+                  activePlanStore.set(null);
+                  cb(approvedPlan);
+                })
+                .catch(() => {
+                  setApprovalError('تأیید پلن روی سرور ناموفق بود.');
+                })
+                .finally(() => {
+                  setIsSaving(false);
+                });
             }}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-emerald-500 transition-colors"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-emerald-500 transition-colors disabled:opacity-60"
           >
             <span className="i-ph:rocket-launch-duotone text-sm" />
             <span>تأیید و شروع ساخت</span>
           </button>
         </div>
       </div>
+
+      {approvalError && (
+        <div className="border-b border-red-500/40 bg-red-500/10 px-5 py-2 text-[11px] text-red-300">
+          {approvalError}
+        </div>
+      )}
 
       {/* Hint bar */}
       <div className="border-b border-bolt-elements-borderColor/50 bg-bolt-elements-background-depth-2/30 px-5 py-1.5 text-[11px] text-bolt-elements-textSecondary">

@@ -1,7 +1,7 @@
 import { createOpenAI } from '@ai-sdk/openai';
 import type { LanguageModel } from 'ai';
 import { getEnv } from './env';
-import type { ProviderInfo, ProviderMetadata, ProviderConfig, ModelInfo } from './types';
+import type { ProviderInfo, ProviderMetadata, ProviderConfig, ModelInfo, ProviderModelInstanceOptions } from './types';
 import type { IProviderSetting } from '~/types/model';
 
 /** Default timeout for model listing API calls (5 seconds) */
@@ -34,7 +34,7 @@ export abstract class BaseProvider implements ProviderInfo {
    * Useful because provider methods expect Record<string, string> but
    * Cloudflare Workers pass an Env interface.
    */
-  protected convertEnvToRecord(env?: Env): Record<string, string> {
+  protected convertEnvToRecord(env?: Record<string, string>): Record<string, string> {
     if (!env) {
       return {};
     }
@@ -175,12 +175,7 @@ export abstract class BaseProvider implements ProviderInfo {
     serverEnv?: Record<string, string>,
   ): Promise<ModelInfo[]>;
 
-  abstract getModelInstance(options: {
-    model: string;
-    serverEnv?: Env;
-    apiKeys?: Record<string, string>;
-    providerSettings?: Record<string, IProviderSetting>;
-  }): LanguageModel;
+  abstract getModelInstance(options: ProviderModelInstanceOptions): LanguageModel;
 }
 
 type OptionalApiKey = string | undefined;

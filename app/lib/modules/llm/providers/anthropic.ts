@@ -2,7 +2,7 @@ import { createAnthropic } from '@ai-sdk/anthropic';
 import type { LanguageModel } from 'ai';
 import { BaseProvider } from '~/lib/modules/llm/base-provider';
 import { PROVIDER_METADATA } from '~/lib/modules/llm/provider-metadata';
-import type { ModelInfo } from '~/lib/modules/llm/types';
+import type { ModelInfo, ProviderModelInstanceOptions } from '~/lib/modules/llm/types';
 import type { IProviderSetting } from '~/types/model';
 
 export default class AnthropicProvider extends BaseProvider {
@@ -27,7 +27,7 @@ export default class AnthropicProvider extends BaseProvider {
       throw `Missing Api Key configuration for ${this.name} provider`;
     }
 
-    const response = await fetch(`https://api.anthropic.com/v1/models`, {
+    const response = await fetch(`${this.config.baseUrl}/models`, {
       headers: {
         'x-api-key': `${apiKey}`,
         'anthropic-version': '2023-06-01',
@@ -93,12 +93,7 @@ export default class AnthropicProvider extends BaseProvider {
     });
   }
 
-  getModelInstance: (options: {
-    model: string;
-    serverEnv: Env;
-    apiKeys?: Record<string, string>;
-    providerSettings?: Record<string, IProviderSetting>;
-  }) => LanguageModel = (options) => {
+  getModelInstance(options: ProviderModelInstanceOptions): LanguageModel {
     const { apiKeys, providerSettings, serverEnv, model } = options;
 
     const { apiKey } = this.getProviderBaseUrlAndKey({
@@ -114,5 +109,5 @@ export default class AnthropicProvider extends BaseProvider {
     });
 
     return anthropic(model);
-  };
+  }
 }

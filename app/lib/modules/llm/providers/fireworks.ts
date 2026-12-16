@@ -2,7 +2,7 @@ import { createFireworks } from '@ai-sdk/fireworks';
 import type { LanguageModel } from 'ai';
 import { BaseProvider } from '~/lib/modules/llm/base-provider';
 import { PROVIDER_METADATA } from '~/lib/modules/llm/provider-metadata';
-import type { ModelInfo } from '~/lib/modules/llm/types';
+import type { ModelInfo, ProviderModelInstanceOptions } from '~/lib/modules/llm/types';
 import type { IProviderSetting } from '~/types/model';
 
 export default class FireworksProvider extends BaseProvider {
@@ -29,7 +29,7 @@ export default class FireworksProvider extends BaseProvider {
 
     try {
       // Try the accounts/fireworks/models endpoint which lists public models
-      const response = await fetch('https://api.fireworks.ai/v1/accounts/fireworks/models?page_size=100', {
+      const response = await fetch(`${this.config.baseUrl}/accounts/fireworks/models?page_size=100`, {
         headers: {
           Authorization: `Bearer ${apiKey}`,
         },
@@ -65,12 +65,7 @@ export default class FireworksProvider extends BaseProvider {
     }
   }
 
-  getModelInstance(options: {
-    model: string;
-    serverEnv: Env;
-    apiKeys?: Record<string, string>;
-    providerSettings?: Record<string, IProviderSetting>;
-  }): LanguageModel {
+  getModelInstance(options: ProviderModelInstanceOptions): LanguageModel {
     const { model, serverEnv, apiKeys, providerSettings } = options;
 
     const { apiKey } = this.getProviderBaseUrlAndKey({

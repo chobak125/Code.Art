@@ -2,8 +2,30 @@ import { createHash, randomUUID } from 'node:crypto';
 import dns from 'node:dns/promises';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import {
+  assertReleaseNotBlocked,
+  PUBLISH_DATABASE_REFERENCE_FILE,
+  PublishDatabaseError,
+  resolvePublishDatabase,
+  runDeployDatabaseHealthCheck,
+  toSnapshotReference,
+  type DeployMode,
+} from './publish-database';
 import { DockerPublishBuildExecutor, type PublishBuildExecutor } from './publish-executor';
+import {
+  getFullstackRuntimeDir,
+  NodeFullstackRuntimeLauncher,
+  readFullstackRuntimeDescriptor,
+  resolveFullstackRuntimePort,
+  resolveFullstackServerEntry,
+  writeFullstackRuntimeDescriptor,
+  writeFullstackRuntimeEnvFile,
+  type FullstackRuntimeLauncher,
+} from './publish-runtime';
 import { ensureDatabaseReady, isDatabaseConfigured, resolveEnvVar, type RuntimeEnv } from '~/lib/.server/db/client';
+import type { DbExecutor } from '~/lib/.server/db/types';
+import { buildInstanceRuntimeDsn } from '~/lib/.server/runtime/project-db-provisioning';
+import { ProjectDatabaseRegistry, type ProjectDatabaseInstance } from '~/lib/.server/runtime/project-db-registry';
 import { getWorkspaceHostDir } from '~/lib/.server/runtime/workspace-paths';
 
 export type DomainStatus = 'none' | 'pending_dns' | 'verified' | 'ssl_active' | 'error';
@@ -17,7 +39,7 @@ export interface PublishedDeploymentRecord {
   customDomain: string | null;
   domainVerificationToken: string | null;
   domainStatus: DomainStatus;
-  deployMode: 'static' | 'fullstack';
+  deployMode: DeployMode;
   buildDir: string;
   status: 'building' | 'live' | 'failed' | 'stopped';
   version: number;
@@ -28,6 +50,15 @@ export interface PublishedDeploymentRecord {
   releaseId?: string;
   sourceRevision?: string;
   artifactManifest?: { files: string[]; sha256: string };
+
+  /** Phase 8 — the isolated database instance bound to a full-stack release. */
+  databaseInstanceId?: string | null;
+
+  /** Phase 8 — the local port of the separate full-stack runtime. */
+  runtimePort?: number | null;
+
+  /** Phase 8 — the last release health verdict (connectivity + migration + primary flow). */
+  healthStatus?: 'pending' | 'healthy' | 'failed';
 }
 
 export function getPublishRootDir(env?: RuntimeEnv): string {
@@ -178,6 +209,60 @@ async function buildArtifactManifest(root: string): Promise<{ files: string[]; s
   return { files, sha256: hash.digest('hex') };
 }
 
+/**
+ * Phase 8 — the manifest of a full-stack release.
+ *
+ * The runtime release contains the whole server side of the app, so the
+ * dependency tree is not part of the manifest. Secret-like files are skipped
+ * instead of failing the release: they must never reach a published runtime.
+ */
+async function buildRuntimeArtifactManifest(root: string): Promise<{ files: string[]; sha256: string }> {
+  const files: string[] = [];
+
+  async function walk(directory: string): Promise<void> {
+    for (const entry of await fs.readdir(directory, { withFileTypes: true })) {
+      if (entry.isSymbolicLink()) {
+        throw new Error('Artifact contains a symbolic link.');
+      }
+
+      const absolute = path.join(directory, entry.name);
+      const relative = path.relative(root, absolute).replace(/\\/g, '/');
+
+      if (entry.isDirectory()) {
+        if (entry.name === 'node_modules' || entry.name === '.git' || entry.name === '.codeart') {
+          continue;
+        }
+
+        await walk(absolute);
+      } else if (entry.isFile()) {
+        if (
+          entry.name === '.env' ||
+          entry.name.startsWith('.env.') ||
+          /(?:\.pem|\.key|\.p12|\.pfx)$/i.test(entry.name)
+        ) {
+          continue;
+        }
+
+        files.push(relative);
+      }
+    }
+  }
+
+  await walk(root);
+  files.sort();
+
+  const hash = createHash('sha256');
+
+  for (const relative of files) {
+    hash.update(relative);
+    hash.update('\0');
+    hash.update(await fs.readFile(path.join(root, relative)));
+    hash.update('\0');
+  }
+
+  return { files, sha256: hash.digest('hex') };
+}
+
 async function validateStagedRelease(root: string): Promise<void> {
   const indexPath = path.join(root, 'index.html');
 
@@ -283,13 +368,56 @@ async function copyDirectoryRecursive(
   }
 }
 
+/**
+ * Copies a release into the private runtime directory of a full-stack app.
+ *
+ * Unlike the static artifact copy, the runtime copy keeps the server code and
+ * its dependencies, but still refuses every secret-like file.
+ */
+async function copyRuntimeRelease(
+  src: string,
+  dest: string,
+  options?: { includeNodeModules?: boolean },
+): Promise<void> {
+  await fs.mkdir(dest, { recursive: true });
+
+  const entries = await fs.readdir(src, { withFileTypes: true });
+
+  for (const entry of entries) {
+    if (
+      entry.name === '.env' ||
+      entry.name.startsWith('.env.') ||
+      entry.name === '.git' ||
+      entry.name === '.codeart' ||
+      (!options?.includeNodeModules && entry.name === 'node_modules') ||
+      /(?:^|\.)(?:pem|key|p12|pfx)$/i.test(entry.name)
+    ) {
+      continue;
+    }
+
+    const srcPath = path.join(src, entry.name);
+    const destPath = path.join(dest, entry.name);
+
+    if (entry.isDirectory()) {
+      await copyRuntimeRelease(srcPath, destPath, options);
+    } else if (entry.isFile()) {
+      await fs.copyFile(srcPath, destPath);
+    }
+  }
+}
+
 async function copyValidatedStaticArtifacts(src: string, dest: string): Promise<void> {
   await fs.mkdir(dest, { recursive: true });
 
   const entries = await fs.readdir(src, { withFileTypes: true });
 
   for (const entry of entries) {
-    if (entry.isSymbolicLink() || entry.name === '.env' || entry.name.startsWith('.env.')) {
+    if (
+      entry.isSymbolicLink() ||
+      entry.name === '.env' ||
+      entry.name.startsWith('.env.') ||
+      entry.name === PUBLISH_DATABASE_REFERENCE_FILE
+    ) {
       continue;
     }
 
@@ -365,6 +493,9 @@ export async function getWorkspaceDeployment(input: {
       last_build_log: string | null;
       published_at: string;
       updated_at: string;
+      database_instance_id: string | null;
+      runtime_port: number | null;
+      health_status: 'pending' | 'healthy' | 'failed';
     }>(`SELECT * FROM published_deployments WHERE owner_key = $1 AND workspace_id = $2 LIMIT 1`, [
       input.ownerKey,
       input.workspaceId,
@@ -396,6 +527,9 @@ export async function getWorkspaceDeployment(input: {
         }),
         publishedAt: String(row.published_at),
         updatedAt: String(row.updated_at),
+        databaseInstanceId: row.database_instance_id ?? null,
+        runtimePort: row.runtime_port ?? null,
+        healthStatus: row.health_status ?? 'pending',
       };
     }
   }
@@ -422,6 +556,46 @@ export async function getWorkspaceDeployment(input: {
   };
 }
 
+/**
+ * Phase 8 — the runtime environment of a full-stack release.
+ *
+ * The values are produced on the server, from the vault, and are written into a
+ * server-side file that is never served. The published app reaches its own
+ * project database through the isolated runtime bridge, and the credential it
+ * carries is bound to the instance of **its own** project.
+ */
+async function buildFullstackRuntimeEnv(input: {
+  instance: ProjectDatabaseInstance;
+  env?: RuntimeEnv;
+  db?: DbExecutor;
+}): Promise<Record<string, string>> {
+  const dsn = await buildInstanceRuntimeDsn({
+    instance: input.instance,
+    env: input.env,
+    db: input.db,
+  });
+
+  const db = input.db ?? (await ensureDatabaseReady(input.env));
+  const registry = new ProjectDatabaseRegistry(db, input.env);
+  const secrets = await registry.readSecrets(input.instance.id);
+
+  if (!secrets) {
+    throw new PublishDatabaseError(
+      'database_unavailable',
+      'انتشار نسخه جدید مسدود شد: اطلاعات دسترسی دیتابیس داخلی در دسترس نیست.',
+    );
+  }
+
+  return {
+    DATABASE_URL: dsn,
+    CODEART_DB_PROJECT_ID: input.instance.id,
+    CODEART_DB_PROJECT_TOKEN: secrets.runtimeToken,
+    CODEART_DB_REST_URL: '/api/project-db/rest',
+    VITE_CODEART_DB_REST_URL: '/api/project-db/rest',
+    VITE_CODEART_DB_PROJECT_ID: input.instance.id,
+  };
+}
+
 export async function publishWorkspaceApp(input: {
   ownerKey: string;
   userId?: string | null;
@@ -432,6 +606,16 @@ export async function publishWorkspaceApp(input: {
   env?: RuntimeEnv;
   buildExecutor?: PublishBuildExecutor;
   healthCheck?: (stagedDir: string) => Promise<boolean>;
+
+  /*
+   * Phase 8 — the explicit publish contract.
+   *
+   * `static` publishes a static artifact and never touches a database.
+   * `fullstack` publishes a release that runs in its own runtime and is bound to
+   * the isolated database of the same project.
+   */
+  deployMode?: DeployMode;
+  runtimeLauncher?: FullstackRuntimeLauncher;
 }): Promise<PublishedDeploymentRecord> {
   const existing = await getWorkspaceDeployment({
     ownerKey: input.ownerKey,
@@ -439,6 +623,9 @@ export async function publishWorkspaceApp(input: {
     requestOrigin: input.requestOrigin,
     env: input.env,
   });
+
+  const deployMode: DeployMode = input.deployMode ?? existing?.deployMode ?? 'static';
+  const isFullstack = deployMode === 'fullstack';
 
   const slug = existing?.slug || normalizeDeploySlug(input.requestedSlug || input.workspaceId, input.workspaceId);
 
@@ -472,6 +659,37 @@ export async function publishWorkspaceApp(input: {
   await fs.mkdir(buildRoot, { recursive: true });
   await copyDirectoryRecursive(workspaceDir, snapshotDir, { sourceSnapshot: true });
 
+  /*
+   * Phase 8 — resolve the isolated database of this project before anything is
+   * built. A full-stack release fails closed when the project has no usable
+   * database, so a broken database can never reach the live directory.
+   */
+  let deployDatabase: Awaited<ReturnType<typeof resolvePublishDatabase>> = null;
+
+  if (isFullstack) {
+    try {
+      deployDatabase = await resolvePublishDatabase({
+        ownerKey: input.ownerKey,
+        workspaceId: input.workspaceId,
+        env: input.env,
+      });
+    } catch (error) {
+      throw new PublishDatabaseError(
+        'database_unavailable',
+        `انتشار نسخه جدید مسدود شد: دیتابیس داخلی پروژه در دسترس نیست. ${error instanceof Error ? error.message : ''}`.trim(),
+      );
+    }
+
+    if (!deployDatabase) {
+      throw new PublishDatabaseError(
+        'database_unavailable',
+        'انتشار نسخه جدید مسدود شد: پروژه دیتابیس داخلی اختصاصی ندارد.',
+      );
+    }
+
+    assertReleaseNotBlocked(deployDatabase.instance);
+  }
+
   if (Array.isArray(input.filesSnapshot)) {
     for (const file of input.filesSnapshot) {
       const cleanRel = file.relativePath.replace(/\\/g, '/').replace(/^\/+/, '');
@@ -489,6 +707,19 @@ export async function publishWorkspaceApp(input: {
       await fs.mkdir(path.dirname(full), { recursive: true });
       await fs.writeFile(full, file.content, 'utf8');
     }
+  }
+
+  /*
+   * Phase 8 — the build snapshot receives a credential **reference** only.
+   * The reference carries identifiers and opaque handles; the password and the
+   * runtime token never leave the server-side vault.
+   */
+  if (deployDatabase) {
+    await fs.writeFile(
+      path.join(snapshotDir, PUBLISH_DATABASE_REFERENCE_FILE),
+      `${JSON.stringify(toSnapshotReference(deployDatabase.reference), null, 2)}\n`,
+      'utf8',
+    );
   }
 
   let buildLog = '';
@@ -549,6 +780,30 @@ export async function publishWorkspaceApp(input: {
       }
     }
 
+    /*
+     * Phase 8 — the release gate of a full-stack release.
+     *
+     * The isolated database of the project must answer a connectivity probe, its
+     * migration ledger must be clean and its primary flow must work. A failure
+     * blocks the release here, before anything is swapped, so the previous live
+     * release stays untouched.
+     */
+    let databaseHealth: Awaited<ReturnType<typeof runDeployDatabaseHealthCheck>> | null = null;
+
+    if (deployDatabase) {
+      databaseHealth = await runDeployDatabaseHealthCheck({
+        instance: deployDatabase.instance,
+        env: input.env,
+      });
+
+      if (!databaseHealth.ok) {
+        throw new PublishDatabaseError(
+          databaseHealth.code || 'database_unavailable',
+          `انتشار نسخه جدید مسدود شد: ${databaseHealth.message}`,
+        );
+      }
+    }
+
     const targetDir = path.join(publishRoot, slug);
     const prevBackupDir = `${targetDir}.prev`;
     const stagingDir = `${targetDir}.staging-${Date.now()}`;
@@ -573,6 +828,82 @@ export async function publishWorkspaceApp(input: {
     const immutableDir = path.join(publishRoot, '_releases', releaseId);
     await fs.mkdir(path.dirname(immutableDir), { recursive: true });
     await copyDirectoryRecursive(stagingDir, immutableDir);
+
+    /*
+     * Phase 8 — a full-stack release runs in its own runtime, in its own
+     * directory, with its own environment, bound to the isolated database of
+     * its own project.
+     */
+    let runtimePort: number | null = null;
+    let runtimePid: number | null = null;
+    let runtimeEntry: string | null = null;
+    let runtimeManifest: { files: string[]; sha256: string } | null = null;
+
+    if (isFullstack && deployDatabase) {
+      const runtimeRoot = path.join(getFullstackRuntimeDir(input.env), slug);
+      const runtimeReleaseDir = path.join(runtimeRoot, releaseId);
+
+      await fs.rm(runtimeReleaseDir, { recursive: true, force: true }).catch(() => undefined);
+      await fs.mkdir(runtimeRoot, { recursive: true });
+      await copyRuntimeRelease(snapshotDir, runtimeReleaseDir, { includeNodeModules: true });
+
+      runtimeManifest = await buildRuntimeArtifactManifest(runtimeReleaseDir);
+      runtimeEntry = await resolveFullstackServerEntry(runtimeReleaseDir);
+
+      if (!runtimeEntry) {
+        await fs.rm(runtimeReleaseDir, { recursive: true, force: true }).catch(() => undefined);
+        throw new PublishDatabaseError(
+          'runtime_entry_missing',
+          'انتشار full-stack مسدود شد: در خروجی پروژه هیچ فایل سرور قابل اجرایی پیدا نشد.',
+        );
+      }
+
+      const runtimeEnv = await buildFullstackRuntimeEnv({
+        instance: deployDatabase.instance,
+        env: input.env,
+      });
+
+      await writeFullstackRuntimeEnvFile(slug, runtimeEnv, input.env);
+
+      const previousDescriptor = await readFullstackRuntimeDescriptor(slug, input.env);
+
+      if (previousDescriptor?.pid) {
+        const launcher = input.runtimeLauncher ?? new NodeFullstackRuntimeLauncher();
+        await launcher.stop({ pid: previousDescriptor.pid }).catch(() => undefined);
+      }
+
+      const launcher = input.runtimeLauncher ?? new NodeFullstackRuntimeLauncher();
+      runtimePort = resolveFullstackRuntimePort(slug, input.env);
+
+      const launch = await launcher.start({
+        slug,
+        releaseDir: runtimeReleaseDir,
+        entry: runtimeEntry,
+        port: runtimePort,
+        runtimeEnv,
+        timeoutMs: 30_000,
+      });
+
+      runtimePort = launch.port;
+      runtimePid = launch.pid;
+
+      await writeFullstackRuntimeDescriptor(
+        {
+          slug,
+          releaseId,
+          releaseDir: runtimeReleaseDir,
+          entry: runtimeEntry,
+          port: runtimePort,
+          instanceId: deployDatabase.instance.id,
+          projectId: deployDatabase.instance.projectId,
+          status: 'running',
+          pid: runtimePid,
+          startedAt: new Date().toISOString(),
+          stoppedAt: null,
+        },
+        input.env,
+      );
+    }
 
     // Preserve previous live release in `.prev` for safe rollback before atomic swap
     if (await pathExists(targetDir)) {
@@ -603,7 +934,7 @@ export async function publishWorkspaceApp(input: {
       customDomain: existing?.customDomain ?? null,
       domainVerificationToken: existing?.domainVerificationToken ?? null,
       domainStatus: existing?.domainStatus ?? 'none',
-      deployMode: 'static',
+      deployMode,
       buildDir: targetDir,
       status: 'live',
       version: nextVersion,
@@ -618,8 +949,11 @@ export async function publishWorkspaceApp(input: {
       publishedAt: nowIso,
       updatedAt: nowIso,
       releaseId,
-      sourceRevision: artifactManifest.sha256,
-      artifactManifest,
+      sourceRevision: runtimeManifest?.sha256 ?? artifactManifest.sha256,
+      artifactManifest: runtimeManifest ?? artifactManifest,
+      databaseInstanceId: deployDatabase?.instance.id ?? existing?.databaseInstanceId ?? null,
+      runtimePort,
+      healthStatus: databaseHealth ? (databaseHealth.ok ? 'healthy' : 'failed') : 'pending',
     };
 
     const registry = await readFileRegistry(input.env);
@@ -632,14 +966,21 @@ export async function publishWorkspaceApp(input: {
       await db.query(
         `INSERT INTO published_deployments (
          id, owner_key, user_id, workspace_id, slug, custom_domain, domain_verification_token,
-         domain_status, deploy_mode, build_dir, status, version, last_build_log, published_at, updated_at
-       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,NOW(),NOW())
+         domain_status, deploy_mode, build_dir, status, version, last_build_log,
+         database_instance_id, runtime_port, health_status, health_detail,
+         published_at, updated_at
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,NOW(),NOW())
        ON CONFLICT (owner_key, workspace_id) DO UPDATE SET
          slug = EXCLUDED.slug,
          build_dir = EXCLUDED.build_dir,
          status = 'live',
          version = EXCLUDED.version,
          last_build_log = EXCLUDED.last_build_log,
+         deploy_mode = EXCLUDED.deploy_mode,
+         database_instance_id = EXCLUDED.database_instance_id,
+         runtime_port = EXCLUDED.runtime_port,
+         health_status = EXCLUDED.health_status,
+         health_detail = EXCLUDED.health_detail,
          published_at = NOW(),
          updated_at = NOW()`,
         [
@@ -656,6 +997,41 @@ export async function publishWorkspaceApp(input: {
           record.status,
           record.version,
           record.lastBuildLog,
+          record.databaseInstanceId ?? null,
+          record.runtimePort ?? null,
+          record.healthStatus ?? 'pending',
+          JSON.stringify(databaseHealth ?? {}),
+        ],
+      );
+
+      /*
+       * Phase 8 — every release is recorded, so the health verdict of a
+       * release survives the deployment itself.
+       */
+      await db.query(
+        `INSERT INTO published_deployment_releases (
+         id, deployment_id, version, release_dir, source_revision, artifact_manifest,
+         deploy_mode, database_instance_id, health_status, health_detail
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+       ON CONFLICT (deployment_id, version) DO UPDATE SET
+         release_dir = EXCLUDED.release_dir,
+         source_revision = EXCLUDED.source_revision,
+         artifact_manifest = EXCLUDED.artifact_manifest,
+         deploy_mode = EXCLUDED.deploy_mode,
+         database_instance_id = EXCLUDED.database_instance_id,
+         health_status = EXCLUDED.health_status,
+         health_detail = EXCLUDED.health_detail`,
+        [
+          randomUUID(),
+          record.id,
+          record.version,
+          immutableDir,
+          record.sourceRevision ?? null,
+          JSON.stringify(record.artifactManifest ?? {}),
+          record.deployMode,
+          record.databaseInstanceId ?? null,
+          record.healthStatus ?? 'pending',
+          JSON.stringify(databaseHealth ?? {}),
         ],
       );
     }

@@ -2,7 +2,7 @@ import { createOpenAI } from '@ai-sdk/openai';
 import type { LanguageModel } from 'ai';
 import { BaseProvider } from '~/lib/modules/llm/base-provider';
 import { PROVIDER_METADATA } from '~/lib/modules/llm/provider-metadata';
-import type { ModelInfo } from '~/lib/modules/llm/types';
+import type { ModelInfo, ProviderModelInstanceOptions } from '~/lib/modules/llm/types';
 import type { IProviderSetting } from '~/types/model';
 
 export default class GithubProvider extends BaseProvider {
@@ -34,7 +34,7 @@ export default class GithubProvider extends BaseProvider {
 
     try {
       // Try to fetch dynamic models from GitHub API
-      const response = await fetch('https://models.github.ai/v1/models', {
+      const response = await fetch(`${this.config.baseUrl}/models`, {
         headers: {
           Authorization: `Bearer ${apiKey}`,
         },
@@ -42,7 +42,6 @@ export default class GithubProvider extends BaseProvider {
 
       if (response.ok) {
         const data = (await response.json()) as { data?: any[] };
-        console.log('GitHub: Successfully fetched models from API');
 
         if (data.data && Array.isArray(data.data)) {
           return data.data.map((model: any) => ({
@@ -61,20 +60,12 @@ export default class GithubProvider extends BaseProvider {
     }
 
     // Fallback to static models
-    console.log('GitHub: Using static models as fallback');
 
     return this.staticModels;
   }
 
-  getModelInstance(options: {
-    model: string;
-    serverEnv: Env;
-    apiKeys?: Record<string, string>;
-    providerSettings?: Record<string, IProviderSetting>;
-  }): LanguageModel {
+  getModelInstance(options: ProviderModelInstanceOptions): LanguageModel {
     const { model, serverEnv, apiKeys, providerSettings } = options;
-
-    console.log(`GitHub: Creating model instance for ${model}`);
 
     const { apiKey } = this.getProviderBaseUrlAndKey({
       apiKeys,
@@ -89,14 +80,10 @@ export default class GithubProvider extends BaseProvider {
       throw new Error(`Missing API key for ${this.name} provider`);
     }
 
-    console.log('GitHub: Using configured API key');
-
     const openai = createOpenAI({
-      baseURL: 'https://models.github.ai/inference',
+      baseURL: this.config.baseUrl,
       apiKey,
     });
-
-    console.log(`GitHub: Created OpenAI client, requesting model: ${model}`);
 
     return openai.chat(model);
   }

@@ -3,7 +3,7 @@ import { createOllama } from 'ollama-ai-provider-v2';
 import { BaseProvider } from '~/lib/modules/llm/base-provider';
 import { getEnv } from '~/lib/modules/llm/env';
 import { PROVIDER_METADATA } from '~/lib/modules/llm/provider-metadata';
-import type { ModelInfo } from '~/lib/modules/llm/types';
+import type { ModelInfo, ProviderModelInstanceOptions } from '~/lib/modules/llm/types';
 import type { IProviderSetting } from '~/types/model';
 import { logger } from '~/utils/logger';
 
@@ -34,7 +34,7 @@ export default class OllamaProvider extends BaseProvider {
     super(PROVIDER_METADATA.Ollama);
   }
 
-  getDefaultNumCtx(serverEnv?: Env): number {
+  getDefaultNumCtx(serverEnv?: Record<string, string>): number {
     const envRecord = this.convertEnvToRecord(serverEnv);
     const configured = Number(envRecord.DEFAULT_NUM_CTX || process.env.DEFAULT_NUM_CTX || getEnv().DEFAULT_NUM_CTX);
 
@@ -106,12 +106,7 @@ export default class OllamaProvider extends BaseProvider {
     }
   }
 
-  getModelInstance: (options: {
-    model: string;
-    serverEnv?: Env;
-    apiKeys?: Record<string, string>;
-    providerSettings?: Record<string, IProviderSetting>;
-  }) => LanguageModel = (options) => {
+  getModelInstance(options: ProviderModelInstanceOptions): LanguageModel {
     const { apiKeys, providerSettings, serverEnv, model } = options;
     const envRecord = this.convertEnvToRecord(serverEnv);
 
@@ -146,5 +141,5 @@ export default class OllamaProvider extends BaseProvider {
         },
       },
     });
-  };
+  }
 }

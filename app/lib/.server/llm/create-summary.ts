@@ -144,7 +144,7 @@ Please provide a summary of the chat till now including the hitorical summary of
 `,
     model: provider.getModelInstance({
       model: currentModel,
-      serverEnv,
+      serverEnv: serverEnv as unknown as Record<string, string> | undefined,
       apiKeys,
       providerSettings,
     }),

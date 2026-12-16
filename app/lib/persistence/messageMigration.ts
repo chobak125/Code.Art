@@ -721,6 +721,87 @@ export function hasMessageFlag(message: AnyMessage, flag: string): boolean {
 }
 
 /**
+ * Phase 10 — the canonical run a message belongs to.
+ *
+ * The metadata travels with the message itself, so it survives the round trip
+ * through IndexedDB and through the server-side `messages` table. That is what
+ * makes the conversation tree recoverable after a refresh, a logout/login or a
+ * device change.
+ */
+export interface MessageRunInfo {
+  /** The canonical run that produced this message. */
+  runId: string;
+
+  /** The run this one was derived from. */
+  parentRunId?: string;
+
+  /** The first run of the branch this message belongs to. */
+  rootRunId: string;
+
+  /** The revision of this message inside its branch. */
+  revision: number;
+
+  /** The conversation action that created this message. */
+  action?: 'edit' | 'regenerate' | 'retry' | 'continue' | 'branch';
+
+  /** The real terminal status of the run, when it is known. */
+  status?: 'queued' | 'running' | 'blocked' | 'failed' | 'cancelled' | 'completed';
+}
+
+function isRunInfo(value: unknown): value is MessageRunInfo {
+  if (!value || typeof value !== 'object') {
+    return false;
+  }
+
+  const info = value as Partial<MessageRunInfo>;
+
+  return (
+    typeof info.runId === 'string' &&
+    info.runId.length > 0 &&
+    typeof info.rootRunId === 'string' &&
+    info.rootRunId.length > 0 &&
+    typeof info.revision === 'number' &&
+    Number.isFinite(info.revision)
+  );
+}
+
+/**
+ * Reads the run metadata of a message, if it has any.
+ */
+export function getMessageRunInfo(message: AnyMessage): MessageRunInfo | undefined {
+  const metadata = message.metadata;
+
+  if (!metadata || typeof metadata !== 'object') {
+    return undefined;
+  }
+
+  const run = (metadata as Record<string, unknown>).run;
+
+  return isRunInfo(run) ? run : undefined;
+}
+
+/**
+ * Returns a copy of the message with the run metadata attached.
+ *
+ * The message is never mutated in place: the caller replaces the message in
+ * the transcript, and the previous history stays readable.
+ */
+export function withMessageRunInfo<T extends AnyMessage>(message: T, run: MessageRunInfo): T {
+  const metadata = (message.metadata && typeof message.metadata === 'object' ? message.metadata : {}) as Record<
+    string,
+    unknown
+  >;
+
+  return {
+    ...message,
+    metadata: {
+      ...metadata,
+      run,
+    },
+  } as T;
+}
+
+/**
  * Bolt's annotation objects, read from v5 `data-${name}` parts or v4 object
  * entries in `annotations`. Returned as `{ type, ...payload }` so callers can
  * keep matching on `.type` regardless of which shape is on disk.

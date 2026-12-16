@@ -1,7 +1,7 @@
 import type { LanguageModel } from 'ai';
 import { BaseProvider, getOpenAILikeModel } from '~/lib/modules/llm/base-provider';
 import { PROVIDER_METADATA } from '~/lib/modules/llm/provider-metadata';
-import type { ModelInfo } from '~/lib/modules/llm/types';
+import type { ModelInfo, ProviderModelInstanceOptions } from '~/lib/modules/llm/types';
 import type { IProviderSetting } from '~/types/model';
 
 export default class TogetherProvider extends BaseProvider {
@@ -22,13 +22,11 @@ export default class TogetherProvider extends BaseProvider {
       defaultApiTokenKey: 'TOGETHER_API_KEY',
     });
 
-    const baseUrl = fetchBaseUrl || 'https://api.together.xyz/v1';
+    const baseUrl = fetchBaseUrl || this.config.baseUrl;
 
     if (!baseUrl || !apiKey) {
       return [];
     }
-
-    // console.log({ baseUrl, apiKey });
 
     const response = await fetch(`${baseUrl}/models`, {
       headers: {
@@ -48,12 +46,7 @@ export default class TogetherProvider extends BaseProvider {
     }));
   }
 
-  getModelInstance(options: {
-    model: string;
-    serverEnv: Env;
-    apiKeys?: Record<string, string>;
-    providerSettings?: Record<string, IProviderSetting>;
-  }): LanguageModel {
+  getModelInstance(options: ProviderModelInstanceOptions): LanguageModel {
     const { model, serverEnv, apiKeys, providerSettings } = options;
 
     const { baseUrl, apiKey } = this.getProviderBaseUrlAndKey({

@@ -1,143 +1,47 @@
 import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router';
-
-// Rate limiting store (in-memory for serverless environments)
-const rateLimitStore = new Map<string, { count: number; resetTime: number }>();
-
-// Rate limit configuration
-const RATE_LIMITS: Record<string, { windowMs: number; maxRequests: number }> = {
-  // LLM streaming and call APIs (most restrictive)
-  '/api/chat': { windowMs: 60 * 1000, maxRequests: 60 }, // 60 requests per minute
-  '/api/llmcall': { windowMs: 60 * 1000, maxRequests: 30 }, // 30 requests per minute
-
-  // GitHub API endpoints
-  '/api/github-*': { windowMs: 60 * 1000, maxRequests: 30 }, // 30 requests per minute
-
-  // Netlify API endpoints
-  '/api/netlify-*': { windowMs: 60 * 1000, maxRequests: 20 }, // 20 requests per minute
-
-  // General API endpoints fallback
-  '/api/*': { windowMs: 15 * 60 * 1000, maxRequests: 100 }, // 100 requests per 15 minutes
-};
+import { checkIpRateLimit, getTrustedClientIP, rateLimitResponse } from '~/lib/.server/api/rate-limit';
+import { canonicalErrorResponse } from '~/lib/common/canonical-error';
 
 /**
- * Rate limiting middleware
+ * IP-only rate limit check.
+ *
+ * The canonical limiter lives in `~/lib/.server/api/rate-limit` and also
+ * evaluates owner/model/run budgets. This wrapper runs before the route body
+ * is parsed, so only the client address is known at this point; the routes
+ * that know the owner, model and run id call `checkScopedRateLimit`
+ * themselves.
  */
 export function checkRateLimit(
   request: Request,
   endpoint: string,
   context?: unknown,
 ): { allowed: boolean; resetTime?: number; unavailable?: boolean } {
-  const clientIP = getTrustedClientIP(request, context);
+  const decision = checkIpRateLimit(request, endpoint, context);
 
-  if (!clientIP) {
-    return { allowed: false, unavailable: true };
-  }
-
-  const key = `${clientIP}:${endpoint}`;
-
-  // Find matching rate limit rule: exact match first, then specific prefix, then generic wildcard
-  const entries = Object.entries(RATE_LIMITS);
-
-  const rule =
-    entries.find(([pattern]) => pattern === endpoint) ||
-    entries.find(([pattern]) => {
-      if (pattern.endsWith('*') && !pattern.endsWith('/*')) {
-        const basePattern = pattern.slice(0, -1);
-        return endpoint.startsWith(basePattern);
-      }
-
-      return false;
-    }) ||
-    entries.find(([pattern]) => {
-      if (pattern.endsWith('/*')) {
-        const basePattern = pattern.slice(0, -2);
-        return endpoint.startsWith(basePattern);
-      }
-
-      return false;
-    });
-
-  if (!rule) {
-    return { allowed: true }; // No rate limit for this endpoint
-  }
-
-  const [, config] = rule;
-  const now = Date.now();
-
-  // Clean up old entries periodically to avoid O(N) cost on every single request
-  if (rateLimitStore.size > 200) {
-    for (const [storedKey, data] of rateLimitStore.entries()) {
-      if (data.resetTime < now) {
-        rateLimitStore.delete(storedKey);
-      }
-    }
-  }
-
-  // Get or create rate limit data
-  const existing = rateLimitStore.get(key);
-
-  const rateLimitData =
-    existing && existing.resetTime > now ? existing : { count: 0, resetTime: now + config.windowMs };
-
-  if (rateLimitData.count >= config.maxRequests) {
-    return { allowed: false, resetTime: rateLimitData.resetTime };
-  }
-
-  // Update rate limit data
-  rateLimitData.count++;
-  rateLimitStore.set(key, rateLimitData);
-
-  return { allowed: true };
+  return {
+    allowed: decision.allowed,
+    resetTime: decision.resetTime,
+    unavailable: decision.unavailable,
+  };
 }
+
+export { getTrustedClientIP };
 
 /**
- * Get client IP address from request
+ * Applies the standard security headers to an already-built response.
+ *
+ * Used for the responses this module generates itself (rate limit, auth
+ * rejection) so they carry exactly the same headers as a route response.
  */
-export function getTrustedClientIP(request: Request, context?: unknown): string | undefined {
-  const runtimeContext = context as
-    { clientAddress?: string; cloudflare?: { ctx?: { waitUntil?: unknown } } } | undefined;
+function withSecurityHeaders(response: Response, request: Request): Response {
+  const headers = new Headers(response.headers);
+  applySecurityHeaders(headers, request);
 
-  const adapterClientAddress = runtimeContext?.clientAddress;
-
-  if (adapterClientAddress) {
-    return normalizeIpAddress(adapterClientAddress);
-  }
-
-  const cloudflare = runtimeContext?.cloudflare;
-
-  if (cloudflare?.ctx && typeof cloudflare.ctx.waitUntil === 'function') {
-    return normalizeIpAddress(request.headers.get('cf-connecting-ip'));
-  }
-
-  /*
-   * Only trust this header when an operator has configured a reverse proxy to
-   * overwrite it and blocked direct access to the application origin.
-   */
-  if (process.env.BUG_REPORT_TRUSTED_IP_HEADER === 'x-real-ip') {
-    return normalizeIpAddress(request.headers.get('x-real-ip'));
-  }
-
-  return undefined;
-}
-
-function normalizeIpAddress(value: string | null): string | undefined {
-  const address = value?.trim();
-
-  if (!address || address.includes(',')) {
-    return undefined;
-  }
-
-  const ipv4 = address.split('.');
-
-  if (ipv4.length === 4 && ipv4.every((part) => /^\d{1,3}$/.test(part) && Number(part) >= 0 && Number(part) <= 255)) {
-    return address;
-  }
-
-  try {
-    return new URL(`http://[${address}]/`).hostname.slice(1, -1);
-  } catch {
-    return undefined;
-  }
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
 }
 
 /**
@@ -323,7 +227,13 @@ export function sanitizeErrorMessage(error: unknown, isDevelopment = false): str
 }
 
 /**
- * Security wrapper for API routes
+ * Security wrapper for API routes.
+ *
+ * Phase 11 makes `requireAuth` a real gate instead of an inert option. Before
+ * this change the option existed on the type but was never read anywhere, so a
+ * route could declare `requireAuth: true` and remain completely open. The
+ * wrapper now resolves the session itself and rejects anonymous callers with
+ * the canonical 401 envelope.
  */
 export function withSecurity<T extends (args: ActionFunctionArgs | LoaderFunctionArgs) => Promise<Response>>(
   handler: T,
@@ -368,24 +278,47 @@ export function withSecurity<T extends (args: ActionFunctionArgs | LoaderFunctio
 
     // Apply rate limiting
     if (options.rateLimit !== false) {
-      const rateLimitResult = checkRateLimit(request, endpoint, args.context);
+      const rateLimitResult = checkIpRateLimit(request, endpoint, args.context);
 
       if (rateLimitResult.unavailable) {
-        return new Response('Rate limiting requires trusted client IP configuration', {
-          status: 503,
-          headers: createSecurityHeaders(request),
-        });
+        return withSecurityHeaders(
+          canonicalErrorResponse({
+            code: 'provider_unavailable',
+            message: 'محدودسازی نرخ درخواست به پیکربندی آدرس شبکه نیاز دارد.',
+            action: 'retry',
+          }),
+          request,
+        );
       }
 
       if (!rateLimitResult.allowed) {
-        return new Response('Rate limit exceeded', {
-          status: 429,
-          headers: {
-            ...createSecurityHeaders(request),
-            'Retry-After': Math.ceil((rateLimitResult.resetTime! - Date.now()) / 1000).toString(),
-            'X-RateLimit-Reset': rateLimitResult.resetTime!.toString(),
-          },
-        });
+        return withSecurityHeaders(rateLimitResponse(rateLimitResult), request);
+      }
+    }
+
+    /*
+     * `requireAuth` is enforced here, not merely accepted. A route that
+     * declares it must reject anonymous callers before the handler runs.
+     *
+     * The session module is imported lazily: it pulls in the database client,
+     * and the security wrapper is also used by routes that never touch auth.
+     */
+    if (options.requireAuth === true) {
+      const env = (args.context as { cloudflare?: { env?: unknown } } | undefined)?.cloudflare?.env;
+
+      const { getSessionFromRequest } = await import('~/lib/.server/auth/session');
+
+      const session = await getSessionFromRequest(request, env as never);
+
+      if (!session) {
+        return withSecurityHeaders(
+          canonicalErrorResponse({
+            code: 'unauthorized',
+            message: 'برای دسترسی به این بخش ابتدا وارد حساب کاربری خود شوید.',
+            action: 'login',
+          }),
+          request,
+        );
       }
     }
 

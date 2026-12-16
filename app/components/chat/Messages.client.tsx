@@ -7,10 +7,11 @@ import { AssistantMessage } from './AssistantMessage';
 import { isModelThinking, ThinkingIndicator } from './Thinking';
 import { UserMessage } from './UserMessage';
 import { forkChat } from '~/lib/persistence/db';
-import { getMessageText, hasMessageFlag } from '~/lib/persistence/messageMigration';
+import { getMessageRunInfo, getMessageText, hasMessageFlag } from '~/lib/persistence/messageMigration';
 import { db, chatId } from '~/lib/persistence/useChatHistory';
 import { EnhancedStreamingMessageParser } from '~/lib/runtime/enhanced-message-parser';
 import { canonicalActivityHasPending } from '~/lib/stores/canonicalActivity';
+import { runStatusStore } from '~/lib/stores/conversationRuns';
 import type { ProviderInfo } from '~/types/model';
 import { classNames } from '~/utils/classNames';
 
@@ -34,6 +35,15 @@ interface MessagesProps {
   model?: string;
   provider?: ProviderInfo;
   addToolResult: (options: { tool: string; toolCallId: string; output: unknown }) => void;
+
+  /** Phase 10 — the conversation actions. Each one creates a new run. */
+  onEditMessage?: (messageId: string, text: string) => void;
+  onRegenerate?: (messageId: string) => void;
+  onRetry?: (messageId: string) => void;
+  onContinue?: (messageId: string) => void;
+
+  /** Branches the conversation into a new run of the same branch. */
+  onBranch?: (messageId: string) => void;
 }
 
 const ignoreArchivedToolResult = () => undefined;
@@ -44,6 +54,12 @@ const MessagesWithRef = forwardRef<HTMLDivElement, MessagesProps>(
     const location = useLocation();
     const navigate = useNavigate();
     const hasPendingActivity = useStore(canonicalActivityHasPending);
+
+    /*
+     * Phase 10: the status of every run. The renderer shows the real terminal
+     * state of the run instead of guessing it from a spinner.
+     */
+    const runStatuses = useStore(runStatusStore);
 
     const archivedTranscript = useMemo<DisplayMessage[]>(() => {
       if (!archivedMessages?.length) {
@@ -73,6 +89,17 @@ const MessagesWithRef = forwardRef<HTMLDivElement, MessagesProps>(
 
     const handleFork = useCallback(
       async (messageId: string) => {
+        /*
+         * Phase 10: when the canonical branch action is available, it creates
+         * a new run with a `parentRunId` instead of copying the chat. The copy
+         * is the fallback for a browser without the canonical surface.
+         */
+        if (props.onBranch) {
+          props.onBranch(messageId);
+
+          return;
+        }
+
         try {
           if (!db || !chatId.get()) {
             toast.error('ذخیره‌سازی گفتگو در دسترس نیست');
@@ -85,7 +112,7 @@ const MessagesWithRef = forwardRef<HTMLDivElement, MessagesProps>(
           toast.error('ایجاد انشعاب گفتگو ناموفق بود: ' + (error as Error).message);
         }
       },
-      [navigate],
+      [navigate, props.onBranch],
     );
 
     return (
@@ -96,6 +123,19 @@ const MessagesWithRef = forwardRef<HTMLDivElement, MessagesProps>(
               const isUserMessage = role === 'user';
               const isFirst = index === 0;
               const isHidden = hasMessageFlag(message, 'hidden');
+              const runInfo = getMessageRunInfo(message);
+
+              /*
+               * The live status of the run wins over the persisted one: it is
+               * the state the server reported most recently.
+               */
+              const liveStatus = runInfo?.runId ? runStatuses[runInfo.runId]?.status : undefined;
+
+              const edited = Boolean(
+                message.metadata &&
+                typeof message.metadata === 'object' &&
+                (message.metadata as Record<string, unknown>).edited === true,
+              );
 
               if (isHidden) {
                 return <Fragment key={index} />;
@@ -115,7 +155,16 @@ const MessagesWithRef = forwardRef<HTMLDivElement, MessagesProps>(
                 >
                   <div className="grid grid-cols-1 w-full">
                     {isUserMessage ? (
-                      <UserMessage content={getMessageText(message)} parts={parts} />
+                      <UserMessage
+                        content={getMessageText(message)}
+                        parts={parts}
+                        messageId={messageId}
+                        onEdit={props.onEditMessage}
+                        runStatus={liveStatus ?? runInfo?.status}
+                        revision={runInfo?.revision}
+                        rootRunId={runInfo?.rootRunId}
+                        edited={edited}
+                      />
                     ) : (
                       <AssistantMessage
                         content={parsedContent ?? getMessageText(message)}
@@ -123,6 +172,12 @@ const MessagesWithRef = forwardRef<HTMLDivElement, MessagesProps>(
                         isStreaming={isStreaming && index === transcript.length - 1}
                         onRewind={handleRewind}
                         onFork={handleFork}
+                        onRegenerate={props.onRegenerate}
+                        onRetry={props.onRetry}
+                        onContinue={props.onContinue}
+                        runStatus={liveStatus ?? runInfo?.status}
+                        revision={runInfo?.revision}
+                        rootRunId={runInfo?.rootRunId}
                         append={props.append}
                         chatMode={props.chatMode}
                         setChatMode={props.setChatMode}

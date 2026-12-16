@@ -2,11 +2,30 @@ import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router';
 import { z } from 'zod';
 import { readJsonBody } from '~/lib/.server/api/read-body';
 import type { RuntimeEnv } from '~/lib/.server/db/client';
-import { readWorkspaceEnvVars, writeWorkspaceEnvVars } from '~/lib/.server/project-db/manager';
+import { readWorkspaceEnvVars, writeWorkspaceEnvVars } from '~/lib/.server/runtime/project-db-provisioning';
 import { resolveWorkspaceOwner } from '~/lib/.server/runtime/workspace-auth';
+import { sanitizeIdSegment } from '~/lib/.server/runtime/workspace-paths';
 
 function isSensitiveEnvKey(key: string): boolean {
   return /secret|password|token|key|database_url|dsn/i.test(key);
+}
+
+/**
+ * Phase 7 — the managed database credential is never readable.
+ *
+ * The workspace `.env` holds the runtime connection string and the runtime
+ * token. Even with `reveal=1`, those managed keys are always masked: the
+ * credential belongs to the server-side vault and to the isolated runtime, and
+ * a browser must never be able to read it back.
+ */
+const MANAGED_PROTECTED_KEYS = new Set(['DATABASE_URL', 'CODEART_DB_PROJECT_TOKEN']);
+
+function maskManagedValue(key: string, value: string, reveal: boolean): string {
+  if (MANAGED_PROTECTED_KEYS.has(key)) {
+    return '••••••••••••';
+  }
+
+  return reveal || !isSensitiveEnvKey(key) ? value : '••••••••••••';
 }
 
 export async function loader({ request, context }: LoaderFunctionArgs) {
@@ -18,15 +37,16 @@ export async function loader({ request, context }: LoaderFunctionArgs) {
   }
 
   const url = new URL(request.url);
-  const workspaceId = url.searchParams.get('workspaceId') || 'default';
+  const workspaceId = sanitizeIdSegment(url.searchParams.get('workspaceId') || 'default', 'default');
   const reveal = url.searchParams.get('reveal') === '1';
 
   const vars = await readWorkspaceEnvVars(owner.ownerKey, workspaceId, env);
 
   const entries = Object.entries(vars).map(([key, value]) => ({
     key,
-    value: reveal || !isSensitiveEnvKey(key) ? value : '••••••••••••',
-    sensitive: isSensitiveEnvKey(key),
+    value: maskManagedValue(key, value, reveal),
+    sensitive: isSensitiveEnvKey(key) || MANAGED_PROTECTED_KEYS.has(key),
+    managed: MANAGED_PROTECTED_KEYS.has(key),
   }));
 
   return Response.json({ entries });
@@ -68,16 +88,33 @@ export async function action({ request, context }: ActionFunctionArgs) {
     }
 
     const { workspaceId, action: op, key, value, variables } = parsed.data;
-    const current = await readWorkspaceEnvVars(owner.ownerKey, workspaceId, env);
+    const projectId = sanitizeIdSegment(workspaceId, 'default');
+    const current = await readWorkspaceEnvVars(owner.ownerKey, projectId, env);
 
     if (op === 'replace' && variables) {
-      await writeWorkspaceEnvVars(owner.ownerKey, workspaceId, variables, env);
+      await writeWorkspaceEnvVars(owner.ownerKey, projectId, variables, env);
     } else if (op === 'delete' && key) {
       delete current[key];
-      await writeWorkspaceEnvVars(owner.ownerKey, workspaceId, current, env);
+      await writeWorkspaceEnvVars(owner.ownerKey, projectId, current, env);
     } else if (op === 'set' && key) {
+      /*
+       * The managed database credential is server-owned. A browser may not
+       * overwrite it, otherwise it could redirect the runtime at a database
+       * the owner does not control.
+       */
+      if (MANAGED_PROTECTED_KEYS.has(key)) {
+        return Response.json(
+          {
+            error: true,
+            code: 'database_managed_env_readonly',
+            message: 'متغیرهای مدیریت‌شده دیتابیس فقط سمت سرور قابل تغییر هستند.',
+          },
+          { status: 403 },
+        );
+      }
+
       current[key] = value ?? '';
-      await writeWorkspaceEnvVars(owner.ownerKey, workspaceId, current, env);
+      await writeWorkspaceEnvVars(owner.ownerKey, projectId, current, env);
     } else {
       return Response.json({ error: true, message: 'نام متغیر الزامی است.' }, { status: 400 });
     }

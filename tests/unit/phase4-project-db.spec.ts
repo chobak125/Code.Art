@@ -1,27 +1,23 @@
 import { describe, expect, it } from 'vitest';
-import {
-  assertSafePgIdentifier,
-  buildTenantIdentifiers,
-  decryptDbPassword,
-  encryptDbPassword,
-  parseEnvFile,
-  serializeEnvFile,
-} from '~/lib/.server/project-db/manager';
 import { buildHardenedDockerRunArgs, getDockerRuntimeConfig } from '~/lib/.server/runtime/docker-orchestrator';
+import { assertSafePgIdentifier, parseEnvFile, serializeEnvFile } from '~/lib/.server/runtime/project-db-provisioning';
+import { deriveProjectDatabaseNames } from '~/lib/.server/runtime/project-db-registry';
+import { openSecret, sealSecret } from '~/lib/.server/runtime/project-db-secret-vault';
 import { PromptLibrary } from '~/lib/common/prompt-library';
 import { PROJECT_TOOL_NAMES } from '~/lib/runtime/projectMcp.shared';
 
 describe('Phase 4 Internal Project Database Unit Checks', () => {
   it('encrypts and decrypts tenant passwords with AES-256-GCM and rejects tampering', () => {
     const env = { SESSION_SECRET: 'unit-secret-key-999' };
-    const encrypted = encryptDbPassword('Sup3r$ecret!Pass', env);
+    const sealed = sealSecret('Sup3r$ecret!Pass', env);
 
-    expect(encrypted.startsWith('v1:')).toBe(true);
-    expect(encrypted).not.toContain('Sup3r$ecret');
-    expect(decryptDbPassword(encrypted, env)).toBe('Sup3r$ecret!Pass');
+    expect(sealed.encrypted.startsWith('v1:')).toBe(false);
+    expect(sealed.encrypted).not.toContain('Sup3r$ecret');
+    expect(sealed.hash).not.toContain('Sup3r$ecret');
+    expect(openSecret(sealed, env)).toBe('Sup3r$ecret!Pass');
 
-    const tampered = `${encrypted.slice(0, -4)}dead`;
-    expect(() => decryptDbPassword(tampered, env)).toThrow();
+    const tampered = `${sealed.encrypted.slice(0, -4)}dead`;
+    expect(() => openSecret({ encrypted: tampered }, env)).toThrow();
   });
 
   it('strictly validates SQL identifiers and builds isolated per-tenant DB names', () => {
@@ -30,12 +26,16 @@ describe('Phase 4 Internal Project Database Unit Checks', () => {
     expect(() => assertSafePgIdentifier('1invalid')).toThrow();
     expect(() => assertSafePgIdentifier('bad"quote')).toThrow();
 
-    const a1 = buildTenantIdentifiers('user-1', 'chat-10');
-    const b1 = buildTenantIdentifiers('user-2', 'chat-10');
-    expect(a1.dbName).toMatch(/^ca_app_[a-f0-9]{14}$/);
-    expect(a1.dbUser).toMatch(/^ca_u_[a-f0-9]{14}$/);
+    const a1 = deriveProjectDatabaseNames('user-1', 'chat-10');
+    const b1 = deriveProjectDatabaseNames('user-2', 'chat-10');
+    const sameOwnerOtherProject = deriveProjectDatabaseNames('user-1', 'chat-11');
+
+    expect(a1.dbName).toMatch(/^ca_app_[a-f0-9]{20}$/);
+    expect(a1.dbUser).toMatch(/^ca_user_[a-f0-9]{20}$/);
+    expect(a1.dbSchema).toMatch(/^app_[a-f0-9]{20}$/);
     expect(a1.dbName).not.toBe(b1.dbName);
     expect(a1.dbUser).not.toBe(b1.dbUser);
+    expect(a1.dbName).not.toBe(sameOwnerOtherProject.dbName);
   });
 
   it('parses and serializes .env files cleanly without losing quoted values', () => {
@@ -71,7 +71,9 @@ describe('Phase 4 Internal Project Database Unit Checks', () => {
       projectTools: false,
       projectDatabase: { isProvisioned: false, hasProject: false },
     });
-    expect(promptUnconnected).toContain('دیتابیس داخلی');
+    expect(promptUnconnected).toContain('Internal Project Database');
+    expect(promptUnconnected).toContain('not provisioned');
+    expect(promptUnconnected).toContain('blocked/unavailable');
     expect(promptUnconnected).not.toContain('connect to Supabase in chat box');
   });
 

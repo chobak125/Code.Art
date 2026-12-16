@@ -2,7 +2,7 @@ import { createOpenAI } from '@ai-sdk/openai';
 import type { LanguageModel } from 'ai';
 import { BaseProvider } from '~/lib/modules/llm/base-provider';
 import { PROVIDER_METADATA } from '~/lib/modules/llm/provider-metadata';
-import type { ModelInfo } from '~/lib/modules/llm/types';
+import type { ModelInfo, ProviderModelInstanceOptions } from '~/lib/modules/llm/types';
 import type { IProviderSetting } from '~/types/model';
 import { logger } from '~/utils/logger';
 
@@ -76,12 +76,7 @@ export default class LMStudioProvider extends BaseProvider {
     }
   }
 
-  getModelInstance: (options: {
-    model: string;
-    serverEnv?: Env;
-    apiKeys?: Record<string, string>;
-    providerSettings?: Record<string, IProviderSetting>;
-  }) => LanguageModel = (options) => {
+  getModelInstance(options: ProviderModelInstanceOptions): LanguageModel {
     const { apiKeys, providerSettings, serverEnv, model } = options;
     const envRecord = this.convertEnvToRecord(serverEnv);
 
@@ -95,5 +90,5 @@ export default class LMStudioProvider extends BaseProvider {
     });
 
     return lmstudio.chat(model);
-  };
+  }
 }
