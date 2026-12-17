@@ -1,0 +1,8 @@
+schema_version: 1
+module_path: tests/e2e_tests
+title: End-to-End Playwright Test Suite
+scope:
+    - e2e-tests/
+source_files: []
+depends_on: []
+related_to: []

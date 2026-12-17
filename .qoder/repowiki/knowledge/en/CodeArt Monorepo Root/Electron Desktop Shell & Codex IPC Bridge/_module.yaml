@@ -1,0 +1,11 @@
+schema_version: 1
+module_path: electron_desktop
+title: Electron Desktop Shell & Codex IPC Bridge
+scope:
+    - electron/
+source_files: []
+depends_on: []
+related_to:
+    - path: app_frontend
+    - path: build_scripts
+    - path: shared_contracts

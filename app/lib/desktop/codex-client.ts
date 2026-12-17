@@ -881,6 +881,9 @@ export async function executeWebCodexPromptStreaming(input: {
   webSearchEnabled?: boolean;
   images?: Array<{ label: string; dataUrl: string }>;
   canonicalRequest?: CanonicalRequestPayload;
+
+  /** Locked per-project `<design_direction>` block, forwarded verbatim for CLI/API parity. */
+  designDirectionBlock?: string;
   onChunk: (fullText: string) => void;
   onProgress?: (progress: CodexProgressInfo) => void;
   onUsage?: (usage: CodexUsagePayload) => void;
@@ -938,6 +941,7 @@ export async function executeWebCodexPromptStreaming(input: {
         internalDbActive: input.internalDbActive,
         webSearchEnabled: input.webSearchEnabled,
         images: input.images,
+        designDirectionBlock: input.designDirectionBlock,
         filesSnapshot: filesSnapshot.length > 0 ? filesSnapshot : undefined,
       }),
     });

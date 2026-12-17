@@ -1,0 +1,1 @@
+MkDocs with mkdocs-material ^9.5.45, Poetry-managed Python (^3.10, locally pinned to 3.12.0 via `.python-version`), and a small inline IIFE in `javascripts/theme-sync.js` for cross-origin theme synchronization.

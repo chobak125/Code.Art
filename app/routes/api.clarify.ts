@@ -12,6 +12,7 @@ import { canonicalErrorResponse, classifyError } from '~/lib/common/canonical-er
 import { LLMManager } from '~/lib/modules/llm/manager';
 import { AUTO_MODEL_ID, routeTaskToModel } from '~/lib/modules/llm/model-router';
 import {
+  MAX_DISCOVERY_ROUNDS,
   shouldAskDiscoveryQuestions,
   type DiscoveryOption,
   type DiscoveryPlan,
@@ -27,6 +28,7 @@ const clarifySchema = z.object({
   model: z.string().max(120).optional(),
   mode: z.enum(['build', 'plan', 'discuss']).optional().default('plan'),
   conversationSummary: z.string().max(12_000).optional(),
+  discoveryRound: z.number().int().min(1).max(MAX_DISCOVERY_ROUNDS).optional().default(1),
 });
 
 const NO_CLARIFICATION: DiscoveryPlan = {
@@ -55,7 +57,7 @@ export function parseDynamicDiscoveryJson(raw: string): DiscoveryPlan | null {
 
     const questions: DiscoveryQuestion[] = parsed.questions
       .filter((q) => q && typeof q.question === 'string' && Array.isArray(q.options) && q.options.length >= 2)
-      .slice(0, 1)
+      .slice(0, 4)
       .map((q, idx) => ({
         id: String(q.id || `q-${idx + 1}`),
         category:
@@ -108,7 +110,7 @@ export function parseDynamicDiscoveryJson(raw: string): DiscoveryPlan | null {
 
     return {
       needsClarification: true,
-      understanding: parsed.understanding.trim().slice(0, 300),
+      understanding: parsed.understanding.trim().slice(0, 1000),
       questions,
     };
   } catch {
@@ -116,21 +118,56 @@ export function parseDynamicDiscoveryJson(raw: string): DiscoveryPlan | null {
   }
 }
 
-export function buildClarifyLlmPrompt(userPrompt: string, conversationSummary?: string): string {
+export function buildClarifyLlmPrompt(
+  userPrompt: string,
+  conversationSummary?: string,
+  options?: { discoveryRound?: number },
+): string {
+  const round = options?.discoveryRound ?? 1;
+  const isFinalRound = round >= MAX_DISCOVERY_ROUNDS;
+
   return [
-    'You are CodeArt Senior Product & Design Architect (operating like Lovable Plan Mode).',
-    'Carefully analyze the user request (and any prior conversation context below) and decide whether there are genuine ambiguities or high-impact product, visual design, or architecture decisions that should be clarified before planning or building.',
+    'You are CodeArt Senior Product & Design Architect. Your mission: deeply understand what the user truly wants before any planning or building begins.',
+    '',
+    'STEP 1 — INTENT CLASSIFICATION:',
+    'First, classify the user request into exactly ONE of these intents:',
+    '- "question": The user is asking for information, explanation, or advice — NOT requesting code to be written.',
+    '- "ambiguous": The user wants something built but the request is vague, incomplete, or has high-impact unresolved decisions.',
+    '- "clear_build": The user has given a well-specified, actionable implementation request that is ready to execute.',
+    '- "continuation": The user is following up on an existing conversation or confirming/adjusting prior decisions.',
+    '',
+    'STEP 2 — CLARIFICATION DECISION:',
+    'If intent is "question" or "continuation": return `{ "intent": "...", "needsClarification": false, "understanding": "", "questions": [] }`.',
+    'If intent is "clear_build" and no material ambiguity exists: return `{ "intent": "clear_build", "needsClarification": false, "understanding": "", "questions": [] }`.',
+    'If intent is "ambiguous" OR there are genuine high-impact unresolved decisions: generate clarifying questions.',
+    '',
+    'STEP 3 — QUESTION GENERATION (when needed):',
+    'Generate 1 to 4 focused questions covering the most material unresolved decisions. Each question must:',
+    '- Target a decision that would CHANGE the product, workflow, data model, integration boundary, or architecture if answered differently.',
+    '- Be sharp, domain-specific, and concrete — never generic filler.',
+    '- Have 2-5 concrete options (or a design/palette choice with swatches when visual direction is the ambiguity).',
+    '- Use `multiSelect: true` when selecting multiple features/modules makes sense.',
+    '- NEVER ask about app language, target country, or region — infer from the prompt language automatically (Persian → Persian UI/Jalali/Toman/Iran market; English → English).',
+    '- NEVER ask about anything already stated, researched, or decided in `<prior_conversation>`.',
+    '- Ask ONLY about decisions that are genuinely unresolved and materially impactful. Harmless visual or technical choices must be inferred using safe defaults.',
+    isFinalRound
+      ? [
+          '',
+          `STEP 3-FINAL — ROUND ${round} OF ${MAX_DISCOVERY_ROUNDS} (LAST ROUND):`,
+          'The `<user_request>` below already contains the user\u2019s answers to a previous clarification round. Treat every answered question as fully decided and NEVER re-ask it or a paraphrase of it.',
+          '- Ask ONLY blocking ambiguities that the answers themselves newly introduced (a contradiction, an unnamed critical integration, a workflow that changed because of an answer).',
+          '- At most 2 questions. If no blocking ambiguity remains, return `needsClarification: false` \u2014 do NOT invent questions; building starts immediately after this round regardless.',
+        ].join('\n')
+      : '',
+    '',
+    'STEP 4 — UNDERSTANDING SUMMARY:',
+    'Write a 2-4 sentence summary of what you understand the user wants, the domain, key entities, and the expected outcome. This is shown to the user as confirmation that the AI truly understood them.',
     '',
     'CRITICAL RULES:',
-    '- READ `<prior_conversation>` CAREFULLY FIRST! NEVER ask about anything already stated, researched, or decided in the prior conversation (for example, never ask "what kind of system is this?" if the prior conversation already established it is a salon booking system!).',
-    '- If the prior conversation + current request already give enough clarity to produce a great plan/build, return `{ "needsClarification": false, "understanding": "", "questions": [] }`.',
-    '- NEVER ask obvious questions about the app language or target country/region! Infer it automatically from the prompt language (if the prompt is in Persian, assume Persian UI / Jalali / Toman / Iran market by default unless the user mentions another market; if English, assume English).',
-    '- Ask ONLY when one unresolved decision would materially change the requested product, workflow, data model, integration boundary, or irreversible architecture. Harmless visual or technical choices must be inferred using safe defaults.',
-    '- If clarification is required, generate exactly ONE short, focused question for the highest-impact unresolved decision. Never ask a generic questionnaire and never force a design/palette question unless visual direction is itself the material ambiguity.',
-    '- Use `multiSelect: true` when selecting multiple features/modules makes sense.',
+    '- READ `<prior_conversation>` CAREFULLY FIRST! NEVER ask about anything already decided there.',
     '- Write all text in natural Persian (unless the user wrote in English).',
-    '- Return ONLY valid JSON matching:',
-    '{ "needsClarification": true | false, "understanding": "1-2 sentence summary", "questions": [ { "id": "q1", "category": "product" | "audience" | "design" | "architecture", "question": "sharp domain-specific question", "multiSelect": false, "options": ["option text" | { "label": "Style Name", "description": "short vibe", "swatches": ["#111827", "#10b981", "#f8fafc"] }] } ] }',
+    '- Return ONLY valid JSON matching this exact schema:',
+    '{ "intent": "question" | "ambiguous" | "clear_build" | "continuation", "needsClarification": true | false, "understanding": "2-4 sentence summary of what you understand", "questions": [ { "id": "q1", "category": "product" | "audience" | "design" | "architecture", "question": "sharp domain-specific question", "multiSelect": false, "options": ["option text" | { "label": "Style Name", "description": "short vibe", "swatches": ["#111827", "#10b981", "#f8fafc"] }] } ] }',
     conversationSummary ? `\n<prior_conversation>\n${conversationSummary.trim()}\n</prior_conversation>` : '',
     `\n<user_request>\n${userPrompt.trim()}\n</user_request>`,
   ]
@@ -164,7 +201,7 @@ async function clarifyAction({ request, context }: ActionFunctionArgs) {
     });
   }
 
-  if (!shouldAskDiscoveryQuestions(body.prompt, body.mode)) {
+  if (!shouldAskDiscoveryQuestions(body.prompt, body.mode, body.discoveryRound)) {
     /*
      * "No clarification is needed" is a legitimate success, not a failure.
      * It keeps the 200 status and the sentinel body so the client can carry
@@ -228,7 +265,7 @@ async function clarifyAction({ request, context }: ActionFunctionArgs) {
         });
         const rawText = await runServerCodexQuickCompletion({
           ownerKey: owner.ownerKey,
-          prompt: buildClarifyLlmPrompt(body.prompt, body.conversationSummary),
+          prompt: buildClarifyLlmPrompt(body.prompt, body.conversationSummary, { discoveryRound: body.discoveryRound }),
           model: routed.model,
           env,
           timeoutMs: 45_000,
@@ -315,7 +352,7 @@ async function clarifyAction({ request, context }: ActionFunctionArgs) {
               parts: [
                 {
                   type: 'text',
-                  text: `[Model: ${routed.model}]\n\n[Provider: ${body.provider}]\n\n${buildClarifyLlmPrompt(body.prompt, body.conversationSummary)}`,
+                  text: `[Model: ${routed.model}]\n\n[Provider: ${body.provider}]\n\n${buildClarifyLlmPrompt(body.prompt, body.conversationSummary, { discoveryRound: body.discoveryRound })}`,
                 },
               ],
             },
@@ -323,7 +360,7 @@ async function clarifyAction({ request, context }: ActionFunctionArgs) {
           env: guard.serverEnv as any,
           apiKeys: guard.apiKeys,
           providerSettings: guard.providerSettings,
-          options: { maxOutputTokens: 900 },
+          options: { maxOutputTokens: 2000 },
         });
 
         const text = await result.text;

@@ -1,0 +1,6 @@
+The suite is split by execution environment rather than by feature:
+- `tests/unit/` — pure-node Vitest specs exercising business logic, route contracts, database migrations, and per-phase policies; they load only `setup-base.ts`.
+- `tests/integration/` and `tests/performance/` — Vitest specs that need a jsdom-like environment plus shared mocks (`setup-dom.ts`) for RTL cleanup, `localStorage`, `Worker`, `requestAnimationFrame`, `PerformanceObserver`, and `web-vitals`; they run in the `dom` Vitest project.
+- `tests/setup.ts` is a thin re-export of `setup-base.ts` + `setup-dom.ts` kept for backward compatibility with single-file runs.
+- `e2e-tests/` — separate Playwright suite driven against a live Bolt instance, independent from Vitest but sharing the same phase-numbering convention (`00-health-check` … `06-product-corpus`).
+Cross-cutting wiring lives in `tests/setup-base.ts` (global `expect.extend` matcher `toBeWithinRange`, `afterEach vi.clearAllMocks`) and `tests/setup-dom.ts` (RTL cleanup, localStorage mock, Worker mock, web-vitals stubs), which both node and dom projects import. Tests are organized by `phaseN-*` prefix so each phase's unit, integration, and corpus tests stay aligned across environments.

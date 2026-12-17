@@ -1,0 +1,5 @@
+- Source files under `app/` are imported via the `~/*` path alias defined in `tsconfig.json` and mirrored in `vite.config.ts` resolve aliases.
+- Environment variables are loaded through `dotenv` in `vite.config.ts` and exposed to the client via the `envPrefix` list (`VITE_`, `OPENAI_LIKE_API_*`, `OLLAMA_API_BASE_URL`, `LMSTUDIO_API_BASE_URL`, `TOGETHER_API_BASE_URL`).
+- Build targets are split per environment: `vite.config.ts` for the web app, `vite-electron.config.ts` for the Electron renderer, and `wrangler.jsonc` for the Cloudflare Worker server.
+- Shared type declarations live in `worker-configuration.d.ts` and are referenced from `tsconfig.json` so both server and client see the same Cloudflare runtime types.
+- Performance budgets and bundle analysis are enforced via `scripts/check-performance-budgets.js` and `scripts/analyze-bundle.js` wired through `pnpm perf:*` scripts.

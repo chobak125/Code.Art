@@ -1,1 +1,0 @@
-MkDocs Material site hosting bolt.diy user guides, engineering remediation roadmaps, canonical API execution plans, and embedded screenshots.

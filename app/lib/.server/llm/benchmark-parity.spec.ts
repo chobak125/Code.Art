@@ -26,7 +26,7 @@ import {
   type ScenarioExecutionEvidence,
 } from '~/lib/quality/corpus-scoring';
 
-describe('Lovable & Cursor Benchmark Parity — Behavioral Suite', () => {
+describe('Benchmark Parity — Behavioral Suite', () => {
   describe('1. Unified Execution & Verification Contract across Codex CLI & API', () => {
     it('injects INSPECT -> PLAN -> IMPLEMENT -> VERIFY -> COMPLETE into Codex build prompts', () => {
       const prompt = buildCodexOrchestratedPrompt({

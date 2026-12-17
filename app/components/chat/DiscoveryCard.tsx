@@ -7,6 +7,9 @@ import { normalizeDiscoveryOption, type DiscoveryPlan } from '~/lib/orchestrator
 export interface PendingDiscoveryState {
   originalPrompt: string;
   targetMode: 'build' | 'plan';
+
+  /** 1-based clarification round; round 2 is the final, answers-driven pass. */
+  round?: number;
   plan: DiscoveryPlan;
   onProceed: (finalPrompt: string) => void;
 }
@@ -24,6 +27,7 @@ export function PendingDiscoveryHost() {
     <DiscoveryCard
       originalPrompt={pending.originalPrompt}
       targetMode={pending.targetMode}
+      round={pending.round ?? 1}
       plan={pending.plan}
       onConfirm={(enrichedPrompt) => {
         const cb = pending.onProceed;
@@ -44,6 +48,7 @@ export function PendingDiscoveryHost() {
 interface DiscoveryCardProps {
   originalPrompt: string;
   targetMode: 'build' | 'plan';
+  round?: number;
   plan: DiscoveryPlan;
   onConfirm: (enrichedPrompt: string) => void;
   onSkipAndBuild: () => void;
@@ -60,6 +65,7 @@ const CATEGORY_BADGE: Record<string, { label: string; icon: string }> = {
 export function DiscoveryCard({
   originalPrompt,
   targetMode,
+  round = 1,
   plan,
   onConfirm,
   onSkipAndBuild,
@@ -140,7 +146,7 @@ export function DiscoveryCard({
     const updated = { ...selections, [currentQuestion.id]: [opt] };
     setSelections(updated);
 
-    // Smooth Lovable-style auto-advance on single-choice click (unless user is typing custom text)
+    // Smooth auto-advance on single-choice click (unless user is typing custom text)
     if (!customText.trim() && !submittedRef.current) {
       if (advanceTimerRef.current) {
         clearTimeout(advanceTimerRef.current);
@@ -175,6 +181,12 @@ export function DiscoveryCard({
               <h3 className="text-sm font-semibold text-bolt-elements-textPrimary">
                 سؤال {(stepIndex + 1).toLocaleString('fa-IR')} از {totalSteps.toLocaleString('fa-IR')}
               </h3>
+              {round >= 2 && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/40 bg-amber-400/10 px-2 py-0.5 text-[11px] text-amber-300">
+                  <span className="i-ph:seal-check-duotone" />
+                  <span>دور نهایی شفاف‌سازی</span>
+                </span>
+              )}
               {badge && (
                 <span className="inline-flex items-center gap-1 rounded-full bg-bolt-elements-background-depth-3 px-2 py-0.5 text-[11px] text-bolt-elements-textSecondary">
                   <span className={badge.icon} />

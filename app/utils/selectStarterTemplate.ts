@@ -100,7 +100,7 @@ export async function getTemplates(templateName: string, title?: string, signal?
         throw error;
       }
 
-      // Offline/rate-limit resilience: fall back to the embedded Lovable-grade starter
+      // Offline/rate-limit resilience: fall back to the embedded production-grade starter
       const rtl = title ? detectIsPersianPrompt(title) : true;
       files = getCodeArtShadcnStarterFiles({ rtl, title });
     }

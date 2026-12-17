@@ -19,7 +19,7 @@ interface PromptMentionPopoverProps {
 
 /**
  * Detects an active trailing `/query` (skills/rules) or `@query` (files & skills)
- * inside the chat textarea and renders a sleek Lovable-style floating autocomplete popover.
+ * inside the chat textarea and renders a sleek floating autocomplete popover.
  */
 export function PromptMentionPopover({ input, onSelect, onOpenRulesModal }: PromptMentionPopoverProps) {
   const rulesState = useStore(rulesSkillsStore);

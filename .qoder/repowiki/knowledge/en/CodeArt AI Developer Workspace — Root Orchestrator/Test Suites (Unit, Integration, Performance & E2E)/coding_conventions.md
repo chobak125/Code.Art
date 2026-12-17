@@ -1,6 +1,0 @@
-- Integration specs gate themselves on `process.env.CODEART_TEST_PG_URL` using `describe.skipIf(!PG_URL)` so they never run against a missing database.
-- Setup code is split into `setup-base.ts` (no DOM references, shared by node and dom projects) and `setup-dom.ts` (jsdom-only window/document/localStorage mocks), imported together from `setup.ts`.
-- Custom Vitest matchers are registered once via `expect.extend` in `setup-base.ts` and declared through a global `Vi.Assertion` augmentation.
-- Each integration spec uses `beforeAll`/`afterAll` to register users, create sessions, and call `resetDbBackend()` plus `MCPService.disposeScope(...)` to keep state isolated per run.
-- Playwright e2e tests use role-based selectors (`getByRole`, `getByPlaceholder`, `getByText`) rather than CSS classes, and rely on `expect.poll` with explicit timeouts for async AI responses.
-- Shared Playwright interactions (provider/model selection) are factored into `e2e-tests/helpers/model-selection.ts` and reused across `01-basic-chat`…`05-multi-turn`.

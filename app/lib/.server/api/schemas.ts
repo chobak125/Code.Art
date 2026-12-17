@@ -177,6 +177,7 @@ export const chatRequestSchema = z
     chatMode: z.enum(['discuss', 'build']).optional(),
     agentMode: z.boolean().optional(),
     designScheme: designSchemeSchema.optional(),
+    designDirectionBlock: z.string().max(4000).optional(),
     projectDatabase: projectDatabaseSchema.optional(),
     maxLLMSteps: z.number().int().min(1).max(REQUEST_LIMITS.MAX_LLM_STEPS).optional(),
     webSearchEnabled: z.boolean().optional(),

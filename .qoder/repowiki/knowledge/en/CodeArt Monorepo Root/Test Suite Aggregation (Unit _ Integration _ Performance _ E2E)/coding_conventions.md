@@ -1,0 +1,4 @@
+- Test files are prefixed with their phase number (`phaseN-*`) to mirror the product's phased rollout.
+- Environment-agnostic setup lives in `tests/setup-base.ts` (matchers, `vi.clearAllMocks`); DOM-specific mocks live in `tests/setup-dom.ts` and are imported only by specs needing jsdom.
+- Custom assertion `toBeWithinRange` is registered globally via `expect.extend` in `setup-base.ts` and used across specs instead of ad-hoc range checks.
+- Playwright e2e specs follow a numeric ordering prefix (`00-` through `06-`) covering health, chat, code generation, tool calls, attachments, multi-turn, and the frozen product corpus.

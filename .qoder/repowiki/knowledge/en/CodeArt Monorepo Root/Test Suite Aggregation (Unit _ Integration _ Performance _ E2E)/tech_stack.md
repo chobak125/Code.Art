@@ -1,0 +1,1 @@
+Vitest (node + jsdom projects) for unit/integration/performance; Playwright for `e2e-tests/`; React Testing Library and `@testing-library/jest-dom` for DOM assertions; `web-vitals` stubbed in the DOM setup.

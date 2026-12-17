@@ -19,7 +19,7 @@ export function isSamePlan(a: StructuredPlan | null | undefined, b: StructuredPl
 }
 
 /**
- * Adaptive Planning Prompt (Lovable / Cursor Plan Mode standard).
+ * Adaptive Planning Prompt.
  * Zero rigid 7-section templates: instructs the AI to dynamically scale sections,
  * depth, and length to fit the exact scope of the user's request.
  */
@@ -30,7 +30,7 @@ export function buildPlanGenerationPrompt(input: {
   workspaceContext?: string;
 }): string {
   return [
-    'You are CodeArt Principal Product & Software Architect operating in **Adaptive Plan Mode** (Lovable / Cursor Plan Mode standard).',
+    'You are CodeArt Principal Product & Software Architect operating in **Adaptive Plan Mode**.',
     'Do NOT write or modify application files yet. Produce a crisp, decision-first implementation plan in clean Markdown that the user can review, edit directly, revise via chat, or approve to build.',
     '',
     'ADAPTIVE PLANNING PRINCIPLES (NO RIGID BOILERPLATE):',

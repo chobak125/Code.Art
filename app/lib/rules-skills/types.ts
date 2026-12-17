@@ -62,7 +62,7 @@ export function isSkillTriggered(skill: RuleSkillItem, userMessage?: string): bo
 
 /**
  * Compiles all active Rules (account + current project) and Skills (alwaysApply or
- * triggered + directory index for on-demand skills) just like Lovable's Project Knowledge.
+ * triggered + directory index for on-demand skills) into a unified prompt block.
  */
 export function compileRulesAndSkillsPrompt(input: {
   items: RuleSkillItem[];
@@ -175,7 +175,7 @@ export const BUILTIN_RULE_SKILL_TEMPLATES: RuleSkillTemplate[] = [
     description: 'افزودن انیمیشن‌های روان، ترنزیشن تب‌ها، ورود نرم کارت‌ها و میکروتعامل‌های مدرن به رابط کاربری',
     alwaysApply: true,
     content: [
-      'برای زنده، روان و مدرن شدن رابط کاربری (در سطح Lovable):',
+      'برای زنده، روان و مدرن شدن رابط کاربری:',
       '1. از `framer-motion` (در `package.json` موجود است) برای ورود نرم بخش‌ها (`initial` / `animate` با `staggerChildren` ملایم)، ترنزیشن تب‌ها (`layoutId`) و باز و بسته شدن روان Drawer/Modal با `AnimatePresence` استفاده کن.',
       '2. میکروتعامل‌های ظریف روی دکمه‌ها، کارت‌ها و ردیف‌های جدول (hover lift، active scale، تغییر نرم وضعیت سوییچ‌ها و هایلایت تغییر اعداد زنده) اضافه کن.',
       '3. انیمیشن‌ها باید سریع (۱۵۰ تا ۳۰۰ میلی‌ثانیه)، حرفه‌ای و بدون شلوغ‌کاری باشند و عملکرد صفحه را کند نکنند.',

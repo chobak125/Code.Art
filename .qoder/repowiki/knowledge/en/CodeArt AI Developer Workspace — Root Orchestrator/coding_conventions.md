@@ -1,4 +1,0 @@
-- TypeScript module augmentation for React Router context lives in `load-context.ts` rather than per-route files.
-- Shared cross-process contracts are imported from `shared_contracts` instead of re-declaring types in app or Electron code.
-- Formatting and linting are enforced centrally via `eslint.config.mjs`, `.prettierrc`, and `.editorconfig` applied to every child directory.
-- Environment variables are sourced through `.env.example` / `.env.production` and loaded by `pre-start.cjs` before any dev/build script runs.

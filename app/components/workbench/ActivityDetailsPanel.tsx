@@ -32,7 +32,7 @@ export function ActivityDetailsPanel() {
       dir="rtl"
       className="flex h-full w-full flex-col bg-bolt-elements-background-depth-1 text-bolt-elements-textPrimary"
     >
-      {/* Lovable-style Details Top Bar */}
+      {/* Details Top Bar */}
       <div className="flex items-center justify-between gap-3 border-b border-bolt-elements-borderColor bg-bolt-elements-background-depth-2/70 px-4 py-2.5">
         <div className="flex items-center gap-3">
           <button

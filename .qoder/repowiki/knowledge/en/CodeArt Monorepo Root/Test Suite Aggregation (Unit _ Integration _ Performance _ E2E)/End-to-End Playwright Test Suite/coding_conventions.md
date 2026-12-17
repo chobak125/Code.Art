@@ -1,0 +1,5 @@
+- Each spec file groups its scenarios inside a single `test.describe` block named after the feature being tested.
+- Specs bootstrap by navigating to `/`, waiting for `domcontentloaded`, and asserting a visible `textarea[placeholder*="help"]` before interacting with the app.
+- Model selection is performed via the shared `selectFreeModel(page)` helper from `./helpers/model-selection.ts` rather than inline selectors.
+- Assertions use Playwright's `expect(...).toBeVisible` / `toHaveText` style with explicit timeouts on long-running interactions (e.g., streaming responses, workbench file creation).
+- Long-running assertions prefer `expect.poll` with a timeout message over raw `waitForTimeout` loops.

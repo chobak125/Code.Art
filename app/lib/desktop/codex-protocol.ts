@@ -447,6 +447,9 @@ export function buildCodexOrchestratedPrompt(input: {
   internalDbActive?: boolean;
   webResearchContext?: string;
   hasCliWebBridge?: boolean;
+
+  /** Locked per-project `<design_direction>` block (build mode only). */
+  designDirectionBlock?: string;
 }): string {
   const existingFiles = input.existingFilePaths ?? [];
   const isPersian = detectIsPersianPrompt(input.userPrompt);
@@ -523,6 +526,7 @@ export function buildCodexOrchestratedPrompt(input: {
       platformPolicy,
       executionContract,
       architectMandate,
+      designDirection: input.chatMode === 'build' ? input.designDirectionBlock : undefined,
       rulesAndSkillsPrompt: input.rulesAndSkillsPrompt,
       existingFilePaths: input.existingFilePaths,
       contextEnvelope,

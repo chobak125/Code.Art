@@ -3,11 +3,11 @@ schema_version: 1
 locale: en-US
 branch: main
 nodes_managed: true
-exported_at: "2026-12-17T21:50:18Z"
+exported_at: "2026-12-17T21:56:37Z"
 modules:
     "":
-        dir_name: CodeArt AI Developer Workspace — Root Orchestrator
-        title: CodeArt AI Developer Workspace — Root Orchestrator
+        dir_name: CodeArt Monorepo Root
+        title: CodeArt Monorepo Root
         scope:
             - .gitignore
             - package.json
@@ -61,15 +61,16 @@ modules:
         depends_on: []
         related_to: []
     app_frontend:
-        dir_name: CodeArt React Router v8 Frontend Application
-        title: CodeArt React Router v8 Frontend Application
+        dir_name: Code.Art Frontend Application Shell
+        title: Code.Art Frontend Application Shell
         scope:
             - app/
         source_files: []
         children:
             - app_frontend/config_and_entry
         depends_on: []
-        related_to: []
+        related_to:
+            - path: electron_desktop
     app_frontend/config_and_entry:
         dir_name: React Router v8 App Entry, Root Layout & Route Registry
         title: React Router v8 App Entry, Root Layout & Route Registry
@@ -105,7 +106,7 @@ modules:
         children: []
         depends_on: []
         related_to:
-            - path: deploy_infra
+            - path: electron_desktop
     deploy_infra:
         dir_name: Deployment & Infrastructure Provisioning
         title: Deployment & Infrastructure Provisioning
@@ -116,11 +117,10 @@ modules:
         source_files: []
         children: []
         depends_on: []
-        related_to:
-            - path: build_scripts
+        related_to: []
     docs:
-        dir_name: CodeArt Documentation Site & Remediation Execution Ledger
-        title: CodeArt Documentation Site & Remediation Execution Ledger
+        dir_name: CodeArt Documentation, Remediation Roadmap & Canonical Execution Plan
+        title: CodeArt Documentation, Remediation Roadmap & Canonical Execution Plan
         scope:
             - docs/
         source_files: []
@@ -135,7 +135,10 @@ modules:
         source_files: []
         children: []
         depends_on: []
-        related_to: []
+        related_to:
+            - path: app_frontend
+            - path: build_scripts
+            - path: shared_contracts
     shared_contracts:
         dir_name: Shared Execution & Canonical Prompt Contracts
         title: Shared Execution & Canonical Prompt Contracts
@@ -145,15 +148,24 @@ modules:
         children: []
         depends_on: []
         related_to:
-            - path: tests
+            - path: electron_desktop
     tests:
-        dir_name: Test Suites (Unit, Integration, Performance & E2E)
-        title: Test Suites (Unit, Integration, Performance & E2E)
+        dir_name: Test Suite Aggregation (Unit _ Integration _ Performance _ E2E)
+        title: Test Suite Aggregation (Unit / Integration / Performance / E2E)
         scope:
             - tests/
             - e2e-tests/
         source_files: []
+        children:
+            - tests/e2e_tests
+        depends_on: []
+        related_to: []
+    tests/e2e_tests:
+        dir_name: End-to-End Playwright Test Suite
+        title: End-to-End Playwright Test Suite
+        scope:
+            - e2e-tests/
+        source_files: []
         children: []
         depends_on: []
-        related_to:
-            - path: shared_contracts
+        related_to: []

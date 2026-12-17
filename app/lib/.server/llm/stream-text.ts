@@ -99,6 +99,9 @@ export async function streamText(props: {
   agentMode?: boolean;
   designScheme?: DesignScheme;
 
+  /** Locked per-project `<design_direction>` block (build mode only), same block the Codex paths inject. */
+  designDirectionBlock?: string;
+
   /** Unified context envelope rendered through the shared builder (Phase 12). */
   contextEnvelope?: CanonicalContextEnvelope;
 
@@ -124,6 +127,7 @@ export async function streamText(props: {
     chatMode,
     agentMode,
     designScheme,
+    designDirectionBlock,
     contextEnvelope,
     onCanonicalEvent,
   } = props;
@@ -261,6 +265,10 @@ ${envelopeText}
 
   // Inject unified execution contract & workstyle commentary guidance for ALL build turns (Agent & non-Agent)
   if (chatMode === 'build') {
+    if (designDirectionBlock) {
+      systemPrompt = `${systemPrompt}\n\n${designDirectionBlock}`;
+    }
+
     systemPrompt = withDevelopmentCommentaryWorkstyle(systemPrompt);
 
     if (!agentMode) {

@@ -1,0 +1,1 @@
+`pnpm dev` boots the React Router dev server after running `pre-start.cjs`; `pnpm build` produces the RRD output consumed by `pnpm start` (or `dockerstart`); `pnpm test:e2e` runs Playwright against `playwright.config.e2e.ts`; `pnpm electron:*` builds the Electron main, preload, and renderer bundles via separate Vite configs; `pnpm deploy` runs `build && wrangler deploy`.

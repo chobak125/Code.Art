@@ -12,9 +12,9 @@ import { upsertActivityEntry } from '~/lib/stores/activityTimeline';
 import {
   CODEART_SHADCN_STARTER_NAME,
   detectIsPersianPrompt,
-  getCodeArtShadcnStarterFiles,
   type StarterTemplateFile,
 } from '~/lib/templates/codeart-shadcn-starter';
+import { detectProjectDomain, DOMAIN_META, getDomainStarterFiles } from '~/lib/templates/domain-starter-library';
 import { fetchWithRetry } from '~/utils/retry';
 import { selectStarterTemplate } from '~/utils/selectStarterTemplate';
 
@@ -54,34 +54,39 @@ export function hasProjectSourceFiles(filePaths: string[]): boolean {
 
 /**
  * Unified starter seeding decision shared by BOTH API providers and Codex CLI.
- * Ensures empty or broken (`package.json`-only) workspaces receive the offline CodeArt Shadcn RTL starter.
+ * Ensures empty or broken (`package.json`-only) workspaces receive the offline
+ * CodeArt starter, shaped by the semantic domain of the user's request so an
+ * online shop, a dashboard and a landing page never start from the same shell.
  */
 export async function resolveUnifiedStarterFiles(options: {
   existingFilePaths: string[];
   userPrompt: string;
   chatMode: 'build' | 'discuss';
-}): Promise<{ shouldSeed: boolean; templateName: string; files: StarterTemplateFile[] }> {
+}): Promise<{ shouldSeed: boolean; templateName: string; files: StarterTemplateFile[]; domain: string }> {
   if (options.chatMode !== 'build' || hasProjectSourceFiles(options.existingFilePaths)) {
-    return { shouldSeed: false, templateName: 'none', files: [] };
+    return { shouldSeed: false, templateName: 'none', files: [], domain: 'general' };
   }
 
   const selection = await selectStarterTemplate({ message: options.userPrompt });
 
   if (selection.template === 'blank') {
-    return { shouldSeed: false, templateName: 'blank', files: [] };
+    return { shouldSeed: false, templateName: 'blank', files: [], domain: 'general' };
   }
 
   const rtl = detectIsPersianPrompt(options.userPrompt);
+  const domain = detectProjectDomain(options.userPrompt);
 
-  const files = getCodeArtShadcnStarterFiles({
+  const files = getDomainStarterFiles({
+    domain,
     rtl,
     title: selection.title || options.userPrompt.slice(0, 60),
   });
 
   return {
     shouldSeed: true,
-    templateName: selection.template || CODEART_SHADCN_STARTER_NAME,
+    templateName: domain === 'general' ? CODEART_SHADCN_STARTER_NAME : DOMAIN_META[domain].labelEn,
     files,
+    domain,
   };
 }
 
@@ -247,7 +252,7 @@ export async function runUnifiedPostBuildAudit(input: {
           const quality = data.audit.quality;
           capturedQuality = quality;
 
-          // Push real headless browser screenshots into the Lovable-style Details Timeline AND return for Vision Self-Heal
+          // Push real headless browser screenshots into the Details Timeline AND return for Vision Self-Heal
           if (Array.isArray(data.audit.screenshots) && data.audit.screenshots.length > 0) {
             capturedScreenshots = data.audit.screenshots;
 

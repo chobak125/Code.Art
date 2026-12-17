@@ -28,6 +28,7 @@ const codexChatSchema = z.object({
   provider: z.string().trim().max(120).optional(),
   workspaceId: z.string().trim().min(1).max(80).optional().default('default'),
   chatMode: z.enum(['build', 'discuss']).optional().default('build'),
+  designDirectionBlock: z.string().max(4000).optional(),
   projectId: z.string().max(120).optional(),
   internalDbActive: z.boolean().optional(),
   webSearchEnabled: z.boolean().optional().default(true),
@@ -212,6 +213,7 @@ export async function action({ request, context }: ActionFunctionArgs) {
     existingFilePaths: effectiveFilePaths,
     internalDbActive: parsedBody.internalDbActive ?? false,
     hasCliWebBridge: parsedBody.webSearchEnabled !== false,
+    designDirectionBlock: parsedBody.designDirectionBlock,
   });
 
   const autoHealMatch = parsedBody.prompt.match(/ATTEMPT\s+(\d+)\//i);

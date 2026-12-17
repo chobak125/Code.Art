@@ -33,7 +33,7 @@ PROVIDER_LIST.forEach((provider) => {
 export const STARTER_TEMPLATES: Template[] = [
   {
     name: 'CodeArt Shadcn Starter',
-    label: 'CodeArt Lovable-Grade Starter (Vite + Tailwind + shadcn/ui + RTL)',
+    label: 'CodeArt Production Starter (Vite + Tailwind + shadcn/ui + RTL)',
     description:
       'Offline pre-warmed Vite + React + TypeScript + Tailwind CSS + shadcn/ui + Recharts + Vazirmatn RTL starter',
     githubRepo: 'builtin://codeart-shadcn-starter',

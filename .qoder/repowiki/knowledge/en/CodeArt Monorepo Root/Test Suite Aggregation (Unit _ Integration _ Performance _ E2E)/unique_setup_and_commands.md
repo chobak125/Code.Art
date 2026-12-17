@@ -1,0 +1,1 @@
+Two parallel test worlds: Vitest specs under `tests/` (node or jsdom project depending on whether they import `setup-dom.ts`) and Playwright specs under `e2e-tests/` against a running Bolt instance.

@@ -1,0 +1,1 @@
+Playwright Test (`@playwright/test`) with TypeScript; tests target a locally running dev server at `/` and POST to `/api/chat`.

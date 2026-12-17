@@ -207,7 +207,7 @@ export function buildRetryAction(messages: AnyMessage[], messageId: string): Con
  *
  * The continue keeps everything up to the message and asks the model to carry
  * on from that exact point, which is the "continue from a message" behaviour of
- * a Lovable-style conversation.
+ * a production-grade conversation.
  */
 export function buildContinueAction(messages: AnyMessage[], messageId: string): ConversationActionResult {
   const index = indexOfMessage(messages, messageId);

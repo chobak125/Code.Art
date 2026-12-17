@@ -1,0 +1,1 @@
+Requires a running dev server and a configured provider; `06-product-corpus.e2e.ts` additionally expects `docs/remediation/QUALITY_EVALUATION_SET.json` relative to `process.cwd()` and uses `test.describe.configure({ mode: 'serial' })` for its corpus loop.

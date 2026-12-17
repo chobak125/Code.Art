@@ -110,6 +110,13 @@ export interface CanonicalPromptContext {
   modeDirective?: string;
   executionContract?: string;
   architectMandate?: string;
+
+  /**
+   * Locked per-project visual identity block (`<design_direction locked="true">`)
+   * rendered by the shared design-direction module. Injected through this single
+   * serializer so API, Web Codex and Desktop Codex obey the exact same identity.
+   */
+  designDirection?: string;
   rulesAndSkillsPrompt?: string;
   webResearchContext?: string;
   existingFilePaths?: string[];
@@ -169,6 +176,7 @@ export function serializeCanonicalRequest(input: SerializeCanonicalRequestInput)
     context.platformPolicy ?? '',
     context.executionContract ?? '',
     context.architectMandate ?? '',
+    context.designDirection ?? '',
     context.rulesAndSkillsPrompt ?? '',
     context.webResearchContext ?? '',
     envelopeText ? `<canonical_context>\n${envelopeText}\n</canonical_context>` : '',

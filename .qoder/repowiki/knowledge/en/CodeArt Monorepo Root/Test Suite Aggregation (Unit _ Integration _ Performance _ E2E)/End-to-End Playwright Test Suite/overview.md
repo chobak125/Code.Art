@@ -1,0 +1,1 @@
+Playwright-based end-to-end tests that drive the live Bolt product UI to validate chat, code generation, tool calls, attachments, multi-turn flows, and a frozen quality corpus.

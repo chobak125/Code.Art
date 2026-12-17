@@ -1,7 +1,0 @@
-The root is a single pnpm-managed project (no `pnpm workspaces` file) that wires four runtime targets around one shared type layer:
-- Web/Cloudflare target: `react-router.config.ts`, `vite.config.ts`, `wrangler.jsonc`, and `load-context.ts` drive `pnpm build` (React Router) which emits both the client bundle and the server entry consumed by `load-context.ts` to augment `RouterContextProvider` with `BoltCloudflare`.
-- Desktop target: `electron-builder.yml`, `vite-electron.config.ts`, and `package.json` scripts (`electron:build:*`) rebuild the same React Router app via `vite-electron.config.ts` and package it with Electron Builder alongside the prebuilt main/preload bundles from `electron_desktop/`.
-- Shared contracts: `shared_contracts` types are imported by both the web server routes and the Electron IPC bridge so permissions, execution runs, and workspace continuation have one source of truth.
-- Test & infra: `vitest.config.ts`, `playwright.config.e2e.ts`, `playwright.config.preview.ts`, `.lighthouserc.json`, `.performance-budgets.json`, and `scripts/*` provide unified unit/integration/performance/E2E/bundle-size gates; `docker-compose*.yml`, `Dockerfile`, and `deploy_infra/` provision the production stack on top of the built artifacts.
-
-Cross-cutting wiring lives at this level: `pre-start.cjs` bootstraps env before `react-router dev`, `eslint.config.mjs` / `.prettierrc` / `.editorconfig` enforce formatting across every child, and `pnpm overrides` in `package.json` centralize dependency version pinning used by all children.

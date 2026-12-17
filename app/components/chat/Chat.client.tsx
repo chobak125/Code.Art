@@ -46,10 +46,17 @@ import {
   buildRetryAction,
   type ConversationActionResult,
 } from '~/lib/orchestrator/conversation-actions';
+import {
+  extractUserPaletteHexes,
+  peekDesignDirection,
+  renderDesignDirectionBlock,
+  resolveDesignDirectionForProject,
+} from '~/lib/orchestrator/design-direction';
 import { createExecutionRunId } from '~/lib/orchestrator/execution-product-contract';
 import { serializeApprovedPlanToBuildPrompt, type StructuredPlan } from '~/lib/orchestrator/plan-protocol';
 import {
   isActionableBuildRequest,
+  MAX_DISCOVERY_ROUNDS,
   shouldAskDiscoveryQuestions,
   type DiscoveryPlan,
 } from '~/lib/orchestrator/smart-discovery';
@@ -94,12 +101,7 @@ import { logStore } from '~/lib/stores/logs';
 import { useMCPStore } from '~/lib/stores/mcp';
 import { usePluginStore } from '~/lib/stores/plugins';
 import { projectDbStore, refreshProjectDbStatus } from '~/lib/stores/projectDb';
-import {
-  fetchRulesAndSkills,
-  isSmartDiscoverySkillEnabled,
-  rulesSkillsStore,
-  setRulesActiveProjectId,
-} from '~/lib/stores/rulesSkills';
+import { fetchRulesAndSkills, rulesSkillsStore, setRulesActiveProjectId } from '~/lib/stores/rulesSkills';
 import { streamingState } from '~/lib/stores/streaming';
 import { clearTerminalContext, terminalContextAttachments } from '~/lib/stores/terminalContext';
 import { workbenchStore } from '~/lib/stores/workbench';
@@ -492,6 +494,14 @@ export const ChatImpl = memo(
     requestSettingsRef.current = requestSettings;
 
     /*
+     * Locked per-project `<design_direction>` block for the current turn. It is
+     * computed once in `sendMessage` and consumed by ALL three engines (API
+     * transport body, Web Codex body, Desktop Codex prompt) so the visual
+     * identity can never diverge between providers.
+     */
+    const designDirectionRef = useRef<string | undefined>(undefined);
+
+    /*
      * One canonical run id per turn, shared by the server journal, the timeline
      * persistence and the reconnect/replay flow.
      *
@@ -537,6 +547,7 @@ export const ChatImpl = memo(
               files: getChatRequestFiles(workspaceFiles, settings.chatMode === 'build' && settings.agentMode),
               projectContext: buildProjectContextMetadata(workspaceFiles),
               rulesSkills: rulesSkillsStore.get().items,
+              designDirectionBlock: settings.chatMode === 'build' ? designDirectionRef.current : undefined,
             };
           },
         }),
@@ -1132,6 +1143,7 @@ export const ChatImpl = memo(
       options?: {
         skipDiscovery?: boolean;
         forceMode?: 'build' | 'plan' | 'discuss';
+        discoveryRound?: number;
         visionImages?: Array<{ viewport: 'desktop' | 'mobile'; label: string; dataUrl: string }>;
       },
     ) => {
@@ -1173,15 +1185,22 @@ export const ChatImpl = memo(
 
       const existingActivePlan = effectiveMode === 'plan' ? activePlanStore.get()?.plan : undefined;
 
-      // Lovable-style 100% AI-driven Step-by-Step Discovery (skipped when revising an already-open Plan!)
+      /*
+       * AI-driven Step-by-Step Discovery — runs for both Plan and Build modes.
+       * The AI clarify engine decides whether questions are needed; no skill gate.
+       * Skipped when revising an already-open Plan or when the user explicitly skips.
+       * Multi-round: answers that introduce NEW blocking ambiguities may trigger one
+       * final round (hard cap MAX_DISCOVERY_ROUNDS); after that the build always proceeds.
+       */
+      const discoveryRound = options?.discoveryRound ?? 1;
+
       if (
         !options?.skipDiscovery &&
         !existingActivePlan &&
-        (effectiveMode === 'plan' || (effectiveMode === 'build' && fullConversationTurns.length === 0)) &&
+        effectiveMode !== 'discuss' &&
         uploadedFiles.length === 0 &&
         terminalContexts.length === 0 &&
-        shouldAskDiscoveryQuestions(messageContent, effectiveMode) &&
-        (effectiveMode === 'plan' || isSmartDiscoverySkillEnabled(rulesSkillsStore.get().items))
+        shouldAskDiscoveryQuestions(messageContent, effectiveMode, discoveryRound)
       ) {
         setBuildStage({
           phase: 'building',
@@ -1203,6 +1222,7 @@ export const ChatImpl = memo(
                 provider: provider?.name,
                 model,
                 mode: effectiveMode,
+                discoveryRound,
                 conversationSummary: recentConversationSummary || undefined,
               }),
             },
@@ -1284,9 +1304,14 @@ export const ChatImpl = memo(
           pendingDiscoveryStore.set({
             originalPrompt: messageContent,
             targetMode: effectiveMode === 'plan' ? 'plan' : 'build',
+            round: discoveryRound,
             plan: discoveryPlan,
             onProceed: (finalPrompt) => {
-              void sendMessage(_event, finalPrompt, { skipDiscovery: true, forceMode: effectiveMode });
+              void sendMessage(_event, finalPrompt, {
+                skipDiscovery: discoveryRound >= MAX_DISCOVERY_ROUNDS,
+                forceMode: effectiveMode,
+                discoveryRound: discoveryRound + 1,
+              });
             },
           });
 
@@ -1296,7 +1321,7 @@ export const ChatImpl = memo(
 
       pendingDiscoveryStore.set(null);
 
-      // Lovable-style PLAN MODE: streams live thinking into Details Timeline, keeps user's message visible, and opens Plan View
+      // Plan MODE: streams live thinking into Details Timeline, keeps user's message visible, and opens Plan View
       if (effectiveMode === 'plan') {
         const currentPlanForRevision = activePlanStore.get()?.plan;
         const planUserMsgId = `plan-u-${Date.now()}`;
@@ -1589,7 +1614,7 @@ export const ChatImpl = memo(
           },
         });
 
-        // Open the clean full-width Plan View inside the big left Workbench pane (just like Lovable)
+        // Open the clean full-width Plan View inside the big left Workbench pane
         workbenchStore.showWorkbench.set(true);
         workbenchStore.selectWorkbenchView('plan', { userInitiated: true });
 
@@ -1630,6 +1655,27 @@ export const ChatImpl = memo(
       const enrichedMessageContent = `${messageContent}${visualSelectionSuffix}${terminalContextBlock}`;
       const isFixErrorPrompt = /^\*Fix this (?:preview|terminal) error\*/i.test(messageContent.trim());
 
+      /*
+       * Resolve (and lock) the project's visual identity for build turns. Synthetic
+       * turns — auto-heal and fix-error prompts — never seed or rewrite the locked
+       * direction; they only reuse the stored one (peek), so a page reload cannot
+       * cause an identity to be locked from stack-trace text.
+       */
+      if (effectiveWireMode === 'build') {
+        const isSyntheticTurn = isFixErrorPrompt || enrichedMessageContent.startsWith('[CODEART SILENT AUTO-HEAL');
+
+        const projectKey = activeChatId || 'default';
+
+        const direction = isSyntheticTurn
+          ? peekDesignDirection(projectKey)
+          : resolveDesignDirectionForProject({
+              projectKey,
+              prompt: messageContent,
+              userPaletteHexes: extractUserPaletteHexes(enrichedMessageContent),
+            });
+        designDirectionRef.current = direction ? renderDesignDirectionBlock(direction) : undefined;
+      }
+
       if (isLoading || codexAbortRef.current) {
         abort();
 
@@ -1655,7 +1701,7 @@ export const ChatImpl = memo(
           // The same canonical mapper feeds the shared renderer for every engine.
           recordCanonicalProgress(progress);
 
-          // Mirror every step into the Lovable-style Details (Timeline / Changes) store
+          // Mirror every step into the Details (Timeline / Changes) store
           upsertActivityEntry({
             id: progress.label,
             kind:
@@ -1802,6 +1848,7 @@ export const ChatImpl = memo(
               rulesSkills: rulesSkillsStore.get().items,
               internalDbActive: projectDbStore.get().database?.status === 'active',
               webSearchEnabled: mcpSettings.webSearchEnabled,
+              designDirectionBlock: effectiveWireMode === 'build' ? designDirectionRef.current : undefined,
               images: options?.visionImages?.map((img) => ({ label: img.label, dataUrl: img.dataUrl })),
               signal: abortController.signal,
               onProgress: pushCodexProgress,
@@ -2042,6 +2089,7 @@ export const ChatImpl = memo(
             existingFilePaths: Object.keys(workbenchStore.files.get()),
             internalDbActive: projectDbStore.get().database?.status === 'active',
             hasCliWebBridge: mcpSettings.webSearchEnabled,
+            designDirectionBlock: effectiveWireMode === 'build' ? designDirectionRef.current : undefined,
           });
 
           const desktopTaskKind = inferTaskKindFromPrompt({

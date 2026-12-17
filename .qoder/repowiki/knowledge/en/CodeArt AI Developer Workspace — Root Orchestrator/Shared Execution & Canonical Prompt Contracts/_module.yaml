@@ -1,9 +1,0 @@
-schema_version: 1
-module_path: shared_contracts
-title: Shared Execution & Canonical Prompt Contracts
-scope:
-    - shared/
-source_files: []
-depends_on: []
-related_to:
-    - path: tests

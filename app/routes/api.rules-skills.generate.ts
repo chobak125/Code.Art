@@ -23,7 +23,7 @@ function buildGeneratorPrompt(kind: 'rule' | 'skill', scope: 'account' | 'projec
   const kindFa = kind === 'rule' ? 'Rule (قانون دائمی کدنویسی/طراحی)' : 'Skill (مهارت تخصصی اجرایی)';
   const scopeFa = scope === 'account' ? 'سطح اکانت (همه پروژه‌ها)' : 'سطح این پروژه';
 
-  return `You are an expert AI Architect designing a Lovable-style ${kindFa} for scope "${scopeFa}".
+  return `You are an expert AI Architect designing a production-grade ${kindFa} for scope "${scopeFa}".
 User goal:
 """
 ${goal}

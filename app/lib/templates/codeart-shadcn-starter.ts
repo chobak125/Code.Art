@@ -10,7 +10,12 @@ export function detectIsPersianPrompt(message: string): boolean {
   return /[\u0600-\u06FF]/.test(message);
 }
 
-export function getCodeArtShadcnStarterFiles(options?: { rtl?: boolean; title?: string }): StarterTemplateFile[] {
+/**
+ * Shared infrastructure files (configs, theme, UI primitives, entry point) used by
+ * the general starter AND every domain-specific starter skeleton. Domain starters
+ * only replace `src/App.tsx` with a domain-shaped application shell.
+ */
+export function getCodeArtStarterBaseFiles(options?: { rtl?: boolean; title?: string }): StarterTemplateFile[] {
   const rtl = options?.rtl ?? true;
   const lang = rtl ? 'fa' : 'en';
   const dir = rtl ? 'rtl' : 'ltr';
@@ -893,10 +898,18 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
 );
 `,
     },
-    {
-      name: 'App.tsx',
-      path: 'src/App.tsx',
-      content: `import { Moon, Sparkles, Sun } from 'lucide-react';
+  ];
+
+  return files;
+}
+
+export function buildGeneralAppFile(options: { rtl: boolean; title: string }): StarterTemplateFile {
+  const { rtl, title } = options;
+
+  return {
+    name: 'App.tsx',
+    path: 'src/App.tsx',
+    content: `import { Moon, Sparkles, Sun } from 'lucide-react';
 import { useTheme } from '@/components/theme-provider';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -929,8 +942,12 @@ export default function App() {
   );
 }
 `,
-    },
-  ];
+  };
+}
 
-  return files;
+export function getCodeArtShadcnStarterFiles(options?: { rtl?: boolean; title?: string }): StarterTemplateFile[] {
+  const rtl = options?.rtl ?? true;
+  const title = (options?.title || (rtl ? 'اپلیکیشن CodeArt' : 'CodeArt App')).replace(/[<>]/g, '').slice(0, 80);
+
+  return [...getCodeArtStarterBaseFiles(options), buildGeneralAppFile({ rtl, title })];
 }

@@ -215,7 +215,7 @@ async function suggestionsAction({ request, context }: ActionFunctionArgs) {
             .map((m) => `${m.role}: ${m.text.slice(0, 450)}`)
             .join('\n');
           const codexPrompt = [
-            'You are CodeArt Product Advisor (Lovable-style next-step suggestions).',
+            'You are CodeArt Product Advisor generating next-step suggestions.',
             'Generate 3 to 4 high-value, concrete, domain-specific next-step suggestions in natural Persian.',
             'Return ONLY a valid JSON array with objects: { "id": string, "label": "short chip <= 50 chars", "prompt": "detailed actionable Persian build prompt", "category": "feature" | "data" | "ux" | "database" }.',
             `Internal PostgreSQL DB active: ${body.internalDbActive ? 'yes' : 'no'}`,
@@ -295,7 +295,7 @@ async function suggestionsAction({ request, context }: ActionFunctionArgs) {
     const promptText = [
       `[Model: ${routed.model}]`,
       `[Provider: ${body.provider}]`,
-      'You are CodeArt Product Advisor (similar to Lovable next-step suggestions).',
+      'You are CodeArt Product Advisor generating next-step suggestions.',
       'Based on the user conversation, current workspace files, and active capabilities, generate 3 to 4 high-value, concrete, domain-specific next-step feature suggestions in natural Persian.',
       'Return ONLY a valid JSON array with objects: { "id": string, "label": "short chip title <= 50 chars", "prompt": "detailed actionable Persian build prompt ready to send", "category": "feature" | "data" | "ux" | "database" }.',
       `Internal PostgreSQL DB active: ${body.internalDbActive ? 'yes' : 'no'}`,

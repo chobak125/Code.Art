@@ -196,7 +196,7 @@ export function ActivePlanHost() {
 }
 
 /**
- * Full-width Lovable-style Plan View rendered directly inside the main left Workbench pane (where Live Preview lives),
+ * Full-width Plan View rendered directly inside the main left Workbench pane (where Live Preview lives),
  * with crisp Markdown typography (no grey background artifacts), direct inline editing, and conversational revision support.
  */
 export function PlanWorkbenchView() {

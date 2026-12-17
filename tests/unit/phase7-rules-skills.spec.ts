@@ -16,7 +16,7 @@ import {
   type RuleSkillItem,
 } from '~/lib/rules-skills/types';
 
-describe('Phase 7 Lovable-style Rules & Skills System', () => {
+describe('Phase 7 Rules & Skills System', () => {
   const tempDirs: string[] = [];
 
   afterEach(() => {

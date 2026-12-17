@@ -1,1 +1,0 @@
-MkDocs with the Material theme (`mkdocs-material ^9.5.45`), Python 3.10+ via Poetry, and a small inline JavaScript snippet (`docs/javascripts/theme-sync.js`) for cross-origin theme synchronization.

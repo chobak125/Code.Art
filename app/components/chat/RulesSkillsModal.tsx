@@ -182,7 +182,7 @@ export const RulesSkillsModal: React.FC<RulesSkillsModalProps> = ({
               <BookOpen className="w-5 h-5 text-purple-500" />
               <div>
                 <RadixDialog.Title className="text-sm font-semibold">
-                  قوانین (Rules) و مهارت‌ها (Skills) — مشابه Lovable
+                  قوانین (Rules) و مهارت‌ها (Skills)
                 </RadixDialog.Title>
                 <p className="text-xs text-bolt-elements-textSecondary">
                   تنظیم دستورالعمل‌های دائمی برای همین پروژه یا کل اکانت (همه پروژه‌های شما)

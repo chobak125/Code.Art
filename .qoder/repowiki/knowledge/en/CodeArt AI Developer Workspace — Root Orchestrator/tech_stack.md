@@ -1,1 +1,0 @@
-React Router v8 (client/server), Vite, Cloudflare Workers/Wrangler, Electron + electron-builder, Vitest + Playwright, UnoCSS, Zod, Nanostores/Zustand, TypeScript 6, pnpm 9.
