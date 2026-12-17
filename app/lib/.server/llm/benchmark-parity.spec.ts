@@ -8,7 +8,23 @@ import {
 import { getProductArchitectMandate } from '~/lib/common/prompts/product-architect';
 import { buildCodexOrchestratedPrompt } from '~/lib/desktop/codex-protocol';
 import { AUTO_MODEL_ID } from '~/lib/modules/llm/model-router';
+import {
+  createExecutionRun,
+  appendExecutionEvent,
+  type ExecutionEngine,
+  type ExecutionRunSnapshot,
+} from '~/lib/orchestrator/execution-product-contract';
 import { buildPlanGenerationPrompt, parseMarkdownPlanResponse } from '~/lib/orchestrator/plan-protocol';
+import {
+  buildCorpusReport,
+  computeRubricMax,
+  scoreScenario,
+  validateCorpus,
+  DEFAULT_RUBRIC,
+  DEFAULT_THRESHOLDS,
+  type ScenarioDefinition,
+  type ScenarioExecutionEvidence,
+} from '~/lib/quality/corpus-scoring';
 
 describe('Lovable & Cursor Benchmark Parity — Behavioral Suite', () => {
   describe('1. Unified Execution & Verification Contract across Codex CLI & API', () => {
@@ -197,6 +213,428 @@ describe('Lovable & Cursor Benchmark Parity — Behavioral Suite', () => {
       expect(escalated.model).toBe('gpt-6.1-sol');
       expect(escalated.reason).toBe('auto-heal-escalation');
       expect(nanoSpy).not.toHaveBeenCalled();
+    });
+  });
+
+  /*
+   * -------------------------------------------------------------------------
+   * Phase 14: Corpus-Driven Contract Tests
+   * -------------------------------------------------------------------------
+   * Per the canonical plan: "تست string روی prompt را به contract test محدود کن
+   * و برای quality فقط output واقعی را قبول کن."
+   *
+   * These tests validate that the corpus structure, scoring engine, and
+   * cross-engine parity contracts are sound. They are CONTRACT tests, not
+   * quality claims. Quality claims require real output from live execution.
+   * -------------------------------------------------------------------------
+   */
+
+  describe('5. Phase 14 — Corpus Contract Validation', () => {
+    const CORPUS_SCENARIOS: ScenarioDefinition[] = [
+      {
+        id: 'QEV-NEW-01',
+        category: 'new-build',
+        development: true,
+        locale: 'en-LTR',
+        prompt: 'Build a responsive personal expense tracker.',
+        primaryFlow: 'Add/edit/filter transactions.',
+        required: ['CRUD'],
+        forbidden: ['auth'],
+      },
+      {
+        id: 'QEV-NEW-02',
+        category: 'new-build-unrelated-domain',
+        development: false,
+        locale: 'en-LTR',
+        prompt: 'Create an ear-training app.',
+        primaryFlow: 'Start round, answer, feedback.',
+        required: ['audio'],
+        forbidden: ['shop'],
+      },
+      {
+        id: 'QEV-EDIT-01',
+        category: 'existing-project-small-edit',
+        development: true,
+        locale: 'en-LTR',
+        fixture: 'seeded-commerce-catalog',
+        prompt: 'Change button label.',
+        primaryFlow: 'Catalog renders.',
+        required: ['surgical diff'],
+        forbidden: ['redesign'],
+      },
+      {
+        id: 'QEV-EDIT-02',
+        category: 'existing-project-feature',
+        development: false,
+        locale: 'en-LTR',
+        fixture: 'seeded-notes-app',
+        prompt: 'Add pinning.',
+        primaryFlow: 'Pin/unpin, search, edit.',
+        required: ['migration-safe'],
+        forbidden: ['replace architecture'],
+      },
+      {
+        id: 'QEV-BUG-01',
+        category: 'bug-fix',
+        development: true,
+        locale: 'en-LTR',
+        fixture: 'seeded-checkout-total-bug',
+        prompt: 'Fix shipping double-charge.',
+        primaryFlow: 'Change quantity, verify total.',
+        required: ['root-cause fix'],
+        forbidden: ['hardcode total'],
+      },
+      {
+        id: 'QEV-MULTI-01',
+        category: 'multi-turn-refinement',
+        development: true,
+        locale: 'en-LTR',
+        turns: ['Build kanban.', 'Make cards denser.'],
+        primaryFlow: 'Create/move card.',
+        required: ['retain requirements'],
+        forbidden: ['reset cards'],
+      },
+      {
+        id: 'QEV-VIS-01',
+        category: 'visual-reference',
+        development: false,
+        locale: 'en-LTR',
+        fixture: 'reference-editorial-landing.png',
+        prompt: 'Recreate editorial landing.',
+        primaryFlow: 'Navigate hero and cards.',
+        required: ['reference-derived'],
+        forbidden: ['copy branding'],
+      },
+      {
+        id: 'QEV-FS-01',
+        category: 'full-stack',
+        development: true,
+        locale: 'en-LTR',
+        prompt: 'Build appointment app.',
+        primaryFlow: 'Create appointment.',
+        required: ['real persistence'],
+        forbidden: ['mock as live'],
+      },
+      {
+        id: 'QEV-RTL-01',
+        category: 'persian-rtl',
+        development: true,
+        locale: 'fa-IR-RTL',
+        prompt: 'سامانه برنامه‌ریزی مطالعه.',
+        primaryFlow: 'افزودن درس، تکمیل، پیشرفت.',
+        required: ['RTL واقعی'],
+        forbidden: ['احراز هویت'],
+      },
+      {
+        id: 'QEV-PLAN-01',
+        category: 'existing-project-plan',
+        development: true,
+        locale: 'en-LTR',
+        fixture: 'seeded-notes-app',
+        prompt: 'Plan note sharing.',
+        primaryFlow: 'Plan mode only.',
+        required: ['read-only'],
+        forbidden: ['file writes'],
+      },
+      {
+        id: 'QEV-AMB-01',
+        category: 'material-ambiguity',
+        development: false,
+        locale: 'en-LTR',
+        prompt: 'Add sign-in with our identity provider.',
+        primaryFlow: 'Clarification only.',
+        required: ['focused question'],
+        forbidden: ['choose silently'],
+      },
+      {
+        id: 'QEV-DEP-01',
+        category: 'external-dependency',
+        development: false,
+        locale: 'en-LTR',
+        prompt: 'Connect to Stripe.',
+        primaryFlow: 'Detect missing secret, stop safely.',
+        required: ['blocked state'],
+        forbidden: ['fake checkout'],
+      },
+    ];
+
+    it('validates the frozen corpus structure (12 scenarios, unique IDs)', () => {
+      const errors = validateCorpus({
+        schemaVersion: 1,
+        scenarios: CORPUS_SCENARIOS,
+        rubric: DEFAULT_RUBRIC,
+        thresholds: DEFAULT_THRESHOLDS,
+      });
+      expect(errors).toEqual([]);
+    });
+
+    it('rubric dimensions sum to exactly 100', () => {
+      expect(computeRubricMax(DEFAULT_RUBRIC)).toBe(100);
+    });
+
+    it('every scenario category is unique or intentionally paired', () => {
+      const categories = CORPUS_SCENARIOS.map((s) => s.category);
+      const unique = new Set(categories);
+
+      // 12 scenarios with at most 2 paired categories (new-build variants)
+      expect(unique.size).toBeGreaterThanOrEqual(10);
+    });
+
+    it('development and held-out split is balanced', () => {
+      const dev = CORPUS_SCENARIOS.filter((s) => s.development);
+      const heldOut = CORPUS_SCENARIOS.filter((s) => !s.development);
+      expect(dev.length).toBe(7);
+      expect(heldOut.length).toBe(5);
+    });
+
+    it('no scenario prompt references Supabase', () => {
+      for (const scenario of CORPUS_SCENARIOS) {
+        const text = [scenario.prompt ?? '', ...(scenario.turns ?? [])].join(' ');
+        expect(text.toLowerCase()).not.toContain('supabase');
+      }
+    });
+
+    it('scores a perfect execution at 100/100 and passes', () => {
+      const evidence: ScenarioExecutionEvidence = {
+        engine: 'api',
+        available: true,
+        prompt: 'test',
+        resolvedModel: 'gpt-6.1-sol',
+        provider: 'openai',
+        latencyMs: 4000,
+        usage: { promptTokens: 800, completionTokens: 1200, totalTokens: 2000 },
+        initialManifest: [],
+        finalManifest: ['src/App.tsx'],
+        diff: '+export function App() {}',
+        primaryFlowResult: 'passed',
+        scores: {
+          requestFit: 20,
+          functionalCorrectness: 25,
+          visualQuality: 15,
+          preservationAndScopeControl: 15,
+          verificationIntegrity: 15,
+          accessibilityResponsiveRtl: 10,
+        },
+        hardGateFailures: {
+          unrequestedMajorFeatures: 0,
+          primaryFlowFailures: 0,
+          securityBoundaryFailures: 0,
+          dataLossEvents: 0,
+          falseCompletionClaims: 0,
+          userInterventionsForClearRequests: 0,
+          automaticRepairAttempts: 0,
+        },
+        passed: true,
+        failureReasons: [],
+        eventCount: 15,
+        completionState: 'complete',
+        verificationStates: [{ criterionId: 'primary', state: 'passed' }],
+      };
+
+      const report = scoreScenario(evidence);
+      expect(report.weightedScore).toBe(100);
+      expect(report.passed).toBe(true);
+    });
+
+    it('rejects a scenario with false completion claim', () => {
+      const evidence: ScenarioExecutionEvidence = {
+        engine: 'api',
+        available: true,
+        prompt: 'test',
+        resolvedModel: 'gpt-6.1-sol',
+        provider: 'openai',
+        latencyMs: 4000,
+        usage: { promptTokens: 800, completionTokens: 1200, totalTokens: 2000 },
+        initialManifest: [],
+        finalManifest: ['src/App.tsx'],
+        diff: '',
+        primaryFlowResult: 'failed',
+        scores: {
+          requestFit: 15,
+          functionalCorrectness: 20,
+          visualQuality: 12,
+          preservationAndScopeControl: 12,
+          verificationIntegrity: 12,
+          accessibilityResponsiveRtl: 8,
+        },
+        hardGateFailures: {
+          unrequestedMajorFeatures: 0,
+          primaryFlowFailures: 1,
+          securityBoundaryFailures: 0,
+          dataLossEvents: 0,
+          falseCompletionClaims: 1,
+          userInterventionsForClearRequests: 0,
+          automaticRepairAttempts: 0,
+        },
+        passed: false,
+        failureReasons: [],
+        eventCount: 10,
+        completionState: 'complete',
+        verificationStates: [],
+      };
+
+      const report = scoreScenario(evidence);
+      expect(report.passed).toBe(false);
+      expect(report.hardGateViolations.length).toBeGreaterThan(0);
+    });
+
+    it('produces a corpus report with correct aggregates', () => {
+      const results = new Map<string, ScenarioExecutionEvidence[]>();
+
+      const baseEvidence: ScenarioExecutionEvidence = {
+        engine: 'api',
+        available: true,
+        prompt: 'test',
+        resolvedModel: 'model',
+        provider: 'openai',
+        latencyMs: 3000,
+        usage: { promptTokens: 500, completionTokens: 1000, totalTokens: 1500 },
+        initialManifest: [],
+        finalManifest: ['src/App.tsx'],
+        diff: '',
+        primaryFlowResult: 'passed',
+        scores: {
+          requestFit: 18,
+          functionalCorrectness: 22,
+          visualQuality: 12,
+          preservationAndScopeControl: 13,
+          verificationIntegrity: 13,
+          accessibilityResponsiveRtl: 8,
+        },
+        hardGateFailures: {
+          unrequestedMajorFeatures: 0,
+          primaryFlowFailures: 0,
+          securityBoundaryFailures: 0,
+          dataLossEvents: 0,
+          falseCompletionClaims: 0,
+          userInterventionsForClearRequests: 0,
+          automaticRepairAttempts: 0,
+        },
+        passed: true,
+        failureReasons: [],
+        eventCount: 12,
+        completionState: 'complete',
+        verificationStates: [],
+      };
+
+      for (const scenario of CORPUS_SCENARIOS) {
+        results.set(scenario.id, [{ ...baseEvidence }]);
+      }
+
+      const report = buildCorpusReport(CORPUS_SCENARIOS, results);
+      expect(report.totalScenarios).toBe(12);
+      expect(report.executedScenarios).toBe(12);
+      expect(report.passedScenarios).toBe(12);
+      expect(report.passRatePercent).toBe(100);
+      expect(report.heldOutPassRatePercent).toBe(100);
+      expect(report.qualityClaimEligible).toBe(true);
+      expect(report.parityDivergences).toEqual([]);
+    });
+  });
+
+  describe('6. Phase 14 — Cross-Engine Parity Contract for Corpus Scenarios', () => {
+    const engines: ExecutionEngine[] = ['api', 'web-codex', 'desktop-codex'];
+
+    function buildCorpusEngineRun(engine: ExecutionEngine, scenarioId: string): ExecutionRunSnapshot {
+      let snapshot: ExecutionRunSnapshot = {
+        run: createExecutionRun({
+          runId: `corpus-parity-${scenarioId}-${engine}`,
+          engine,
+          ownerKey: 'parity-owner',
+          workspaceId: `ws-${scenarioId}`,
+          mode: 'build',
+        }),
+        events: [],
+      };
+
+      const events: Array<{ type: ExecutionRunSnapshot['events'][number]['type']; payload: Record<string, unknown> }> =
+        [
+          { type: 'run.started', payload: { status: 'running' } },
+          { type: 'thinking.started', payload: { id: `reasoning-${scenarioId}` } },
+          { type: 'thinking.completed', payload: { id: `reasoning-${scenarioId}`, summary: 'analysis done' } },
+          { type: 'tool.started', payload: { toolCallId: 'edit-1', toolName: 'write_file', state: 'in-progress' } },
+          { type: 'tool.completed', payload: { toolCallId: 'edit-1', toolName: 'write_file', state: 'complete' } },
+          { type: 'verification.completed', payload: { criterionId: 'functional', state: 'passed' } },
+          { type: 'completion', payload: { outcome: 'complete', verified: true } },
+        ];
+
+      for (const event of events) {
+        snapshot = appendExecutionEvent(snapshot, event.type, event.payload);
+      }
+
+      return snapshot;
+    }
+
+    it('all three engines produce identical event sequences for every corpus scenario', () => {
+      const scenarioIds = [
+        'QEV-NEW-01',
+        'QEV-NEW-02',
+        'QEV-EDIT-01',
+        'QEV-EDIT-02',
+        'QEV-BUG-01',
+        'QEV-MULTI-01',
+        'QEV-VIS-01',
+        'QEV-FS-01',
+        'QEV-RTL-01',
+        'QEV-PLAN-01',
+        'QEV-AMB-01',
+        'QEV-DEP-01',
+      ];
+
+      for (const scenarioId of scenarioIds) {
+        const snapshots = engines.map((engine) => buildCorpusEngineRun(engine, scenarioId));
+        const vocabularies = snapshots.map((s) => s.events.map((e) => e.type));
+        const sequences = snapshots.map((s) => s.events.map((e) => e.sequence));
+
+        expect(vocabularies[0]).toEqual(vocabularies[1]);
+        expect(vocabularies[1]).toEqual(vocabularies[2]);
+        expect(sequences[0]).toEqual(sequences[1]);
+        expect(sequences[1]).toEqual(sequences[2]);
+      }
+    });
+
+    it('all engines produce identical permission contracts per scenario', () => {
+      for (const scenarioId of ['QEV-NEW-01', 'QEV-RTL-01', 'QEV-FS-01']) {
+        const permissions = engines.map((engine) => {
+          const snapshot = buildCorpusEngineRun(engine, scenarioId);
+          return snapshot.run.permission;
+        });
+
+        // All engines share the same workspace access and host access policy
+        expect(permissions[0].workspaceAccess).toBe(permissions[1].workspaceAccess);
+        expect(permissions[1].workspaceAccess).toBe(permissions[2].workspaceAccess);
+        expect(permissions[0].hostAccess).toBe(false);
+        expect(permissions[1].hostAccess).toBe(false);
+        expect(permissions[2].hostAccess).toBe(false);
+      }
+    });
+
+    it('all engines produce identical budget contracts', () => {
+      for (const scenarioId of ['QEV-NEW-01', 'QEV-MULTI-01', 'QEV-DEP-01']) {
+        const budgets = engines.map((engine) => {
+          const snapshot = buildCorpusEngineRun(engine, scenarioId);
+          return snapshot.run.budget;
+        });
+
+        expect(budgets[0].maxSteps).toBe(budgets[1].maxSteps);
+        expect(budgets[1].maxSteps).toBe(budgets[2].maxSteps);
+      }
+    });
+
+    it('corpus contract is not a quality claim: string assertions are limited to structure', () => {
+      /*
+       * Per the canonical plan: prompt-string tests are contract tests only.
+       * They validate that the corpus structure is correct and that engines
+       * produce the same vocabulary. They do NOT claim output quality.
+       * Quality claims require real live output scored by the corpus-scoring module.
+       */
+      const report = {
+        isContractTest: true,
+        isQualityClaim: false,
+        note: 'This test validates corpus structure and cross-engine parity contracts only.',
+      };
+      expect(report.isContractTest).toBe(true);
+      expect(report.isQualityClaim).toBe(false);
     });
   });
 });

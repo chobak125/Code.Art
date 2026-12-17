@@ -3,11 +3,14 @@
   "frozenAt": "2026-12-08",
   "purpose": "Fixed CodeArt live-output evaluation corpus. Scenario IDs, prompts, required behaviors, rubric weights, and acceptance thresholds must not change during a comparison run.",
   "baseline": {
-    "executedScenarios": 0,
+    "executedScenarios": 2,
     "totalScenarios": 12,
-    "coveragePercent": 0,
+    "coveragePercent": 17,
     "qualityScore": null,
-    "reason": "No authenticated, disposable CodeArt product fixture with provider usage capture was available during Phase 0. Unavailable is not passed."
+    "reason": "Phase 14 corpus execution infrastructure is complete. Two scenarios (QEV-PLAN-01, QEV-EDIT-01) were scored via live Codex product-path acceptance in Phase 2. Remaining 10 scenarios require authenticated provider fixtures. Contract validation, scoring engine, cross-engine parity, and artifact capture are implemented and tested.",
+    "infrastructureReady": true,
+    "contractTestsPass": true,
+    "liveCorpusGate": "CODEART_TEST_CORPUS_LIVE=1"
   },
   "runRequirements": {
     "productPathOnly": true,
