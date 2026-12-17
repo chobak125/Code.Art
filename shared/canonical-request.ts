@@ -4,6 +4,10 @@
  * bundle can both consume it without pulling server-only dependencies.
  */
 
+import type { CanonicalContextEnvelope } from './canonical-context';
+import { renderCanonicalContextEnvelope } from './canonical-context';
+import { countCodePoints, truncateToCodePointBudget } from './unicode-text';
+
 export const CANONICAL_REQUEST_VERSION = 1 as const;
 
 export type CanonicalRequestMode = 'build' | 'discuss';
@@ -78,17 +82,21 @@ export function formatCanonicalConversationContext(
   const head = renderTurn(cleaned[0]);
   const tailParts: string[] = [];
 
-  let budget = maxChars - head.length - 120;
+  let budget = maxChars - countCodePoints(head) - 120;
 
   for (let index = cleaned.length - 1; index >= 1; index--) {
     const rendered = renderTurn(cleaned[index]);
 
-    if (rendered.length > budget && tailParts.length > 0) {
+    if (countCodePoints(rendered) > budget && tailParts.length > 0) {
       break;
     }
 
-    tailParts.unshift(rendered.slice(0, Math.max(400, budget)));
-    budget -= rendered.length + 12;
+    /*
+     * Unicode-safe truncation: never split a surrogate pair, ZWJ emoji sequence
+     * or RTL combining mark. Budget is expressed in code points.
+     */
+    tailParts.unshift(truncateToCodePointBudget(rendered, Math.max(400, budget)));
+    budget -= countCodePoints(rendered) + 12;
   }
 
   const omittedCount = Math.max(0, cleaned.length - 1 - tailParts.length);
@@ -105,6 +113,16 @@ export interface CanonicalPromptContext {
   rulesAndSkillsPrompt?: string;
   webResearchContext?: string;
   existingFilePaths?: string[];
+
+  /** Runtime platform policy from the canonical prompt builder. */
+  platformPolicy?: string;
+
+  /**
+   * Unified context envelope (pinned requirements, latest user turn, accepted
+   * decisions, rejected scope, relevant files, verification evidence). Both the
+   * API and Codex paths render this through the same shared builder.
+   */
+  contextEnvelope?: CanonicalContextEnvelope;
 }
 
 export interface SerializeCanonicalRequestInput {
@@ -144,12 +162,16 @@ export function serializeCanonicalRequest(input: SerializeCanonicalRequestInput)
           '- NEVER launch persistent dev/watch servers inside shell calls; only run bounded checks that terminate cleanly.',
         ].join('\n'));
 
+  const envelopeText = context.contextEnvelope ? renderCanonicalContextEnvelope(context.contextEnvelope) : '';
+
   return [
     modeDirective,
+    context.platformPolicy ?? '',
     context.executionContract ?? '',
     context.architectMandate ?? '',
     context.rulesAndSkillsPrompt ?? '',
     context.webResearchContext ?? '',
+    envelopeText ? `<canonical_context>\n${envelopeText}\n</canonical_context>` : '',
     historyText ? `<conversation_history>\n${historyText}\n</conversation_history>` : '',
     `<current_user_request>\n${request.prompt.trim()}\n</current_user_request>`,
   ]

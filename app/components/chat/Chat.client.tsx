@@ -37,6 +37,7 @@ import {
   createAutoHealState,
   evaluateAutoHealAttempt,
 } from '~/lib/orchestrator/auto-heal-controller';
+import { truncateToCodePointBudget } from '~/lib/orchestrator/canonical-context-contract';
 import {
   buildBranchAction,
   buildContinueAction,
@@ -1160,7 +1161,7 @@ export const ChatImpl = memo(
 
       const recentConversationSummary = fullConversationTurns
         .slice(-8)
-        .map((m) => `${m.role}: ${m.text.slice(0, 1000)}`)
+        .map((m) => `${m.role}: ${truncateToCodePointBudget(m.text, 1000)}`)
         .join('\n\n');
 
       const existingActivePlan = effectiveMode === 'plan' ? activePlanStore.get()?.plan : undefined;

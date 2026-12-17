@@ -12,6 +12,9 @@ export interface PromptOptions {
   designScheme?: DesignScheme;
   projectTools?: boolean;
   projectDatabase?: ProjectDatabaseStatus;
+
+  /** Conversation language for the canonical prompt policy; defaults to Persian/RTL. */
+  isPersian?: boolean;
 }
 
 export class PromptLibrary {
@@ -26,12 +29,13 @@ export class PromptLibrary {
     default: {
       label: 'پرامپت پیش‌فرض',
       description: 'الگوی بهینه با کارایی بالاتر در استفاده از ابزارها و بازیابی خطا',
-      get: (options) => getFineTunedPrompt(options.cwd, options.projectDatabase, options.designScheme),
+      get: (options) =>
+        getFineTunedPrompt(options.cwd, options.projectDatabase, options.designScheme, options.isPersian),
     },
     'tiny-tim': {
       label: 'فشرده و سریع (Tiny Tim)',
       description: 'بهینه‌شده برای مدل‌های کوچک‌تر با ساختار خلاصه و استانداردهای روز',
-      get: (options) => getTinyTimPrompt(options.cwd, options.projectDatabase, options.designScheme),
+      get: (options) => getTinyTimPrompt(options.cwd, options.projectDatabase, options.designScheme, options.isPersian),
     },
     'experimental-prompt': {
       label: 'پرامپت آزمایشی (کم‌مصرف)',

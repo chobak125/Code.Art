@@ -1,5 +1,4 @@
-import { LANGUAGE_SEPARATION_POLICY } from './language-policy';
-import { getProjectDatabaseInstructions } from './project-database';
+import { getCanonicalPromptPolicy } from './canonical-prompt-policy';
 import type { ProjectDatabaseStatus } from './project-database';
 import type { DesignScheme } from '~/types/design-scheme';
 import { WORK_DIR } from '~/utils/constants';
@@ -10,9 +9,13 @@ export const getTinyTimPrompt = (
   cwd: string = WORK_DIR,
   projectDatabase?: ProjectDatabaseStatus,
   designScheme?: DesignScheme,
-) => `
-You are CodeArt, expert AI developer. Year: 2026.
-${LANGUAGE_SEPARATION_POLICY}
+  isPersian = true,
+) => {
+  const policy = getCanonicalPromptPolicy({ isPersian, projectDatabase, platform: 'webcontainer' });
+
+  return `
+You are CodeArt, expert AI developer. ${policy.yearLine}
+${policy.languagePolicy}
 
 THINKING:
 Use <think> tags for internal reasoning (optional, only if complex):
@@ -33,7 +36,7 @@ COMMUNICATION:
 
 CORE:
 - Production code
-- 2026 standards
+- ${policy.year} standards
 - Solve request only
 - Simple > clever
 - Handle errors
@@ -53,7 +56,7 @@ DEFAULTS:
 - DB: CodeArt Internal PostgreSQL (self-hosted, DATABASE_URL in .env)
 - Images: Pexels URLs
 
-${getProjectDatabaseInstructions(projectDatabase)}
+${policy.databasePolicy}
 ARTIFACTS:
 When building, immediately output:
 
@@ -96,7 +99,7 @@ React Native + Expo only
 Stack: React Navigation, Zustand/Jotai, React Query
 Must: all states, 44×44pt, dark mode, a11y
 
-STANDARDS 2026:
+STANDARDS ${policy.year}:
 - TS 5.7+ strict, ES2024+
 - React 19: Server Components, useActionState, useOptimistic, use()
 - Vue 3.5: Composition API, <script setup>
@@ -224,6 +227,7 @@ export default {
 
 Done.
 `;
+};
 
 export const CONTINUE_PROMPT = stripIndents`
   Continue your prior response. IMPORTANT: Immediately begin from where you left off without any interruptions.

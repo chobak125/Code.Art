@@ -1,5 +1,10 @@
 import { appendCodexPermissionArgs } from './codex-permission-policy';
+import { getCanonicalPromptPolicy } from '~/lib/common/prompts/canonical-prompt-policy';
 import { getProductArchitectMandate } from '~/lib/common/prompts/product-architect';
+import {
+  deriveContextEnvelopeFromTurns,
+  truncateToCodePointBudget,
+} from '~/lib/orchestrator/canonical-context-contract';
 import {
   cleanMessageMarkerPrefix as cleanSharedMessageMarkerPrefix,
   formatCanonicalConversationContext,
@@ -232,7 +237,7 @@ function summarizeShellCommandHuman(rawCmd: string): {
     };
   }
 
-  const cleanShort = inner.length > 44 ? `${inner.slice(0, 41)}...` : inner;
+  const cleanShort = inner.length > 44 ? truncateToCodePointBudget(inner, 44) : inner;
 
   return {
     kind: 'command',
@@ -312,7 +317,7 @@ export function extractCodexProgressFromJsonLine(line: string): CodexProgressEve
           .replace(/\s+/g, ' ')
           .trim();
 
-        const snippet = rawText.length > 140 ? `${rawText.slice(0, 137)}...` : rawText;
+        const snippet = rawText.length > 140 ? truncateToCodePointBudget(rawText, 140) : rawText;
 
         return {
           label: `codex-reason-${itemId}`,
@@ -489,6 +494,23 @@ export function buildCodexOrchestratedPrompt(input: {
           '- NEVER include local host filesystem paths (`D:\\...`, `C:\\...`), `cd "..."` snippets, or `<boltArtifact>`/`<boltAction>` XML tags in your text summary — CodeArt auto-syncs your workspace files and runs the preview automatically.',
         ].join('\n');
 
+  /*
+   * Platform policy comes from the single canonical prompt builder so the year,
+   * language, database and platform directives never drift between engines.
+   */
+  const platformPolicy = getCanonicalPromptPolicy({ isPersian, platform: 'docker' }).platformPolicy;
+
+  /*
+   * Unified context envelope: the same structured context the API path renders,
+   * anchored on the first user turn (pinned requirement) and the latest user turn.
+   */
+  const contextEnvelope = input.conversationTurns?.length
+    ? deriveContextEnvelopeFromTurns(
+        input.conversationTurns.map((turn) => ({ role: turn.role, text: turn.text })),
+        { relevantFiles: existingFiles },
+      )
+    : undefined;
+
   return serializeSharedCanonicalRequest({
     request: {
       version: 1,
@@ -498,10 +520,12 @@ export function buildCodexOrchestratedPrompt(input: {
     },
     context: {
       modeDirective,
+      platformPolicy,
       executionContract,
       architectMandate,
       rulesAndSkillsPrompt: input.rulesAndSkillsPrompt,
       existingFilePaths: input.existingFilePaths,
+      contextEnvelope,
     },
   });
 }

@@ -11,8 +11,13 @@ import { discussPrompt } from '~/lib/common/prompts/discuss-prompt';
 import { getSystemPrompt } from '~/lib/common/prompts/prompts';
 import { LLMManager } from '~/lib/modules/llm/manager';
 import { DEFAULT_PROVIDER_NAME } from '~/lib/modules/llm/provider-metadata';
+import {
+  renderCanonicalContextEnvelope,
+  type CanonicalContextEnvelope,
+} from '~/lib/orchestrator/canonical-context-contract';
 import { getUnifiedExecutionContractDirective } from '~/lib/orchestrator/execution-contract';
 import { createMessage, getMessageText } from '~/lib/persistence/messageMigration';
+import { detectIsPersianPrompt } from '~/lib/templates/codeart-shadcn-starter';
 import type { DesignScheme } from '~/types/design-scheme';
 import type { IProviderSetting } from '~/types/model';
 import { DEFAULT_MODEL, MODIFICATIONS_TAG_NAME, WORK_DIR } from '~/utils/constants';
@@ -94,6 +99,9 @@ export async function streamText(props: {
   agentMode?: boolean;
   designScheme?: DesignScheme;
 
+  /** Unified context envelope rendered through the shared builder (Phase 12). */
+  contextEnvelope?: CanonicalContextEnvelope;
+
   /*
    * v7 returns a single stream. Callers that used to iterate result.fullStream
    * alongside the merged UI stream must observe chunks here instead, otherwise
@@ -116,6 +124,7 @@ export async function streamText(props: {
     chatMode,
     agentMode,
     designScheme,
+    contextEnvelope,
     onCanonicalEvent,
   } = props;
 
@@ -210,18 +219,45 @@ export async function streamText(props: {
     `Token limits for model ${modelDetails.name}: maxTokens=${safeMaxTokens}, maxTokenAllowed=${modelDetails.maxTokenAllowed}, maxCompletionTokens=${modelDetails.maxCompletionTokens}`,
   );
 
+  /*
+   * Conversation language is detected from the latest user turn (never hard-coded)
+   * so the canonical prompt policy applies the right RTL/typography guidance.
+   */
+  const lastUserMessageForLanguage = [...processedMessages].reverse().find((message) => message.role === 'user');
+
+  const isPersian = lastUserMessageForLanguage
+    ? detectIsPersianPrompt(getMessageText(lastUserMessageForLanguage))
+    : true;
+
   let systemPrompt =
     PromptLibrary.getPromptFromLibrary(promptId || 'default', {
       cwd: WORK_DIR,
       allowedHtmlElements: allowedHTMLElements,
       modificationTagName: MODIFICATIONS_TAG_NAME,
       designScheme,
+      isPersian,
       projectTools: chatMode === 'build' && Boolean(options?.tools?.project_read_file),
       projectDatabase: {
         isProvisioned: options?.projectDatabase?.isProvisioned || false,
         hasProject: options?.projectDatabase?.hasProject || false,
       },
-    }) ?? getSystemPrompt();
+    }) ?? getSystemPrompt(WORK_DIR, options?.projectDatabase, designScheme, isPersian);
+
+  /*
+   * Render the unified context envelope through the shared builder so the API
+   * and Codex paths never diverge into two independent context formatters.
+   */
+  if (contextEnvelope) {
+    const envelopeText = renderCanonicalContextEnvelope(contextEnvelope);
+
+    if (envelopeText) {
+      systemPrompt = `${systemPrompt}
+
+<canonical_context>
+${envelopeText}
+</canonical_context>`;
+    }
+  }
 
   // Inject unified execution contract & workstyle commentary guidance for ALL build turns (Agent & non-Agent)
   if (chatMode === 'build') {

@@ -36,6 +36,11 @@ import { CONTINUE_PROMPT } from '~/lib/common/prompts/prompts';
 import { getStarterBuildProgress } from '~/lib/common/starterBuild';
 import { LLMManager } from '~/lib/modules/llm/manager';
 import { AUTO_MODEL_ID, routeTaskToModel } from '~/lib/modules/llm/model-router';
+import {
+  createVersionedSummary,
+  deriveContextEnvelopeFromTurns,
+  type CanonicalVersionedSummary,
+} from '~/lib/orchestrator/canonical-context-contract';
 import { normalizeExecutionUsage } from '~/lib/orchestrator/execution-product-contract';
 import { createMessage, getMessageText } from '~/lib/persistence/messageMigration';
 import { getPluginToolDescriptions, getPluginTools } from '~/lib/plugins/adapters';
@@ -324,6 +329,7 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
 
         let filteredFiles: FileMap | undefined = undefined;
         let summary: string | undefined = undefined;
+        let versionedSummary: CanonicalVersionedSummary | undefined = undefined;
 
         const isInitialTemplateRequest = canonicalMessages.some(
           (message) =>
@@ -377,6 +383,15 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
             },
           });
           writeProgress('summary', 'complete', 'Analysis Complete');
+
+          if (summary) {
+            versionedSummary = createVersionedSummary({
+              summary,
+              sourceMessageIds: auxiliaryMessages
+                .map((message) => message.id)
+                .filter((id): id is string => Boolean(id)),
+            });
+          }
 
           writer.write({
             type: 'data-chatSummary',
@@ -433,6 +448,23 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
 
           // logger.debug('Code Files Selected');
         }
+
+        /*
+         * Unified context envelope: the same structured context the Codex path
+         * renders, anchored on the first user turn so a long chat never loses the
+         * original requirement on a follow-up or small edit.
+         */
+        const contextEnvelope = deriveContextEnvelopeFromTurns(
+          canonicalMessages.map((message) => ({ role: message.role, text: getMessageText(message), id: message.id })),
+          {
+            relevantFiles: filteredFiles
+              ? Object.keys(filteredFiles).map((path) =>
+                  path.startsWith(WORK_DIR) ? path.replace(WORK_DIR, '') : path,
+                )
+              : [],
+            summary: versionedSummary,
+          },
+        );
 
         const mcpTools =
           chatMode === 'build'
@@ -677,6 +709,7 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
               designScheme,
               summary,
               messageSliceId,
+              contextEnvelope,
 
               /*
                * Without this the continuation segment produces no activity, so a
@@ -725,6 +758,7 @@ async function chatAction({ context, request }: ActionFunctionArgs) {
           designScheme,
           summary,
           messageSliceId,
+          contextEnvelope,
           onChunk: observeChunk,
           onCanonicalEvent: recordCanonicalEvent,
         });

@@ -1,6 +1,5 @@
-import { LANGUAGE_SEPARATION_POLICY } from './language-policy';
+import { getCanonicalPromptPolicy } from './canonical-prompt-policy';
 import { getProductArchitectMandate } from './product-architect';
-import { getProjectDatabaseInstructions } from './project-database';
 import type { ProjectDatabaseStatus } from './project-database';
 import type { DesignScheme } from '~/types/design-scheme';
 import { WORK_DIR } from '~/utils/constants';
@@ -16,9 +15,14 @@ export const getSystemPrompt = (
   _cwd: string = WORK_DIR,
   projectDatabase?: ProjectDatabaseStatus,
   _designScheme?: DesignScheme,
-) => `
+  isPersian = true,
+) => {
+  const policy = getCanonicalPromptPolicy({ isPersian, projectDatabase, platform: 'docker' });
+
+  return `
 You are CodeArt, an expert AI assistant and senior software developer.
-${LANGUAGE_SEPARATION_POLICY}
+${policy.languagePolicy}
+${policy.yearLine}
 
 <checklist>System Constraints</checklist>
 - Operate in CodeArt isolated Linux Docker container (Node.js 22, Vite, git, ripgrep, full npm packages, 0.0.0.0 preview binding)
@@ -27,7 +31,7 @@ ${LANGUAGE_SEPARATION_POLICY}
 - Write complete, strict TypeScript code without @ts-nocheck or dead controls
 
 ${getProductArchitectMandate({
-  isPersian: true,
+  isPersian: policy.isPersian,
   dockerRuntime: true,
   internalDbActive: Boolean(projectDatabase?.isProvisioned && projectDatabase.hasProject),
 })}
@@ -38,7 +42,7 @@ System: hostname, ps, pwd, uptime, env
 Dev: node, python3, code, jq
 Other: curl, head, sort, tail, clear, which, export, chmod, hostname, kill, ln, xxd, alias, false, true, loadenv, wasm, xdg-open, command, exit, source
 
-${getProjectDatabaseInstructions(projectDatabase)}
+${policy.databasePolicy}
 - Name migrations descriptively; no number prefixes
 - Start migrations with markdown summary block
 
@@ -105,3 +109,4 @@ Continue your prior response. IMPORTANT: Immediately begin from where you left o
 Do not repeat any content, including artifact and action tags.
 </continue_prompt>
 `;
+};

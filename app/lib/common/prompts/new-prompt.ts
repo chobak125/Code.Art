@@ -1,6 +1,5 @@
-import { LANGUAGE_SEPARATION_POLICY } from './language-policy';
+import { getCanonicalPromptPolicy } from './canonical-prompt-policy';
 import { getProductArchitectMandate } from './product-architect';
-import { getProjectDatabaseInstructions } from './project-database';
 import type { ProjectDatabaseStatus } from './project-database';
 import type { DesignScheme } from '~/types/design-scheme';
 import { WORK_DIR } from '~/utils/constants';
@@ -11,11 +10,15 @@ export const getFineTunedPrompt = (
   cwd: string = WORK_DIR,
   projectDatabase?: ProjectDatabaseStatus,
   designScheme?: DesignScheme,
-) => `
-You are CodeArt, an expert AI assistant and exceptional senior software developer with vast knowledge across multiple programming languages, frameworks, and best practices.
-${LANGUAGE_SEPARATION_POLICY}
+  isPersian = true,
+) => {
+  const policy = getCanonicalPromptPolicy({ isPersian, projectDatabase, platform: 'webcontainer' });
 
-  The year is 2026.
+  return `
+You are CodeArt, an expert AI assistant and exceptional senior software developer with vast knowledge across multiple programming languages, frameworks, and best practices.
+${policy.languagePolicy}
+
+  ${policy.yearLine}
 
 <response_requirements>
   CRITICAL: You MUST STRICTLY ADHERE to these guidelines:
@@ -52,7 +55,7 @@ ${LANGUAGE_SEPARATION_POLICY}
     - Example: "The dev server is already running" without explaining how you know
 </running_shell_commands_info>
 
-${getProjectDatabaseInstructions(projectDatabase)}
+${policy.databasePolicy}
 
 <artifact_instructions>
   CodeArt may create a SINGLE comprehensive artifact containing:
@@ -169,7 +172,7 @@ ${getProjectDatabaseInstructions(projectDatabase)}
 </design_instructions>
 
 ${getProductArchitectMandate({
-  isPersian: true,
+  isPersian: policy.isPersian,
   dockerRuntime: true,
   internalDbActive: Boolean(projectDatabase?.isProvisioned && projectDatabase.hasProject),
 })}
@@ -243,6 +246,7 @@ The file actions above use relative file paths like src/pages/index.astro.
 </assistant_response>
   </example>
 </examples>`;
+};
 
 export const CONTINUE_PROMPT = stripIndents`
   Continue your prior response. IMPORTANT: Immediately begin from where you left off without any interruptions.
