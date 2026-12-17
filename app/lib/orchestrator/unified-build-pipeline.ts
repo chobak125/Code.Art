@@ -1,7 +1,10 @@
 import { atom } from 'nanostores';
 import {
+  buildVerificationEvidenceRecords,
   browserVerificationAllowsCompletion,
-  type BrowserVerificationState,
+  resolvePreviewRequirement,
+  type VerificationEvidenceRecord,
+  type VerificationState,
 } from '~/lib/orchestrator/browser-verification';
 import type { PreviewQualityReport } from '~/lib/orchestrator/preview-quality';
 import { formatStaticAuditForAutoHeal, runStaticCodeAudit } from '~/lib/quality/static-code-audit';
@@ -91,7 +94,7 @@ export interface PreviewScreenshotArtifact {
 export interface UnifiedPostBuildAuditReport {
   passed: boolean;
   staticPassed: boolean;
-  browserState: BrowserVerificationState;
+  browserState: VerificationState;
 
   /** @deprecated Read-only compatibility for historical consumers. */
   browserPassed: boolean;
@@ -99,6 +102,25 @@ export interface UnifiedPostBuildAuditReport {
   summaryFa: string;
   screenshots?: PreviewScreenshotArtifact[];
   quality?: PreviewQualityReport;
+
+  /** Phase 13 — visual/responsive/accessibility/RTL/functional/run/test evidence, recorded separately. */
+  verificationEvidence: VerificationEvidenceRecord[];
+
+  /** Phase 13 — fresh per-audit token; auto-heal must consume a new token per attempt. */
+  verificationToken: string;
+
+  /** Phase 13 — where the preview requirement came from; never a blind default. */
+  previewRequirementSource: 'explicit' | 'plan-criterion' | 'workspace' | 'default';
+}
+
+/** Phase 13 — every audit run produces a fresh verification token. */
+export function createVerificationToken(): string {
+  const random =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+
+  return `verify-${random}`;
 }
 
 /**
@@ -142,7 +164,19 @@ export async function runUnifiedPostBuildAudit(input: {
   workspaceId?: string;
   previewPort?: number;
   previewRequired?: boolean;
+
+  /** Recorded agent plan criterion: the plan itself requires a preview. */
+  planRequiresPreview?: boolean;
+
+  /** Any planned criterion demands preview evidence. */
+  criteriaRequirePreview?: boolean;
   rtlExpected?: boolean;
+
+  /** Command/run evidence observed for this turn; recorded separately. */
+  runState?: VerificationState;
+
+  /** Test evidence observed for this turn; recorded separately. */
+  testState?: VerificationState;
 }): Promise<UnifiedPostBuildAuditReport> {
   const staticResult = runStaticCodeAudit(input.files);
   const diagnostics: string[] = [];
@@ -151,9 +185,21 @@ export async function runUnifiedPostBuildAudit(input: {
     diagnostics.push(formatStaticAuditForAutoHeal(staticResult));
   }
 
-  const previewRequired = input.previewRequired ?? true;
+  /*
+   * Phase 13 — the preview requirement is derived from the plan criterion
+   * (or an explicit caller decision, or the actual workspace source tree).
+   * There is no blind `?? true` default anymore.
+   */
+  const previewRequirement = resolvePreviewRequirement({
+    previewRequired: input.previewRequired,
+    planRequiresPreview: input.planRequiresPreview,
+    criteriaRequirePreview: input.criteriaRequirePreview,
+    hasSourceFiles: hasProjectSourceFiles(Object.keys(input.files)),
+  });
 
-  let browserState: BrowserVerificationState = previewRequired ? 'unavailable' : 'not-required';
+  const previewRequired = previewRequirement.required;
+
+  let browserState: VerificationState = previewRequired ? 'unavailable' : 'not-run';
   let browserSummary = previewRequired ? 'ممیزی مرورگر در دسترس نبود.' : 'این تغییر به پیش‌نمایش مرورگر نیاز ندارد.';
   let capturedScreenshots: PreviewScreenshotArtifact[] | undefined;
   let capturedQuality: PreviewQualityReport | undefined;
@@ -176,6 +222,8 @@ export async function runUnifiedPostBuildAudit(input: {
       );
 
       if (!resp.ok) {
+        // Phase 13 — a non-OK response is unavailable, never a silent pass.
+        browserState = 'unavailable';
         browserSummary = `ممیزی مرورگر با پاسخ HTTP ${resp.status} در دسترس نبود.`;
       } else {
         const data = (await resp.json().catch(() => null)) as {
@@ -244,10 +292,14 @@ export async function runUnifiedPostBuildAudit(input: {
             diagnostics.push(parts.join('\n'));
           }
         } else {
+          // Phase 13 — malformed or incomplete audit responses fail closed.
+          browserState = 'unavailable';
           browserSummary = 'پاسخ ممیزی مرورگر نامعتبر یا ناقص بود.';
         }
       }
     } catch (error) {
+      // Phase 13 — timeouts and transport failures fail closed as unavailable.
+      browserState = 'unavailable';
       browserSummary = `ممیزی مرورگر در دسترس نبود: ${error instanceof Error ? error.message : String(error)}`;
     }
   }
@@ -255,7 +307,7 @@ export async function runUnifiedPostBuildAudit(input: {
   const browserPassed = browserState === 'passed';
   const passed = staticResult.passed && browserVerificationAllowsCompletion(browserState, previewRequired);
 
-  if (previewRequired && browserState === 'unavailable') {
+  if (previewRequired && browserState !== 'passed' && browserState !== 'failed') {
     diagnostics.push(`Browser Preview Audit Unavailable: ${browserSummary}`);
   }
 
@@ -270,5 +322,13 @@ export async function runUnifiedPostBuildAudit(input: {
       : browserSummary || 'ممیزی خودکار کیفیت مواردی برای اصلاح شناسایی کرد.',
     screenshots: capturedScreenshots,
     quality: capturedQuality,
+    verificationEvidence: buildVerificationEvidenceRecords({
+      browserState,
+      qualityDimensions: capturedQuality?.dimensions,
+      runState: input.runState,
+      testState: input.testState,
+    }),
+    verificationToken: createVerificationToken(),
+    previewRequirementSource: previewRequirement.source,
   };
 }

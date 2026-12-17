@@ -33,6 +33,30 @@ export interface AgentEvidenceRecord {
   kinds: AgentEvidenceKind[];
 }
 
+/**
+ * Phase 13 — the evidence kinds that prove a criterion. A criterion's own
+ * `evidenceKinds` win; otherwise a preview-required task must show test plus
+ * preview evidence and a plain task must show test evidence.
+ */
+export function resolveRequiredEvidenceKinds(
+  plannedEvidenceKinds: AgentEvidenceKind[] | undefined,
+  requiresPreview: boolean,
+): AgentEvidenceKind[] {
+  if (plannedEvidenceKinds && plannedEvidenceKinds.length > 0) {
+    return plannedEvidenceKinds;
+  }
+
+  return requiresPreview ? (['test', 'preview'] as const) : (['test'] as const);
+}
+
+/**
+ * Phase 13 — evidence is only accepted when it is relevant: the recorded tool
+ * event must actually produce one of the kinds the criterion requires.
+ */
+export function isEvidenceRelevant(record: AgentEvidenceRecord, requiredKinds: AgentEvidenceKind[]): boolean {
+  return requiredKinds.some((kind) => record.kinds.includes(kind));
+}
+
 export function isAgentPlan(value: unknown): value is AgentPlan {
   if (!value || typeof value !== 'object') {
     return false;

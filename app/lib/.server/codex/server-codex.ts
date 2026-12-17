@@ -9,7 +9,11 @@ import {
   type CodexQuotaInfo,
 } from './codex-account-api';
 import type { RuntimeEnv } from '~/lib/.server/db/client';
-import { CanonicalExecutionCore } from '~/lib/.server/orchestration/canonical-execution-core';
+import {
+  CanonicalExecutionCore,
+  describeCompletionEvidenceProblems,
+  findCompletionEvidenceProblems,
+} from '~/lib/.server/orchestration/canonical-execution-core';
 import { createExecutionJournal, ExecutionRunJournal, loadExecutionRun } from '~/lib/.server/orchestration/run-journal';
 import { dockerOrchestrator } from '~/lib/.server/runtime/docker-orchestrator';
 import { getWorkspaceHostDir, resolveRuntimeEnvVar, sanitizeIdSegment } from '~/lib/.server/runtime/workspace-paths';
@@ -30,6 +34,93 @@ import {
 export interface PendingOAuthInfo {
   authUrl: string;
   startedAt: string;
+}
+
+/**
+ * Phase 13 — normalizes the `agent_complete` criteria payload into the strict
+ * `{ id, evidence }` shape the canonical evidence gate consumes. Malformed
+ * entries are dropped instead of being trusted.
+ */
+export function normalizeAgentCompleteCriteria(
+  payload: Record<string, unknown> | null | undefined,
+): Array<{ id: string; evidence: string[] }> {
+  const raw = payload?.criteria;
+
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+
+  const normalized: Array<{ id: string; evidence: string[] }> = [];
+  const seen = new Set<string>();
+
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') {
+      continue;
+    }
+
+    const record = entry as Record<string, unknown>;
+    const id = typeof record.id === 'string' ? record.id.trim() : '';
+
+    if (!id || seen.has(id)) {
+      continue;
+    }
+
+    seen.add(id);
+
+    const evidence = Array.isArray(record.evidence)
+      ? record.evidence
+          .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
+          .map((value) => value.trim())
+      : [];
+
+    normalized.push({ id, evidence: [...new Set(evidence)] });
+  }
+
+  return normalized;
+}
+
+/**
+ * Phase 13 — Codex `command_execution` items are journaled as canonical tool
+ * events so criterion evidence ids can resolve against real, successful tool
+ * evidence instead of model self-declaration.
+ */
+export function extractCodexCommandExecutionEvent(
+  line: string,
+): { callId: string; command: string; exitCode: number | null } | null {
+  const trimmed = line.trim();
+
+  if (!trimmed.startsWith('{')) {
+    return null;
+  }
+
+  try {
+    const event = JSON.parse(trimmed) as Record<string, unknown>;
+    const msg = (event.msg as Record<string, unknown> | undefined) ?? undefined;
+
+    const item =
+      (event.item as Record<string, unknown> | undefined) ??
+      (msg?.item as Record<string, unknown> | undefined) ??
+      event;
+
+    if (String(item.type || '') !== 'command_execution') {
+      return null;
+    }
+
+    const callId =
+      typeof item.id === 'string' && item.id ? item.id : typeof event.id === 'string' && event.id ? event.id : null;
+
+    if (!callId) {
+      return null;
+    }
+
+    return {
+      callId,
+      command: typeof item.command === 'string' ? item.command : '',
+      exitCode: typeof item.exit_code === 'number' ? item.exit_code : null,
+    };
+  } catch {
+    return null;
+  }
 }
 
 export interface ServerCodexStatus {
@@ -722,6 +813,12 @@ export async function createWebCodexStream(input: {
       let agentPlanSeen = false;
       let agentComplete: Record<string, unknown> | null = null;
 
+      /** Phase 13 — criterion ids recorded by agent_plan; completion must report every one. */
+      let agentPlanCriteriaIds: string[] = [];
+
+      /** Phase 13 — command executions already journaled as tool evidence. */
+      const journaledCommandCallIds = new Set<string>();
+
       const diagnosticsTail: string[] = [];
 
       const recordDiagnostic = (msg: string) => {
@@ -891,6 +988,17 @@ export async function createWebCodexStream(input: {
           if (agentEvent) {
             if (agentEvent.name === 'agent_plan') {
               agentPlanSeen = true;
+              agentPlanCriteriaIds = Array.isArray(agentEvent.payload.criteria)
+                ? agentEvent.payload.criteria
+                    .map((criterion) =>
+                      criterion &&
+                      typeof criterion === 'object' &&
+                      typeof (criterion as { id?: unknown }).id === 'string'
+                        ? (criterion as { id: string }).id.trim()
+                        : '',
+                    )
+                    .filter((id) => id.length > 0)
+                : [];
               emit('tool.completed', {
                 toolCallId: 'agent_plan',
                 toolName: 'agent_plan',
@@ -907,17 +1015,36 @@ export async function createWebCodexStream(input: {
                 summary: typeof agentEvent.payload.summary === 'string' ? agentEvent.payload.summary : undefined,
               });
               emit('verification.completed', {
-                state:
-                  agentEvent.payload.completed === true
-                    ? 'passed'
-                    : agentEvent.payload.blocked === true
-                      ? 'unavailable'
-                      : 'failed',
+                /*
+                 * Phase 13 — blocked is a failed verification result, never
+                 * `unavailable`; only a genuinely unrunnable audit is unavailable.
+                 */
+                state: agentEvent.payload.completed === true ? 'passed' : 'failed',
                 criteria: agentEvent.payload.criteria ?? [],
                 summary: agentEvent.payload.summary ?? 'Codex verification report received.',
               });
               void core.transition('verify', agentEvent.payload);
             }
+          }
+
+          /*
+           * Phase 13 — journal finished Codex command executions as canonical
+           * tool evidence so criterion evidence ids resolve against real events.
+           */
+          const commandExecution = extractCodexCommandExecutionEvent(line);
+
+          if (
+            commandExecution &&
+            commandExecution.exitCode !== null &&
+            !journaledCommandCallIds.has(commandExecution.callId)
+          ) {
+            journaledCommandCallIds.add(commandExecution.callId);
+            emit('tool.completed', {
+              toolCallId: commandExecution.callId,
+              toolName: 'codex_command',
+              state: commandExecution.exitCode === 0 ? 'complete' : 'error',
+              summary: `$ ${commandExecution.command}`.slice(0, 240),
+            });
           }
 
           const progress = extractCodexProgressFromJsonLine(line);
@@ -1076,16 +1203,60 @@ export async function createWebCodexStream(input: {
 
           const explicitCompleted = agentComplete?.completed === true || agentComplete?.outcome === 'complete';
           const explicitBlocked = agentComplete?.blocked === true || agentComplete?.outcome === 'blocked';
-          const verified = input.chatMode === 'discuss' ? exitCode === 0 : explicitCompleted && agentPlanSeen;
+          const completionCriteria = normalizeAgentCompleteCriteria(agentComplete);
+
+          let verified: boolean;
+          let evidenceGaps = '';
+
+          if (input.chatMode === 'discuss') {
+            verified = exitCode === 0;
+          } else if (explicitCompleted && agentPlanSeen) {
+            /*
+             * Phase 13 — per-criterion verification events are journaled before
+             * the terminal gate so the core can validate them against real tool
+             * evidence instead of trusting the model's self-declaration.
+             */
+            for (const criterion of completionCriteria) {
+              await journal.append('verification.completed', {
+                criterionId: criterion.id,
+                state: 'passed',
+                evidence: criterion.evidence,
+                summary: `Codex reported criterion ${criterion.id} as passed.`,
+              });
+            }
+
+            const reportedIds = new Set(completionCriteria.map((criterion) => criterion.id));
+            const missingCriteria = agentPlanCriteriaIds.filter((id) => !reportedIds.has(id));
+            const evidenceProblems = findCompletionEvidenceProblems(completionCriteria, journal.snapshot);
+
+            verified = missingCriteria.length === 0 && evidenceProblems.length === 0;
+            evidenceGaps = [
+              ...missingCriteria.map((id) => `planned criterion ${id} was never reported`),
+              ...(evidenceProblems.length > 0
+                ? [`criterion evidence failed validation (${describeCompletionEvidenceProblems(evidenceProblems)})`]
+                : []),
+            ].join('; ');
+          } else {
+            verified = false;
+            evidenceGaps = explicitCompleted
+              ? 'no canonical agent plan was recorded'
+              : 'no explicit canonical completion report was provided';
+          }
+
           const outcome = exitCode !== 0 ? 'failed' : explicitBlocked ? 'blocked' : verified ? 'complete' : 'blocked';
 
           const summary =
             outcome === 'complete'
               ? 'Codex execution completed with canonical plan and verification evidence.'
               : outcome === 'blocked'
-                ? 'Codex execution was blocked because canonical completion evidence was not provided.'
+                ? `Codex execution was blocked because canonical completion evidence was not provided.${evidenceGaps ? ` ${evidenceGaps}.` : ''}`
                 : `Codex executor exited with code ${exitCode}.`;
-          await core.complete({ outcome, summary, verified });
+          await core.complete({
+            outcome,
+            summary,
+            verified,
+            criteria: completionCriteria.length > 0 ? completionCriteria : undefined,
+          });
 
           const completionEvent = journal.snapshot.events.at(-1);
 

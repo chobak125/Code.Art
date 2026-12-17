@@ -3,6 +3,9 @@ export interface AutoHealState {
   maxAttempts: number;
   lastErrorSignature: string | null;
   exhausted: boolean;
+
+  /** Phase 13 — verification token consumed by the last heal attempt. */
+  lastVerificationToken: string | null;
 }
 
 export interface AutoHealDecision {
@@ -10,6 +13,14 @@ export interface AutoHealDecision {
   attemptNumber: number;
   escalateToStrongModel: boolean;
   reason?: string;
+}
+
+/**
+ * Phase 13 — every heal attempt must consume a fresh verification token
+ * produced by a new audit run; reusing a token means the verification is stale.
+ */
+export interface AutoHealVerification {
+  token: string;
 }
 
 export const DEFAULT_MAX_AUTO_HEAL_ATTEMPTS = 2;
@@ -20,6 +31,7 @@ export function createAutoHealState(maxAttempts = DEFAULT_MAX_AUTO_HEAL_ATTEMPTS
     maxAttempts: Math.max(1, maxAttempts),
     lastErrorSignature: null,
     exhausted: false,
+    lastVerificationToken: null,
   };
 }
 
@@ -31,10 +43,15 @@ function fingerprintError(diagnostic: string): string {
  * Decides whether CodeArt should run another silent AI repair round,
  * prevents repeating identical unfixable errors, and signals escalation to the Strong model
  * on attempt 2+.
+ *
+ * Phase 13 — when a verification token is supplied, the attempt is only allowed
+ * with a fresh token: an empty or already-consumed token fails closed so a heal
+ * round can never be justified by stale verification evidence.
  */
 export function evaluateAutoHealAttempt(
   state: AutoHealState,
   diagnostic: string,
+  verification?: AutoHealVerification,
 ): { nextState: AutoHealState; decision: AutoHealDecision } {
   const cleanDiag = diagnostic.trim();
 
@@ -43,6 +60,34 @@ export function evaluateAutoHealAttempt(
       nextState: state,
       decision: { shouldHeal: false, attemptNumber: state.attempts, escalateToStrongModel: false, reason: 'no-error' },
     };
+  }
+
+  if (verification !== undefined) {
+    const token = typeof verification.token === 'string' ? verification.token.trim() : '';
+
+    if (!token) {
+      return {
+        nextState: state,
+        decision: {
+          shouldHeal: false,
+          attemptNumber: state.attempts,
+          escalateToStrongModel: false,
+          reason: 'invalid-verification',
+        },
+      };
+    }
+
+    if (token === state.lastVerificationToken) {
+      return {
+        nextState: { ...state, exhausted: true },
+        decision: {
+          shouldHeal: false,
+          attemptNumber: state.attempts,
+          escalateToStrongModel: false,
+          reason: 'stale-verification',
+        },
+      };
+    }
   }
 
   if (state.attempts >= state.maxAttempts) {
@@ -79,6 +124,7 @@ export function evaluateAutoHealAttempt(
       attempts: nextAttempt,
       lastErrorSignature: signature,
       exhausted: false,
+      lastVerificationToken: verification ? verification.token.trim() || null : state.lastVerificationToken,
     },
     decision: {
       shouldHeal: true,

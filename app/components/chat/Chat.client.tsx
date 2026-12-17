@@ -371,7 +371,14 @@ export const ChatImpl = memo(
           return;
         }
 
-        const { nextState, decision } = evaluateAutoHealAttempt(autoHealStateRef.current, audit.diagnosticPrompt);
+        /*
+         * Phase 13 — each heal attempt must consume the fresh verification
+         * token produced by this audit run; a stale token fails closed inside
+         * the auto-heal controller.
+         */
+        const { nextState, decision } = evaluateAutoHealAttempt(autoHealStateRef.current, audit.diagnosticPrompt, {
+          token: audit.verificationToken,
+        });
         autoHealStateRef.current = nextState;
 
         if (decision.shouldHeal && sendMessageRef.current) {

@@ -38,12 +38,18 @@ describe('Phase 0 remediation gap characterization', () => {
   it('VER-01: browser verification no longer defaults unavailable audits to success', async () => {
     const source = await readFile(repositoryPath('app/lib/orchestrator/unified-build-pipeline.ts'), 'utf8');
 
-    expect(source).toContain(
-      "let browserState: BrowserVerificationState = previewRequired ? 'unavailable' : 'not-required';",
-    );
+    // Phase 13 — the state vocabulary is passed/failed/unavailable/not-run.
+    expect(source).toContain("let browserState: VerificationState = previewRequired ? 'unavailable' : 'not-run';");
     expect(source).toContain("const browserPassed = browserState === 'passed';");
     expect(source).toContain('browserVerificationAllowsCompletion(browserState, previewRequired)');
     expect(source).not.toContain('let browserPassed = true;');
+
+    /*
+     * Phase 13 — the preview requirement is resolved from plan criteria;
+     * the blind `?? true` default is gone.
+     */
+    expect(source).toContain('resolvePreviewRequirement(');
+    expect(source).not.toContain('input.previewRequired ?? true');
   });
 
   it('VER-03: completion uses a versioned criterion-specific evidence contract', async () => {

@@ -1,6 +1,12 @@
 import { tool, type Instructions } from 'ai';
 import { z } from 'zod';
-import { getAgentCompletionProblems, getAgentLoopInstructions, getAgentLoopProgress } from '~/lib/common/agentLoop';
+import {
+  getAgentCompletionProblems,
+  getAgentLoopInstructions,
+  getAgentLoopProgress,
+  isEvidenceRelevant,
+  resolveRequiredEvidenceKinds,
+} from '~/lib/common/agentLoop';
 import type { AnyMessage } from '~/lib/persistence/messageMigration';
 
 const evidenceKindSchema = z.enum(['inspect', 'edit', 'run', 'test', 'preview', 'database']);
@@ -103,11 +109,10 @@ export function createAgentLoopTools<TaskToolName extends string = never>(
             problems.push(`Criterion ${reported.id} contains duplicated evidence IDs.`);
           }
 
-          const requiredKinds = planned.evidenceKinds?.length
-            ? planned.evidenceKinds
-            : progress.plan?.requiresPreview
-              ? (['test', 'preview'] as const)
-              : (['test'] as const);
+          const requiredKinds = resolveRequiredEvidenceKinds(
+            planned.evidenceKinds,
+            Boolean(progress.plan?.requiresPreview),
+          );
 
           const selected = reported.evidence.map((id) => evidenceById.get(id));
 
@@ -122,6 +127,17 @@ export function createAgentLoopTools<TaskToolName extends string = never>(
 
             if (record.revision !== progress.currentRevision) {
               problems.push(`Criterion ${reported.id} references stale evidence ${id}.`);
+            }
+
+            /*
+             * Phase 13 — evidence must be relevant to the criterion: a record
+             * that never produces a required kind does not prove it, even when
+             * the tool call itself succeeded.
+             */
+            if (!isEvidenceRelevant(record, requiredKinds)) {
+              problems.push(
+                `Criterion ${reported.id} references wrong-kind evidence ${id}; expected ${requiredKinds.join('|')}.`,
+              );
             }
           }
 

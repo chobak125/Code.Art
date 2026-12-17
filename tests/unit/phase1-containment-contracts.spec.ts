@@ -13,6 +13,7 @@ describe('Phase 1 containment contracts', () => {
     ['passed', true],
     ['failed', false],
     ['unavailable', false],
+    ['not-run', false],
     ['not-required', false],
   ])('VER-01: preview-required completion handles %s fail-closed', (state, expected) => {
     expect(browserVerificationAllowsCompletion(state, true)).toBe(expected);
@@ -22,7 +23,10 @@ describe('Phase 1 containment contracts', () => {
     expect(readLegacyBrowserVerification(true, true)).toBe('passed');
     expect(readLegacyBrowserVerification(false, true)).toBe('failed');
     expect(readLegacyBrowserVerification(undefined, true)).toBe('unavailable');
-    expect(readLegacyBrowserVerification(undefined, false)).toBe('not-required');
+
+    // Phase 13 — the legacy `not-required` vocabulary normalizes to `not-run`.
+    expect(readLegacyBrowserVerification(undefined, false)).toBe('not-run');
+    expect(readLegacyBrowserVerification('not-required', false)).toBe('not-run');
   });
 
   it.each(['win32', 'linux'] as const)('SEC-03: %s uses the same safe Codex policy', () => {
