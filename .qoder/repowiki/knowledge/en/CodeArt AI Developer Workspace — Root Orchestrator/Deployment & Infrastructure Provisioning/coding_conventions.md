@@ -1,0 +1,6 @@
+- Shell scripts derive `ROOT_DIR` from `BASH_SOURCE` and `cd` into it before any relative path usage, ensuring they work regardless of the caller's working directory.
+- Secrets are generated at install time via `openssl rand -hex` (falling back to `/dev/urandom` + `od`) and written to `.env.production` with mode `600`.
+- Destructive operations (restore) require an explicit opt-in environment variable (`RESTORE_CONFIRM=YES`) and validate inputs (checksums, required dump files) before proceeding.
+- Compose invocations are wrapped in a local `compose=(...)` array and invoked via `${compose[@]}` so flags like `--env-file` and `-f` are reused consistently across commands.
+- Nginx server blocks share identical proxy headers (`Host`, `X-Real-IP`, `X-Forwarded-For`, `X-Forwarded-Proto`, `Upgrade`, `Connection`) and disable buffering/cache for real-time streams.
+- Preview and published host blocks explicitly return 404 for `/api|/admin|/auth|/settings` paths to prevent leaking private APIs to untrusted origins.

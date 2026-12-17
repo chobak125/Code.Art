@@ -1,0 +1,1 @@
+Electron + TypeScript, Vite (lib mode), `electron-store` for encrypted local persistence, `electron-log` for logging, `react-router` `createRequestHandler` for serving the client/server bundle, `electron-updater` for optional auto-updates, and `electron-safe-storage` via `electron.safeStorage` for secret encryption.

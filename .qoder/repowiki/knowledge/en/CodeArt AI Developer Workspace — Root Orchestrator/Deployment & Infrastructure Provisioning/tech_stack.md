@@ -1,0 +1,1 @@
+Bash provisioning scripts, Docker Compose v2 (with profiles for caddy vs nginx), Nginx reverse proxy with `$http_upgrade` map for WebSocket/SSE, Caddy 2 Alpine for automatic HTTPS, PostgreSQL `pg_dump`/`pg_restore` custom format, and GitHub Actions (build-push-action, metadata-action, login-action) targeting GHCR.

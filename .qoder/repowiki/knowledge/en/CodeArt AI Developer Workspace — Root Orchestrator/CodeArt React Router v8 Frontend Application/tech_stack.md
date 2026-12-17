@@ -1,0 +1,1 @@
+React Router v8 with file-based routing, React Server Components / client entry split, UnoCSS for utility styles, Tailwind reset, react-toastify for notifications, nanostores for global state, SCSS modules for component-scoped styles, and a worker thread (`workers/syntax-highlighter.worker.ts`) for syntax highlighting.

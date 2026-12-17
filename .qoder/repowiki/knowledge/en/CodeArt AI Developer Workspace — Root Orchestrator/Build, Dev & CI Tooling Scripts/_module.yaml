@@ -1,0 +1,11 @@
+schema_version: 1
+module_path: build_scripts
+title: Build, Dev & CI Tooling Scripts
+scope:
+    - scripts/
+    - workers/
+    - .husky/
+source_files: []
+depends_on: []
+related_to:
+    - path: deploy_infra

@@ -1,0 +1,1 @@
+Root pnpm workspace that composes the React Router v8 web app, Cloudflare Workers server, Electron desktop shell, shared contracts, tests, docs, and deployment infra into a single build and release pipeline.

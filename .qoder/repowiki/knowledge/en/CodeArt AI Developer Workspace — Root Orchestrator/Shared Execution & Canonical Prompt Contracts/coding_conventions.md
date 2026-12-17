@@ -1,0 +1,6 @@
+- Each contract module declares a `*_VERSION` constant typed with `as const` and embeds it into every exported interface's `version` field via `typeof` to enable compile-time schema discrimination.
+- Factory functions accept an options object with optional fields and fill defaults (e.g. `createExecutionRun`, `createVersionedSummary`, `buildCanonicalContextEnvelope`, `buildConversationRunEnvelope`) rather than using positional parameters.
+- Every public contract ships a matching type guard / validator function (e.g. `isProviderAdapterContract`, `isConversationRunEnvelope`, `isTerminalExecutionStatus`) that checks `version` and required fields before use.
+- String-only enum-like values are modeled as union literal types (e.g. `'build' | 'discuss'`, `'queued' | 'running' | ...`) instead of `enum` declarations.
+- Immutable snapshot updates return new objects via spread (`{ ...snapshot.run }`, `[...snapshot.events, event]`) rather than mutating existing structures.
+- Unicode-sensitive truncation goes through `truncateToCodePointBudget` / `truncateMiddleCodePoints` from `unicode-text.ts` instead of raw `String.prototype.slice`, so grapheme clusters (emoji, ZWJ sequences, combining marks) are never split.

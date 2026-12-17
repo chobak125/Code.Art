@@ -1,0 +1,7 @@
+- Routes are declared explicitly in `app/routes.ts` rather than relying on React Router's file-route helper, to avoid CommonJS lodash imports breaking the ESM config runner.
+- Server-side endpoints live as `.ts` files under `app/routes/api.*` and expose `action`/`loader` functions consumed by client components via `fetch('/api/...')` or React Router loaders.
+- Global UI state lives in nanostores under `app/lib/stores/*` and is read in components via `useStore(store)` from `@nanostores/react`.
+- Component-scoped styles use CSS Modules (`.module.scss`) while shared design tokens and resets are imported from `app/styles/` and UnoCSS utilities.
+- Third-party integration tabs follow a consistent shape: a `XxxTab.tsx` entry plus a `components/` folder with connection, auth dialog, repository selector, and stats sub-components.
+- External cloud connectors are gated through `config/platform.ts` (`PLATFORM_CONFIG.features.externalCloudConnectors` / `externalDeployments` and `isConnectorEnabledInPlatform`) instead of ad-hoc feature flags inside individual tabs.
+- New settings tabs are registered in the central `TabType` union and `TAB_LABELS` map in `components/@settings/core/types.ts` so visibility, labels, categories, and icons stay in one place.

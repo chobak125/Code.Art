@@ -1,0 +1,1 @@
+Defines the React Router v8 client/server entry points and the root `<html>` layout that bootstraps hydration, theme, toast notifications, and global app initialization.

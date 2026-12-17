@@ -1,0 +1,1 @@
+`pnpm dev` runs `pre-start.cjs` then `react-router dev`; `pnpm build` produces the RSC bundle deployed via `pnpm deploy` (Wrangler); `pnpm electron:build:dist` builds renderer + main + preload and packages with Electron Builder; `pnpm test:e2e` / `pnpm perf:test` / `pnpm perf:check` run the E2E, performance, and bundle-budget suites from the root.

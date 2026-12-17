@@ -1,0 +1,1 @@
+Pure TypeScript with zero runtime dependencies; uses `globalThis.crypto.randomUUID()` with a `Date.now().toString(36)` fallback for ID generation, `Intl.Segmenter` (grapheme granularity) when available for Unicode-safe truncation, and `TextEncoder`-style code-point counting.

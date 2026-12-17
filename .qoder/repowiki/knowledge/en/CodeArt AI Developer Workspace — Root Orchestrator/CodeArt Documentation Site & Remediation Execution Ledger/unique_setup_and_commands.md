@@ -1,0 +1,1 @@
+Install dependencies with Poetry (`poetry install`), then build the site with `mkdocs build` (output lands at `../site`). A `?theme=light|dark` query parameter on the served page switches the Material palette via `data-md-color-scheme` and stores the preference in `localStorage('bolt-theme')`.

@@ -59,6 +59,11 @@ docs/instructions/Roadmap.md
 !docs/remediation/
 !docs/remediation/*.md
 !DEPLOY.md
+# Track the Qoder IDE repowiki knowledge base despite the global *.md ignore
+!.qoder/
+!.qoder/**/*.md
+!.qoder/**/*.yaml
+!.qoder/**/*.json
 .qodo
 data/
 

@@ -1,0 +1,5 @@
+- Client-side hydration is wrapped in `startTransition(() => hydrateRoot(...))` to avoid blocking the main thread during mount.
+- Server request handlers render via `renderToReadableStream` with `signal: request.signal` and convert errors into HTTP 500 responses.
+- Bot and SPA-mode requests wait on `body.allReady` before sending the response body to ensure full HTML is streamed.
+- Global document attributes (`data-theme`, `data-color-theme`, `data-accentIntensity`, etc.) are applied both in an inline `<script>` executed before hydration and again in a React `useEffect` after hydration.
+- Stylesheets are imported as URL modules (`*.css?url`) and registered through the `links` export rather than direct imports.

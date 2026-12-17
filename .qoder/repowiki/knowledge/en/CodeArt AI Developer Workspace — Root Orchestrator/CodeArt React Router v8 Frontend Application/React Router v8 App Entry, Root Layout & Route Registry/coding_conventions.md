@@ -1,0 +1,4 @@
+- Client and server entry points are split into dedicated `entry.client.tsx` and `entry.server.tsx` files rather than sharing a single entry.
+- Routes are declared explicitly in `routes.ts` using the `RouteConfig` array with `file` and `path` fields instead of relying on file-system convention routing.
+- Global resources (favicon, fonts, CSS resets, global styles) are registered through the exported `links` function in `root.tsx` so React Router can inject them into `<head>`.
+- Theme preference is applied both via an inline script in `<head>` (before hydration) and via a `useEffect` in `App`/`Layout` that writes `data-theme` and `data-color-theme` attributes on `document.documentElement`.

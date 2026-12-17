@@ -1,0 +1,12 @@
+The module is organized into three sibling scopes with no shared library — each script is self-contained and invoked directly from `package.json` scripts or Husky.
+
+- `scripts/` contains standalone CLI tools:
+  - Build/bundle analysis: `analyze-bundle.js` walks `build/client`, gzips JS files, and compares against `.performance-budgets.json`; `check-performance-budgets.js` enforces ratcheting budgets with a 2% tolerance and exits non-zero on failure.
+  - Benchmarking: `bench.mjs` runs `pnpm build`, `pnpm exec vitest --run`, and `pnpm typecheck` across iterations, writes median results to `benchmarks/<label>.json`, and uses `perf_hooks` + `child_process`.
+  - Dev orchestration: `electron-dev.mjs` builds Electron deps, starts the Remix dev server on port 5173, waits via `lsof`, then launches the Electron main process; `codeart-web.mjs` is a cross-platform CLI bridge for web search/fetch used by Codex agents (falls back to DuckDuckGo HTML when `CODEART_API_BASE_URL` is absent).
+  - Maintenance: `clean.js` removes cache dirs and re-runs `pnpm install`/`pnpm build`; `update-imports.sh` does sed-based import rewrites; `update-ripgrep-wasm.mjs` decompresses and emits `public/rg.wasm` from the ripgrep package; `setup-env.sh` and `start-local.ps1` bootstrap `.env.local`, Docker, PostgreSQL, and the sandbox image for local development.
+  - `scripts/vite/browser-polyfills.ts` exports a Vite plugin (`browserPolyfills`) that aliases `node:buffer`/`node:process` to `vite-plugin-node-polyfills` shims only in the `client` environment, guarded by `applyToEnvironment` and a regex check on source code; `browser-polyfills.spec.ts` tests it with a real Vite/Rolldown build.
+- `workers/app.ts` is the Cloudflare Workers entry point using React Router's `createRequestHandler` with a virtual `virtual:react-router/server-build` module and a `RouterContextProvider` bridging `env`/`ctx` into `cloudflare`.
+- `.husky/pre-commit` is a shell hook that loads NVM, verifies `pnpm` exists, then runs `pnpm typecheck` and `pnpm lint` before allowing a commit.
+
+Dependency direction is one-way: scripts depend on Node stdlib, `pnpm`, `docker`, and the built `build/` directory; nothing in this module imports application source code except the worker which depends on `react-router`.

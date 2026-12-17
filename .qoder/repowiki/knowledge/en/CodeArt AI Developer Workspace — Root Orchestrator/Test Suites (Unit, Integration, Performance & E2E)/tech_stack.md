@@ -1,0 +1,1 @@
+Vitest (with jsdom for the `dom` project) for unit/integration/performance tests; Playwright for `tests/e2e/` and the entire `e2e-tests/` suite; `@testing-library/react` and `@testing-library/jest-dom/vitest` for React rendering assertions; `web-vitals` mocked in setup.

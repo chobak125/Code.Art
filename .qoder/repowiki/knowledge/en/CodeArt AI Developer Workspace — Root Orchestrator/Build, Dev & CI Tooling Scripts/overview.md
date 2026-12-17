@@ -1,0 +1,1 @@
+Node/Shell scripts and a Cloudflare Worker entry that drive building, bundling, performance budget checks, benchmarking, local dev bootstrapping, and pre-commit hooks for the CodeArt project.

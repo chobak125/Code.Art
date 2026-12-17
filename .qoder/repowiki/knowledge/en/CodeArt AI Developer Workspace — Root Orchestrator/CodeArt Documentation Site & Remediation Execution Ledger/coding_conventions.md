@@ -1,0 +1,3 @@
+- Documentation content is written as Markdown files under `docs/docs/` and referenced from `mkdocs.yml` navigation rather than generated programmatically.
+- Cross-origin theme switching is handled by a single IIFE in `javascripts/theme-sync.js` that validates the `theme` URL param against an allowlist before applying it.
+- Remediation work items are recorded as dated entries appended to `CODEART_REMEDIATION_ROADMAP.md` using the required fields (ID, location, criteria, evidence, gap, disposition, regression, migration/rollback, closure evidence) and the canonical execution plan in `CODEART_API_CANONICAL_EXECUTION_PLAN.markdown` is treated as the authoritative extension for parity, prompt, reasoning, database, Plan, and UX gaps.

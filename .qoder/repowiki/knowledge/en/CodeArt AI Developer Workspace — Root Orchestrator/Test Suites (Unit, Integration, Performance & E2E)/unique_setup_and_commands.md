@@ -1,0 +1,1 @@
+Live integration tests require `CODEART_TEST_PG_URL` pointing at a real Postgres instance; without it every `integration/*.spec.ts` is skipped via `describe.skipIf`. Run the full Vitest suite with `pnpm test`, individual folders via `pnpm test tests/unit`, `pnpm test tests/integration`, `pnpm test tests/performance`, and Playwright suites via `pnpm playwright test`.

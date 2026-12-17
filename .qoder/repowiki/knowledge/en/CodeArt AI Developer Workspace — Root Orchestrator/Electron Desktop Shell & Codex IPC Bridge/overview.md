@@ -1,0 +1,1 @@
+Electron main and preload processes that host the CodeArt web app, expose a typed IPC surface for vault, workspace sync, and Codex CLI execution, and proxy requests to the configured remote server.

@@ -1,0 +1,1 @@
+Transport-neutral TypeScript contracts and helpers for execution runs, provider adapters, canonical prompt envelopes, conversation revisions, permissions, repository imports, and Unicode-safe text truncation shared across server, desktop, and web-codex engines.

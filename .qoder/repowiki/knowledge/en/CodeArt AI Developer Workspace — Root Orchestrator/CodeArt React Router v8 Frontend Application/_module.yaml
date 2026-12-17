@@ -1,0 +1,8 @@
+schema_version: 1
+module_path: app_frontend
+title: CodeArt React Router v8 Frontend Application
+scope:
+    - app/
+source_files: []
+depends_on: []
+related_to: []

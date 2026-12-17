@@ -1,0 +1,5 @@
+- Scripts use ESM top-level `import` with `fileURLToPath(import.meta.url)` plus `dirname()` to derive `__dirname` instead of CommonJS globals.
+- CLI entry points guard execution with an `if (import.meta.url === \`file://${process.argv[1]}\`)` block so the same file can be both imported as a module and run directly.
+- External processes are launched via `child_process.spawn`/`execSync` with `stdio: 'inherit'` or `'pipe'`, and failures propagate through `try/catch` followed by `process.exit(1)`.
+- Performance-related scripts read thresholds from `.performance-budgets.json` at runtime rather than hard-coding limits.
+- Cross-platform helpers (e.g., `start-local.ps1`, `setup-env.sh`) initialize `.env.local` by copying from `.env.example` and merging default key/value pairs while preserving existing keys.

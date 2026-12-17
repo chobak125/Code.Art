@@ -1,0 +1,1 @@
+React Router v8 (`react-router/dom` with `HydratedRouter`/`ServerRouter`), React Server Components streaming via `renderToReadableStream`, `isbot` for bot detection, `react-toastify` for notifications, UnoCSS + Tailwind reset, Vazirmatn variable font, and WebContainer COEP/COOP headers for cross-origin isolation.

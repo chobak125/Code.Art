@@ -1,0 +1,159 @@
+# 知识卡导出索引文件
+schema_version: 1
+locale: en-US
+branch: main
+nodes_managed: true
+exported_at: "2026-12-17T21:26:54Z"
+modules:
+    "":
+        dir_name: CodeArt AI Developer Workspace — Root Orchestrator
+        title: CodeArt AI Developer Workspace — Root Orchestrator
+        scope:
+            - .gitignore
+            - package.json
+            - tsconfig.json
+            - vite.config.ts
+            - react-router.config.ts
+            - wrangler.jsonc
+            - Dockerfile
+            - docker-compose.yaml
+            - docker-compose.production.yml
+            - .depcheckrc.json
+            - .dockerignore
+            - .editorconfig
+            - .env.example
+            - .env.production
+            - .gitattributes
+            - .lighthouserc.json
+            - .performance-budgets.json
+            - .prettierignore
+            - .prettierrc
+            - DEPLOY.md
+            - LICENSE
+            - Start-CodeArt-Desktop.bat
+            - Start-CodeArt-Local.bat
+            - electron-builder.yml
+            - electron-update.yml
+            - eslint.config.mjs
+            - load-context.ts
+            - notarize.cjs
+            - playwright.config.e2e.ts
+            - playwright.config.preview.ts
+            - pnpm-lock.yaml
+            - pre-start.cjs
+            - run-e2e-tests.ps1
+            - run-e2e-tests.sh
+            - test-workflows.sh
+            - uno.config.ts
+            - vite-electron.config.ts
+            - vitest.config.ts
+            - worker-configuration.d.ts
+        source_files: []
+        children:
+            - app_frontend
+            - app_routes_and_lib
+            - build_scripts
+            - deploy_infra
+            - docs
+            - electron_desktop
+            - shared_contracts
+            - tests
+        depends_on: []
+        related_to: []
+    app_frontend:
+        dir_name: CodeArt React Router v8 Frontend Application
+        title: CodeArt React Router v8 Frontend Application
+        scope:
+            - app/
+        source_files: []
+        children:
+            - app_frontend/config_and_entry
+        depends_on: []
+        related_to: []
+    app_frontend/config_and_entry:
+        dir_name: React Router v8 App Entry, Root Layout & Route Registry
+        title: React Router v8 App Entry, Root Layout & Route Registry
+        scope:
+            - app/entry.client.tsx
+            - app/entry.server.tsx
+            - app/root.tsx
+            - app/routes.ts
+            - app/vite-env.d.ts
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    app_routes_and_lib:
+        dir_name: React Router App Entry Points & Root Layout
+        title: React Router App Entry Points & Root Layout
+        scope:
+            - app/entry.client.tsx
+            - app/entry.server.tsx
+            - app/root.tsx
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    build_scripts:
+        dir_name: Build, Dev & CI Tooling Scripts
+        title: Build, Dev & CI Tooling Scripts
+        scope:
+            - scripts/
+            - workers/
+            - .husky/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: deploy_infra
+    deploy_infra:
+        dir_name: Deployment & Infrastructure Provisioning
+        title: Deployment & Infrastructure Provisioning
+        scope:
+            - deploy/
+            - docker/
+            - .github/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: build_scripts
+    docs:
+        dir_name: CodeArt Documentation Site & Remediation Execution Ledger
+        title: CodeArt Documentation Site & Remediation Execution Ledger
+        scope:
+            - docs/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    electron_desktop:
+        dir_name: Electron Desktop Shell & Codex IPC Bridge
+        title: Electron Desktop Shell & Codex IPC Bridge
+        scope:
+            - electron/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []
+    shared_contracts:
+        dir_name: Shared Execution & Canonical Prompt Contracts
+        title: Shared Execution & Canonical Prompt Contracts
+        scope:
+            - shared/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: tests
+    tests:
+        dir_name: Test Suites (Unit, Integration, Performance & E2E)
+        title: Test Suites (Unit, Integration, Performance & E2E)
+        scope:
+            - tests/
+            - e2e-tests/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to:
+            - path: shared_contracts

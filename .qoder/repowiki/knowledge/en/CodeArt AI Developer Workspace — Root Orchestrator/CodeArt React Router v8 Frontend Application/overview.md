@@ -1,0 +1,1 @@
+React Router v8 application shell that wires the root layout, theme/toast infrastructure, explicit route registry, feature components under app/components, shared libraries in app/lib, and platform-gated integration tabs.

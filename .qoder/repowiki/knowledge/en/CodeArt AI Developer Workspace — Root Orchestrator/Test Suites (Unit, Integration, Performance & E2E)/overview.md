@@ -1,0 +1,1 @@
+Vitest and Playwright test suites covering unit logic, DOM/React components, live integration against a real Postgres, performance benchmarks, and end-to-end browser flows for the CodeArt application.

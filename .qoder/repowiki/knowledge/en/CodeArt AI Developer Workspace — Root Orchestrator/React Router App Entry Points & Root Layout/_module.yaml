@@ -1,0 +1,10 @@
+schema_version: 1
+module_path: app_routes_and_lib
+title: React Router App Entry Points & Root Layout
+scope:
+    - app/entry.client.tsx
+    - app/entry.server.tsx
+    - app/root.tsx
+source_files: []
+depends_on: []
+related_to: []

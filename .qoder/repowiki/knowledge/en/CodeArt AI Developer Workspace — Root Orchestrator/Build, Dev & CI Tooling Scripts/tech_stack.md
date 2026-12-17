@@ -1,0 +1,1 @@
+Node ESM scripts (`.mjs`/`.js` with `import.meta.url`), Bash/PowerShell launchers, Vite plugin API (Rolldown) for browser polyfills, React Router SSR handler for Cloudflare Workers, and `@cloudflare/vite-plugin` / `wrangler.jsonc` compatibility flag context.

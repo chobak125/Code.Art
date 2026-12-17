@@ -1,0 +1,12 @@
+schema_version: 1
+module_path: app_frontend/config_and_entry
+title: React Router v8 App Entry, Root Layout & Route Registry
+scope:
+    - app/entry.client.tsx
+    - app/entry.server.tsx
+    - app/root.tsx
+    - app/routes.ts
+    - app/vite-env.d.ts
+source_files: []
+depends_on: []
+related_to: []
