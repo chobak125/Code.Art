@@ -1,0 +1,412 @@
+# Build Pipeline Configuration
+
+<cite>
+**Referenced Files in This Document**
+- [package.json](file://package.json)
+- [vite.config.ts](file://vite.config.ts)
+- [vite-electron.config.ts](file://vite-electron.config.ts)
+- [electron/main/vite.config.ts](file://electron/main/vite.config.ts)
+- [electron/preload/vite.config.ts](file://electron/preload/vite.config.ts)
+- [scripts/electron-dev.mjs](file://scripts/electron-dev.mjs)
+- [scripts/analyze-bundle.js](file://scripts/analyze-bundle.js)
+- [electron-builder.yml](file://electron-builder.yml)
+- [.performance-budgets.json](file://.performance-budgets.json)
+</cite>
+
+## Table of Contents
+1. [Introduction](#introduction)
+2. [Project Structure](#project-structure)
+3. [Core Components](#core-components)
+4. [Architecture Overview](#architecture-overview)
+5. [Detailed Component Analysis](#detailed-component-analysis)
+6. [Dependency Analysis](#dependency-analysis)
+7. [Performance Considerations](#performance-considerations)
+8. [Troubleshooting Guide](#troubleshooting-guide)
+9. [Conclusion](#conclusion)
+
+## Introduction
+This document explains the build pipeline configuration for a Vite-based application with Electron integration. It covers:
+- Vite and React Router configuration for web and Electron renderer builds
+- Electron main and preload builds
+- Development server integration, hot reload, and debugging
+- Environment variable handling
+- Asset bundling, chunking, and optimization
+- Bundle analysis and performance budgets
+- Common issues, dependency resolution, and platform-specific packaging
+
+## Project Structure
+The build system is centered around Vite and React Router, with separate configurations for:
+- Web client (React Router + Vite)
+- Electron renderer (Vite via React Router)
+- Electron main process (Vite library mode)
+- Electron preload script (Vite library mode)
+- Packaging via electron-builder
+- Development orchestration script for Electron hot reload
+
+```mermaid
+graph TB
+A["package.json<br/>Scripts"] --> B["vite.config.ts<br/>Web Client"]
+A --> C["vite-electron.config.ts<br/>Electron Renderer"]
+A --> D["electron/main/vite.config.ts<br/>Main Process"]
+A --> E["electron/preload/vite.config.ts<br/>Preload Script"]
+A --> F["electron-builder.yml<br/>Packaging"]
+A --> G["scripts/electron-dev.mjs<br/>Dev Orchestrator"]
+A --> H["scripts/analyze-bundle.js<br/>Bundle Analyzer"]
+H --> I[".performance-budgets.json<br/>Budgets"]
+```
+
+**Diagram sources**
+- [package.json:13-59](file://package.json#L13-L59)
+- [vite.config.ts:1-304](file://vite.config.ts#L1-L304)
+- [vite-electron.config.ts:1-71](file://vite-electron.config.ts#L1-L71)
+- [electron/main/vite.config.ts:1-49](file://electron/main/vite.config.ts#L1-L49)
+- [electron/preload/vite.config.ts:1-32](file://electron/preload/vite.config.ts#L1-L32)
+- [electron-builder.yml:1-62](file://electron-builder.yml#L1-L62)
+- [scripts/electron-dev.mjs:1-182](file://scripts/electron-dev.mjs#L1-L182)
+- [scripts/analyze-bundle.js:1-139](file://scripts/analyze-bundle.js#L1-L139)
+- [.performance-budgets.json:1-173](file://.performance-budgets.json#L1-L173)
+
+**Section sources**
+- [package.json:13-59](file://package.json#L13-L59)
+
+## Core Components
+- Web client build: Vite + React Router + UnoCSS + browser polyfills + runtime gateway middleware
+- Electron renderer build: Vite + React Router + UnoCSS + browser polyfills + environment constants
+- Electron main build: Vite library mode targeting ESM with Node/Electron externals
+- Electron preload build: Vite library mode targeting CJS with Node externals
+- Packaging: electron-builder with per-platform targets and update metadata
+- Dev workflow: orchestrates building Electron deps, starting dev server, launching Electron with hot reload
+- Bundle analysis: custom analyzer enforcing performance budgets
+
+Key responsibilities:
+- Environment variables exposure to client code
+- Dependency pre-bundling and chunking for cacheability
+- SSR externals for server-only modules
+- Platform-specific packaging options
+
+**Section sources**
+- [vite.config.ts:1-304](file://vite.config.ts#L1-L304)
+- [vite-electron.config.ts:1-71](file://vite-electron.config.ts#L1-L71)
+- [electron/main/vite.config.ts:1-49](file://electron/main/vite.config.ts#L1-L49)
+- [electron/preload/vite.config.ts:1-32](file://electron/preload/vite.config.ts#L1-L32)
+- [electron-builder.yml:1-62](file://electron-builder.yml#L1-L62)
+- [scripts/electron-dev.mjs:1-182](file://scripts/electron-dev.mjs#L1-L182)
+- [scripts/analyze-bundle.js:1-139](file://scripts/analyze-bundle.js#L1-L139)
+
+## Architecture Overview
+The build pipeline has three primary outputs:
+- Web client assets for hosting or preview
+- Electron renderer bundle consumed by the main process
+- Electron main and preload bundles packaged into distributables
+
+```mermaid
+graph TB
+subgraph "Build Inputs"
+SRC["app/*<br/>Source Code"]
+ENV[".env.local/.env<br/>Environment"]
+end
+subgraph "Client Build"
+VC["vite.config.ts"]
+RR["@react-router/dev/vite"]
+UC["UnoCSS"]
+BP["browser-polyfills"]
+end
+subgraph "Electron Renderer Build"
+ERC["vite-electron.config.ts"]
+EC["electron/main/vite.config.ts"]
+EP["electron/preload/vite.config.ts"]
+end
+subgraph "Outputs"
+WEB["build/client/*"]
+MAIN["build/electron/main/index.mjs"]
+PRELOAD["build/electron/preload/*.cjs"]
+PKG["dist/<platform>/..."]
+end
+ENV --> VC
+SRC --> VC
+VC --> RR
+VC --> UC
+VC --> BP
+VC --> WEB
+SRC --> ERC
+SRC --> EC
+SRC --> EP
+ERC --> WEB
+EC --> MAIN
+EP --> PRELOAD
+WEB --> PKG
+MAIN --> PKG
+PRELOAD --> PKG
+```
+
+**Diagram sources**
+- [vite.config.ts:1-304](file://vite.config.ts#L1-L304)
+- [vite-electron.config.ts:1-71](file://vite-electron.config.ts#L1-L71)
+- [electron/main/vite.config.ts:1-49](file://electron/main/vite.config.ts#L1-L49)
+- [electron/preload/vite.config.ts:1-32](file://electron/preload/vite.config.ts#L1-L32)
+- [electron-builder.yml:1-62](file://electron-builder.yml#L1-L62)
+
+## Detailed Component Analysis
+
+### Web Client Build (vite.config.ts)
+Responsibilities:
+- Loads environment variables from .env.local and .env
+- Defines process.env.NODE_ENV at build time
+- Sets alias ~ pointing to app directory
+- Configures dev server headers, watch ignores, warmup, and HMR overlay
+- Optimizes dependencies and defines manual chunks for vendor groups
+- Externals for SSR (pg, ws, node builtins)
+- Injects browser polyfills and integrates React Router and UnoCSS
+- Adds plugins for Chrome 129 workaround and Docker runtime gateway
+- Exposes envPrefixes for client-side access
+
+Optimization highlights:
+- Manual chunking for react, ai-sdk, UI libraries, editor, terminal
+- CSS code splitting enabled
+- Pre-bundling large sets of dependencies to avoid cold-start penalties
+- Manifest generation for React Router server build compatibility
+
+Environment exposure:
+- envPrefix includes VITE_ and several API base URLs
+
+**Section sources**
+- [vite.config.ts:14-238](file://vite.config.ts#L14-L238)
+- [vite.config.ts:254-304](file://vite.config.ts#L254-L304)
+
+### Electron Renderer Build (vite-electron.config.ts)
+Responsibilities:
+- Injects __COMMIT_HASH and __APP_VERSION into the renderer
+- Enables tsconfig paths
+- Targets esnext
+- Externals for pg, ws, node builtins
+- Browser polyfills and React Router + UnoCSS
+- Production CSS optimization
+- Replaces react-dom/server import for electron compatibility
+- Same envPrefix as web client
+
+Output:
+- Renderer bundle consumed by Electron main process
+
+**Section sources**
+- [vite-electron.config.ts:1-71](file://vite-electron.config.ts#L1-L71)
+
+### Electron Main Build (electron/main/vite.config.ts)
+Responsibilities:
+- Library mode entry for main process
+- Outputs ESM format under build/electron/main
+- Externalizes electron, electron-log, fs, util, node builtins, electron-store, @react-router/node, react-router, electron-updater
+- Disables minification and emptyOutDir for development-friendly rebuilds
+
+Output:
+- build/electron/main/index.mjs
+
+**Section sources**
+- [electron/main/vite.config.ts:1-49](file://electron/main/vite.config.ts#L1-L49)
+
+### Electron Preload Build (electron/preload/vite.config.ts)
+Responsibilities:
+- Library mode entry for preload script
+- Outputs CJS format under build/electron/preload
+- Externalizes electron
+- Targets Node platform
+- Disables minification and emptyOutDir
+
+Output:
+- build/electron/preload/[name].cjs
+
+**Section sources**
+- [electron/preload/vite.config.ts:1-32](file://electron/preload/vite.config.ts#L1-L32)
+
+### Development Server Integration and Hot Reload (scripts/electron-dev.mjs)
+Workflow:
+- Builds Electron dependencies (main and preload) first
+- Starts the React Router development server on port 5173
+- Waits for the dev server to be ready
+- Launches Electron with the built main process
+- Propagates NODE_ENV and ELECTRON_IS_DEV
+- Cleans up processes on exit signals
+
+Hot reload:
+- Changes to source trigger Vite HMR for the renderer
+- Main and preload are rebuilt before each dev session
+
+Debugging:
+- Use the inspect command to attach a debugger to the main process
+
+```mermaid
+sequenceDiagram
+participant Dev as "Developer"
+participant Orchestrator as "scripts/electron-dev.mjs"
+participant Deps as "pnpm electron : build : deps"
+participant DevServer as "pnpm dev (Vite)"
+participant Electron as "Electron Main"
+Dev->>Orchestrator : Run pnpm electron : dev
+Orchestrator->>Deps : Build main and preload
+Deps-->>Orchestrator : Success
+Orchestrator->>DevServer : Start dev server
+DevServer-->>Orchestrator : Ready on port 5173
+Orchestrator->>Electron : Launch main process
+Electron-->>DevServer : Load renderer over HTTP
+Note over Electron,DevServer : HMR updates renderer on changes
+```
+
+**Diagram sources**
+- [scripts/electron-dev.mjs:1-182](file://scripts/electron-dev.mjs#L1-L182)
+- [package.json:48-53](file://package.json#L48-L53)
+
+**Section sources**
+- [scripts/electron-dev.mjs:1-182](file://scripts/electron-dev.mjs#L1-L182)
+- [package.json:48-53](file://package.json#L48-L53)
+
+### Build Scripts in package.json
+Highlights:
+- Web build: react-router build
+- Web dev: pre-start hook then react-router dev
+- Electron dev: scripts/electron-dev.mjs orchestrating dep build, dev server, and Electron launch
+- Electron inspector: NODE_ENV=development electron --inspect=9229 build/electron/main/index.mjs
+- Electron builds:
+  - electron:build:deps runs main and preload concurrently
+  - electron:build:renderer uses vite-electron.config.ts
+  - Platform-specific dist commands use electron-builder
+  - Unpacked dist for inspection
+
+**Section sources**
+- [package.json:13-59](file://package.json#L13-L59)
+
+### Environment Variable Handling
+- Web client loads .env.local and .env quietly
+- envPrefix exposes specific variables to the client
+- Electron renderer injects commit hash and app version
+- SSR externals prevent bundling server-only modules
+
+Common patterns:
+- Use VITE_ prefixed variables in client code
+- API base URLs exposed via dedicated prefixes
+- Commit hash and version available as constants in renderer
+
+**Section sources**
+- [vite.config.ts:14-238](file://vite.config.ts#L14-L238)
+- [vite-electron.config.ts:17-39](file://vite-electron.config.ts#L17-L39)
+
+### Asset Bundling and Optimization
+- Target esnext for modern browsers
+- Manual chunking for vendor groups to improve caching
+- CSS code splitting enabled
+- Pre-bundling critical dependencies to reduce cold start
+- Production CSS optimization plugin applied only in build mode
+- Manifest generation for React Router server build compatibility
+
+**Section sources**
+- [vite.config.ts:47-83](file://vite.config.ts#L47-L83)
+- [vite.config.ts:87-188](file://vite.config.ts#L87-L188)
+- [vite.config.ts:189-230](file://vite.config.ts#L189-L230)
+
+### Bundle Analysis and Performance Budgets
+- Custom analyzer scans build output and gzips files
+- Compares against budgets defined in .performance-budgets.json
+- Reports total sizes and budget compliance
+- CI can fail if budgets are exceeded
+
+```mermaid
+flowchart TD
+Start(["Run analyze-bundle.js"]) --> ReadBuild["Read build/client files"]
+ReadBuild --> Gzip["Compute raw and gzipped sizes"]
+Gzip --> Sort["Sort by size"]
+Sort --> Match["Match bundles to budgets"]
+Match --> Report["Print report"]
+Report --> Check{"Within budget?"}
+Check --> |Yes| Pass["Exit success"]
+Check --> |No| Fail["Exit failure"]
+```
+
+**Diagram sources**
+- [scripts/analyze-bundle.js:1-139](file://scripts/analyze-bundle.js#L1-L139)
+- [.performance-budgets.json:100-125](file://.performance-budgets.json#L100-L125)
+
+**Section sources**
+- [scripts/analyze-bundle.js:1-139](file://scripts/analyze-bundle.js#L1-L139)
+- [.performance-budgets.json:1-173](file://.performance-budgets.json#L1-L173)
+
+### Packaging and Distribution (electron-builder.yml)
+- App ID and product name configured
+- Output directory set to dist
+- Files include build artifacts, package.json, node_modules, icons, and update metadata
+- Extra metadata points to main entry
+- ASAR unpack rules for client/server resources and update file
+- Per-platform targets:
+  - macOS: dmg, hardened runtime, entitlements
+  - Windows: nsis installer
+  - Linux: AppImage and deb
+- Publish provider generic with update URL
+- npmRebuild disabled to speed up packaging
+
+**Section sources**
+- [electron-builder.yml:1-62](file://electron-builder.yml#L1-L62)
+
+## Dependency Analysis
+Key relationships:
+- package.json scripts drive Vite and React Router builds
+- vite.config.ts configures web client build and dev server
+- vite-electron.config.ts configures Electron renderer build
+- electron/main/vite.config.ts and electron/preload/vite.config.ts configure Electron native builds
+- electron-builder.yml packages outputs into platform installers
+- scripts/electron-dev.mjs orchestrates dev workflow
+- scripts/analyze-bundle.js enforces performance budgets
+
+```mermaid
+graph LR
+P["package.json"] --> V["vite.config.ts"]
+P --> VE["vite-electron.config.ts"]
+P --> EM["electron/main/vite.config.ts"]
+P --> EP["electron/preload/vite.config.ts"]
+P --> EB["electron-builder.yml"]
+P --> ED["scripts/electron-dev.mjs"]
+P --> AB["scripts/analyze-bundle.js"]
+AB --> PB[".performance-budgets.json"]
+```
+
+**Diagram sources**
+- [package.json:13-59](file://package.json#L13-L59)
+- [vite.config.ts:1-304](file://vite.config.ts#L1-L304)
+- [vite-electron.config.ts:1-71](file://vite-electron.config.ts#L1-L71)
+- [electron/main/vite.config.ts:1-49](file://electron/main/vite.config.ts#L1-L49)
+- [electron/preload/vite.config.ts:1-32](file://electron/preload/vite.config.ts#L1-L32)
+- [electron-builder.yml:1-62](file://electron-builder.yml#L1-L62)
+- [scripts/electron-dev.mjs:1-182](file://scripts/electron-dev.mjs#L1-L182)
+- [scripts/analyze-bundle.js:1-139](file://scripts/analyze-bundle.js#L1-L139)
+- [.performance-budgets.json:1-173](file://.performance-budgets.json#L1-L173)
+
+**Section sources**
+- [package.json:13-59](file://package.json#L13-L59)
+
+## Performance Considerations
+- Use manual chunking to isolate heavy vendors (react, ai-sdk, UI libs, editor, terminal)
+- Enable CSS code splitting to reduce initial payload
+- Pre-bundle frequently used dependencies to avoid cold-start penalties
+- Apply production CSS optimization only in build mode
+- Monitor bundle sizes using the analyzer and enforce budgets
+- Keep SSR externals to avoid bundling server-only modules
+
+[No sources needed since this section provides general guidance]
+
+## Troubleshooting Guide
+Common issues and resolutions:
+- Chrome 129 local development issue: The dev server detects Chrome 129 and returns a message recommending Chrome Canary for local development. Builds and server runs remain unaffected.
+- Missing main process file during Electron dev: Ensure electron:build:deps ran successfully and build/electron/main/index.mjs exists before launching Electron.
+- Preload module errors: Ensure preload is built in CJS format; do not change to ESM.
+- React DOM server import in Electron: The renderer build replaces react-dom/server with react-dom/server.browser for Electron compatibility.
+- Dependency resolution failures: Review overrides and peerDependencyRules in package.json and ensure compatible versions.
+- Performance budget violations: Run the bundle analyzer and adjust chunking or imports to meet budgets.
+
+**Section sources**
+- [vite.config.ts:254-278](file://vite.config.ts#L254-L278)
+- [scripts/electron-dev.mjs:141-156](file://scripts/electron-dev.mjs#L141-L156)
+- [electron/preload/vite.config.ts:15-23](file://electron/preload/vite.config.ts#L15-L23)
+- [vite-electron.config.ts:45-59](file://vite-electron.config.ts#L45-L59)
+- [package.json:219-243](file://package.json#L219-L243)
+- [scripts/analyze-bundle.js:105-135](file://scripts/analyze-bundle.js#L105-L135)
+
+## Conclusion
+The build pipeline combines Vite, React Router, and Electron with clear separation between web client, Electron renderer, main, and preload builds. Environment variables are carefully exposed, dependencies are pre-bundled and chunked for performance, and packaging is configured per platform. The development workflow supports hot reload and debugging, while bundle analysis enforces performance budgets to keep the application fast and maintainable.
+
+[No sources needed since this section summarizes without analyzing specific files]
