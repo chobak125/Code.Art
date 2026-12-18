@@ -137,15 +137,16 @@ export function evaluateAutoHealAttempt(
 export function buildSilentAutoHealPrompt(diagnostic: string, attemptNumber: number, maxAttempts: number): string {
   return [
     `[CODEART SILENT AUTO-HEAL — ATTEMPT ${attemptNumber}/${maxAttempts}]`,
-    'Automated CodeArt quality & browser verification detected the following issues in the workspace:',
+    'Automated CodeArt quality & browser verification detected the following blocking issues in the workspace:',
     '',
     diagnostic.trim(),
     '',
-    'Fix ALL listed issues directly in the workspace files now:',
+    'Fix ONLY the listed blocking issues with the smallest possible edits:',
     '- Do NOT use `// @ts-nocheck` or `// @ts-ignore`.',
-    '- Wire every button, switch, tab, and theme toggle to real working state.',
-    '- Restore design adherence: colors live only in the token layer as H S% L% triples, screens consume semantic token classes, no static `style={{…}}` design values, and the existing `@/components/ui/*` primitives are reused instead of raw native controls.',
-    '- Eliminate all browser console/runtime exceptions and ensure `#root` renders cleanly.',
+    '- Wire only the controls listed as dead/unwired to real working state.',
+    '- If the token layer still carries scaffold values, write the locked palette into src/index.css `:root`/`.dark` as H S% L% triples and consume it through semantic token classes.',
+    '- Eliminate the listed browser console/runtime exceptions and ensure `#root` renders cleanly.',
+    '- Do NOT refactor or restyle files that are not referenced above; keep every change surgical so the turn stays fast.',
     '- Keep your response concise in Persian once fixed.',
   ].join('\n');
 }

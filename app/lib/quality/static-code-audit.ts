@@ -28,10 +28,12 @@ export interface StaticAuditResult {
  *
  * `direction` is the identity CodeArt locked for the project and injected into
  * every build prompt. Without enforcement the model is free to drift back to
- * raw hex values, one-off inline styles and re-implemented primitives — exactly
- * the failure mode that makes generated products look generic. When it is
- * present, violations are reported as errors so the silent auto-heal loop has
- * to fix them before the turn can complete.
+ * raw hex values, one-off inline styles and re-implemented primitives. Those
+ * component-level stylistic drifts are reported as **warnings** so the build
+ * still completes in a single pass (fast, Lovable-like) instead of triggering a
+ * full silent rewrite of every screen. Only a token layer that never received
+ * the locked palette (`identity-not-applied`) stays a blocking error, because it
+ * is a cheap single-file fix that otherwise leaves the generic scaffold look.
  */
 export interface DesignAdherenceContext {
   /** The locked project identity whose token layer must be obeyed. */
@@ -399,7 +401,7 @@ export function runStaticCodeAudit(
           seenLines.add(line);
           issues.push({
             code: 'off-token-color',
-            severity: 'error',
+            severity: 'warning',
             filePath,
             line,
             message: `${label} "${match[0].slice(0, 48)}" at ${filePath}:${line} bypasses the locked design tokens. The palette is defined once in src/index.css; ${tokenHint(filePath)}. The project identity is "${adherence.direction.palette.name}" — move the value into the token layer or drop it.`,
@@ -426,7 +428,7 @@ export function runStaticCodeAudit(
             seenLines.add(line);
             issues.push({
               code: 'inline-style-override',
-              severity: 'error',
+              severity: 'warning',
               filePath,
               line,
               message: `Inline style override ${literal[0].slice(0, 48)} at ${filePath}:${line} hard-codes a design decision outside the system. Use a Tailwind token utility (or the design tokens) so the locked identity keeps control.`,
@@ -463,7 +465,7 @@ export function runStaticCodeAudit(
           seenLines.add(line);
           issues.push({
             code: 'reimplemented-ui-primitive',
-            severity: 'error',
+            severity: 'warning',
             filePath,
             line,
             message: `Native <${tag}> at ${filePath}:${line} re-implements the design-system primitive <${primitive
@@ -487,13 +489,20 @@ export function runStaticCodeAudit(
 }
 
 export function formatStaticAuditForAutoHeal(result: StaticAuditResult): string {
-  if (result.issues.length === 0) {
+  /*
+   * Only blocking findings reach the repair turn. Component-level design
+   * adherence is advisory (warning) and is deliberately excluded so a heal
+   * round never rewrites every screen for stylistic purism.
+   */
+  const blocking = result.issues.filter((issue) => issue.severity === 'error');
+
+  if (blocking.length === 0) {
     return '';
   }
 
   const lines = [
     'CodeArt Static Quality Gate detected issues that must be fixed:',
-    ...result.issues.map(
+    ...blocking.map(
       (issue, idx) =>
         `${idx + 1}. [${issue.severity.toUpperCase()} / ${issue.code}] ${issue.filePath}${issue.line ? `:${issue.line}` : ''} — ${issue.message}`,
     ),
@@ -506,17 +515,14 @@ export function formatStaticAuditForAutoHeal(result: StaticAuditResult): string 
     'monolithic-app',
   ];
 
-  const hasDesignIssue = result.issues.some((issue) => !structuralCodes.includes(issue.code));
+  const hasDesignIssue = blocking.some((issue) => !structuralCodes.includes(issue.code));
 
   if (hasDesignIssue) {
     lines.push(
       '',
       'Design adherence rules (mandatory):',
-      '- Define every color once in the token layer (src/index.css `:root` / `.dark`), then consume it through semantic Tailwind classes or var(--…).',
-      '- Never write hex/rgb/hsl literals or named CSS colors inside components, charts or screens.',
-      '- Never style design properties with a static `style={{…}}` literal; use token utilities.',
-      '- Always import the existing primitives from `@/components/ui/*` instead of raw native controls.',
-      '- If a literal is truly unavoidable (e.g. a chart series read from JS), put it in the token layer file and reference it; do not scatter it.',
+      '- Define the locked palette once in the token layer (src/index.css `:root` / `.dark`) as H S% L% triples, then consume it through semantic Tailwind classes or var(--…).',
+      '- Restrict edits to the files referenced above; do not refactor or restyle untouched screens.',
     );
   }
 

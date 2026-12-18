@@ -947,6 +947,14 @@
 - Rollback: بازگرداندن فایل‌های فهرست‌شدهٔ این فاز، حذف ماژول‌ها/تست‌های new (`plan-research*`، `plan-model.ts`، `plan-sections.ts`، `api.plan.section.ts`، `domain-blueprints.ts`، `model-catalog.*`، `tests/unit/phase15-*`) و برگرداندن `domain-app-templates.ts` از commit قبل. ریسک rollback: با برگشت، کرش `providerModels is not iterable` و دکمهٔ مردهٔ «نمایش پلن» نیز برمی‌گردند، پس اگر کل فاز revert می‌شود باید `BaseChat.tsx`/`model-catalog.ts` جدا نگه داشته شوند. هیچ migration، داده یا secretی در این فاز ایجاد نشده و rollback هیچ مسیر ناامنی، Supabase external یا seed ساختگی تازه‌ای را فعال نمی‌کند.
 - Next phase: فاز بعدی — اجرای live corpus فاز ۱۴ با provider fixture و ثبت quality claim؛ همراه دو observation محیطی باز این فاز (update-depth و ۴۰۱های pre-auth) به‌عنوان آیتم مستقل triage.
 
+### Phase 15 — follow-up (اصلاح سیاست گیت adherence برای سرعت build)
+- Status: DONE
+- دلیل: در اجرای زندهٔ یک build واقعی، گیت adherence هر سه کد سطح‌کامپوننت را `severity: 'error'` می‌داد؛ برای یک اپ فرم‌محور ده‌ها `reimplemented-ui-primitive`/`off-token-color` تولید و یک دور auto-healِ بازنویسیِ انبوه را فعال می‌کرد که با ۴۲۹ها ترکیب شده و build را تا ~۱ ساعت کشاند (۶/۵M توکن، بیشتر input). رفتار مورد انتظار کاربر «مثل Lovable سریع و یک‌pass» بود.
+- تغییر سیاست: `off-token-color`، `inline-style-override` و `reimplemented-ui-primitive` از error به **warning** (advisory) تبدیل شدند تا گیت را fail نکنند و حلقهٔ heal را فعال نکنند. فقط `identity-not-applied` (لایهٔ توکن هنوز scaffold است — اصلاح تک‌فایلیِ ارزان و باارزش) blocking ماند. `formatStaticAuditForAutoHeal` حالا فقط یافته‌های `error` را به ترمیم می‌فرستد؛ `buildSilentAutoHealPrompt` و متن design-direction طوری بازنویسی شدند که **edit جراحی‌شده و محدود به فایل‌های فهرست‌شده** خواسته شود و refactor سراسری نکند.
+- Files changed: `app/lib/quality/static-code-audit.ts`، `app/lib/orchestrator/auto-heal-controller.ts`، `app/lib/orchestrator/design-direction.ts`، `tests/unit/phase15-design-adherence.spec.ts` (بازنویسی انتظارها به سیاست advisory/blocking)، این سند.
+- Evidence: `pnpm exec tsc --noEmit` exit 0؛ `pnpm exec eslint app` exit 0؛ `pnpm exec vitest --run tests/unit/phase15-design-adherence.spec.ts app/lib/orchestrator/auto-heal-controller.spec.ts tests/unit/phase13-verification-evidence.spec.ts` → ۵۱ تست پاس.
+- Rollback: بازگرداندن چهار severity به error و متن‌های قبلی؛ هیچ migration/secret/داده‌ای تغییر نکرده.
+
 ## 8. Definition of Done نهایی
 
 این برنامه فقط وقتی بسته می‌شود که:

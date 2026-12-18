@@ -18,8 +18,9 @@ import { runUnifiedPostBuildAudit } from '~/lib/orchestrator/unified-build-pipel
  * generic, and the locked identity in the prompt had no enforcement behind it.
  *
  * These tests pin the four new codes, the exemptions that keep the gate from
- * becoming noise, and the wiring that turns a design finding into an auto-heal
- * instruction.
+ * becoming noise, and the policy that only the un-applied palette is blocking:
+ * component-level style drift is advisory (warning) so a build completes in a
+ * single fast pass instead of triggering a full silent rewrite of every screen.
  */
 
 const DESIGN_CODES: StaticAuditCode[] = [
@@ -56,12 +57,14 @@ describe('off-token-color', () => {
     const issue = result.issues.find((item) => item.code === 'off-token-color');
 
     expect(issue).toBeDefined();
-    expect(issue?.severity).toBe('error');
+    expect(issue?.severity).toBe('warning');
     expect(issue?.filePath).toBe('src/App.tsx');
     expect(issue?.line).toBe(2);
     expect(issue?.message).toContain('hard-coded hex color literal');
     expect(issue?.message).toContain(direction.palette.name);
-    expect(result.passed).toBe(false);
+
+    /* Component-level drift is advisory so the build still passes in one pass. */
+    expect(result.passed).toBe(true);
   });
 
   it('flags Tailwind arbitrary color values in a class list', () => {
@@ -343,7 +346,7 @@ describe('identity-not-applied', () => {
 });
 
 describe('adherence findings reach the auto-heal loop', () => {
-  it('teaches the repair turn the design rules it broke', () => {
+  it('routes only the blocking palette error to the repair turn', () => {
     const violating = audit({
       'src/index.css': scaffoldCss,
       'src/App.tsx': `export const App = () => <button className="bg-[#0f172a]" onClick={() => {}}>ثبت</button>;`,
@@ -352,8 +355,10 @@ describe('adherence findings reach the auto-heal loop', () => {
     const formatted = formatStaticAuditForAutoHeal(violating);
 
     expect(formatted).toContain('Design adherence rules (mandatory):');
-    expect(formatted).toContain('[ERROR / off-token-color] src/App.tsx:1');
     expect(formatted).toContain('[ERROR / identity-not-applied] src/index.css');
+
+    /* The advisory component drift must never enter the heal prompt. */
+    expect(formatted).not.toContain('off-token-color');
   });
 
   it('keeps the structural prompt unchanged for a purely structural finding', () => {
@@ -365,7 +370,7 @@ describe('adherence findings reach the auto-heal loop', () => {
     expect(formatStaticAuditForAutoHeal(result)).not.toContain('Design adherence rules');
   });
 
-  it('turns a design violation in changed files into a failing post-build audit', async () => {
+  it('treats component-level style drift as advisory but an untouched palette as blocking', async () => {
     const files = {
       'index.html': '<!doctype html><html><body><div id="root"></div></body></html>',
       'src/App.tsx': `export const App = () => <div style={{ gap: '1rem' }} />;`,
@@ -378,24 +383,36 @@ describe('adherence findings reach the auto-heal loop', () => {
     });
     const legacy = await runUnifiedPostBuildAudit({ files });
 
-    expect(enforced.staticPassed).toBe(false);
-    expect(enforced.diagnosticPrompt).toContain('inline-style-override');
-    expect(enforced.diagnosticPrompt).toContain('Design adherence rules (mandatory):');
+    expect(enforced.staticPassed).toBe(true);
+    expect(enforced.diagnosticPrompt).not.toContain('inline-style-override');
     expect(legacy.staticPassed).toBe(true);
-    expect(legacy.diagnosticPrompt).not.toContain('inline-style-override');
   });
 
-  it('every adherence code is an error so the silent heal loop has to clear it', () => {
-    const result = audit({
+  it('reserves blocking for the un-applied palette while component drift stays advisory', () => {
+    const withStockPalette = audit({
       'src/index.css': ':root {\n  --primary: 221.2 83.2% 53.3%;\n}',
       'src/components/ui/button.tsx': `export const Button = () => <button />;`,
       'src/App.tsx': `export const App = () => <button style={{ marginTop: 8 }} onClick={() => {}} className="bg-[#0f172a]" />;`,
     });
 
-    const design = result.issues.filter((issue) => DESIGN_CODES.includes(issue.code));
+    const design = withStockPalette.issues.filter((issue) => DESIGN_CODES.includes(issue.code));
+    const componentDrift = design.filter((issue) => issue.code !== 'identity-not-applied');
+    const identity = design.filter((issue) => issue.code === 'identity-not-applied');
 
-    expect(design.length).toBeGreaterThan(0);
-    expect(design.every((issue) => issue.severity === 'error')).toBe(true);
-    expect(result.passed).toBe(false);
+    expect(componentDrift.length).toBeGreaterThan(0);
+    expect(componentDrift.every((issue) => issue.severity === 'warning')).toBe(true);
+    expect(identity.every((issue) => issue.severity === 'error')).toBe(true);
+
+    /* The blocking identity error still fails the gate. */
+    expect(withStockPalette.passed).toBe(false);
+
+    /* The same component drift over a committed palette is advisory and passes. */
+    const driftOnly = audit({
+      'src/index.css': ':root {\n  --primary: 262 60% 52%;\n  --background: 220 20% 98%;\n}',
+      'src/components/ui/button.tsx': `export const Button = () => <button />;`,
+      'src/App.tsx': `export const App = () => <button style={{ marginTop: 8 }} onClick={() => {}} className="bg-[#0f172a]" />;`,
+    });
+
+    expect(driftOnly.passed).toBe(true);
   });
 });

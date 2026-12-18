@@ -568,7 +568,7 @@ export function renderDesignDirectionBlock(direction: DesignDirection): string {
     `Typography: [${direction.typography.id}] ${direction.typography.directive}`,
     `Palette (${direction.palette.name} — ${direction.palette.mood}): background ${c.background}, surface ${c.surface}, primary ${c.primary}, accent ${c.accent}, text ${c.text}, muted ${c.muted}.`,
     `Token layer: in the global stylesheet's :root (and .dark) replace the scaffold values with exactly these, using the H S% L% triple form because the seeded tailwind.config wraps every color in hsl(var(--…)) — writing a hex into a variable breaks the entire theme:\n    ${tokenLines.join('\n    ')}`,
-    'Then consume the tokens everywhere through the semantic Tailwind classes (bg-background, text-foreground, border-border, bg-primary…). Hard-coded colors outside the token layer are forbidden: CodeArt runs an automated design-adherence gate after this turn and rewrites the code when it fails.',
+    'Then consume the tokens everywhere through the semantic Tailwind classes (bg-background, text-foreground, border-border, bg-primary…). Hard-coded colors outside the token layer are discouraged: CodeArt runs an automated design-adherence gate after this turn that flags deviations, and an untouched scaffold palette is corrected automatically.',
     `Shape & depth: corners ${direction.shape.cornerRadius}; ${direction.shape.elevation}.`,
     `Background treatment: [${direction.background.id}] ${direction.background.directive}`,
     `Motion: [${direction.motion.id}] ${direction.motion.directive}`,
