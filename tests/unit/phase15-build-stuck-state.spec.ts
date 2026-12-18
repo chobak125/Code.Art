@@ -49,4 +49,19 @@ describe('Phase 15 build stuck-state contracts', () => {
       expect(loopIndex).toBeGreaterThan(feedbackIndex);
     });
   });
+
+  describe('Chat.client.tsx auto-heal infrastructure guard', () => {
+    it('does not dispatch auto-heal when only the browser audit is unavailable', () => {
+      const source = read('app/components/chat/Chat.client.tsx');
+
+      expect(source).toContain("if (audit.staticPassed && audit.browserState === 'unavailable') {");
+
+      // The guard must sit before the heal dispatch decision (call site, not import).
+      const guardIndex = source.indexOf("if (audit.staticPassed && audit.browserState === 'unavailable') {");
+      const healIndex = source.indexOf('evaluateAutoHealAttempt(autoHealStateRef.current');
+
+      expect(guardIndex).toBeGreaterThan(-1);
+      expect(healIndex).toBeGreaterThan(guardIndex);
+    });
+  });
 });

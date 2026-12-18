@@ -459,6 +459,36 @@ export const ChatImpl = memo(
         }
 
         /*
+         * A stopped preview runtime is an infrastructure failure, not a code
+         * defect: the model cannot heal a container that is not running, so
+         * dispatching an auto-heal turn here only burns quota and freezes the
+         * UI on a fake "fixing" state (observed live: repeated diagnostic turns
+         * with zero file changes while "کانتینر متوقف"). When the static audit
+         * passed and the only blocking finding is the unavailable browser
+         * audit, surface an honest runtime message instead of healing.
+         */
+        if (audit.staticPassed && audit.browserState === 'unavailable') {
+          setBuildStage({
+            phase: 'ready',
+            labelFa:
+              'کیفیت کد تأیید شد اما پیش‌نمایش مرورگر در دسترس نیست — موتور اجرای ایزوله متوقف است؛ کانتینر را روشن کنید تا ممیزی مرورگر اجرا شود.',
+          });
+          toast.warning(
+            'ممیزی مرورگر اجرا نشد چون موتور اجرای ایزوله (کانتینر) متوقف است؛ کیفیت کد به‌صورت static تأیید شد.',
+          );
+          upsertActivityEntry({
+            id: `runtime-unavailable-${audit.verificationToken}`,
+            kind: 'narration',
+            status: 'complete',
+            title: 'پیش‌نمایش مرورگر در دسترس نیست: موتور اجرای ایزوله متوقف است.',
+            detail: audit.summaryFa,
+          });
+          setTimeout(() => clearBuildStage(), 6000);
+
+          return;
+        }
+
+        /*
          * Phase 13 — each heal attempt must consume the fresh verification
          * token produced by this audit run; a stale token fails closed inside
          * the auto-heal controller.
