@@ -1,0 +1,1 @@
+MkDocs Material site hosting bolt.diy user guides, the authoritative append-only CodeArt canonical API execution plan with phased evidence, frozen remediation corpus, and engineering plans.

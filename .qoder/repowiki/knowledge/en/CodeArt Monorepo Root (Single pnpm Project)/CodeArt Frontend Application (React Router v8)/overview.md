@@ -1,1 +1,1 @@
-React Router v8 application providing the chat, workbench, settings tabs, deployment UIs, server-side API routes, and plan-research orchestration that power CodeArt's AI-assisted coding environment.
+React Router v8 frontend for CodeArt's AI-assisted coding environment, providing chat, workbench, settings tabs, deployment UIs, server-side API routes, and plan-research orchestration.

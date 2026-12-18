@@ -11,6 +11,9 @@
 - [scripts/analyze-bundle.js](file://scripts/analyze-bundle.js)
 - [electron-builder.yml](file://electron-builder.yml)
 - [.performance-budgets.json](file://.performance-budgets.json)
+- [app/components/chat/Chat.client.tsx](file://app/components/chat/Chat.client.tsx)
+- [app/lib/desktop/codex-client.ts](file://app/lib/desktop/codex-client.ts)
+- [tests/unit/phase15-build-stuck-state.spec.ts](file://tests/unit/phase15-build-stuck-state.spec.ts)
 </cite>
 
 ## Table of Contents
@@ -19,10 +22,11 @@
 3. [Core Components](#core-components)
 4. [Architecture Overview](#architecture-overview)
 5. [Detailed Component Analysis](#detailed-component-analysis)
-6. [Dependency Analysis](#dependency-analysis)
-7. [Performance Considerations](#performance-considerations)
-8. [Troubleshooting Guide](#troubleshooting-guide)
-9. [Conclusion](#conclusion)
+6. [Build Resilience and Error Handling](#build-resilience-and-error-handling)
+7. [Dependency Analysis](#dependency-analysis)
+8. [Performance Considerations](#performance-considerations)
+9. [Troubleshooting Guide](#troubleshooting-guide)
+10. [Conclusion](#conclusion)
 
 ## Introduction
 This document explains the build pipeline configuration for a Vite-based application with Electron integration. It covers:
@@ -32,6 +36,7 @@ This document explains the build pipeline configuration for a Vite-based applica
 - Environment variable handling
 - Asset bundling, chunking, and optimization
 - Bundle analysis and performance budgets
+- Build resilience with defensive error handling and stuck state prevention
 - Common issues, dependency resolution, and platform-specific packaging
 
 ## Project Structure
@@ -77,12 +82,14 @@ H --> I[".performance-budgets.json<br/>Budgets"]
 - Packaging: electron-builder with per-platform targets and update metadata
 - Dev workflow: orchestrates building Electron deps, starting dev server, launching Electron with hot reload
 - Bundle analysis: custom analyzer enforcing performance budgets
+- Build resilience: defensive error handling with explicit cancellation detection and proper cleanup
 
 Key responsibilities:
 - Environment variables exposure to client code
 - Dependency pre-bundling and chunking for cacheability
 - SSR externals for server-only modules
 - Platform-specific packaging options
+- Build state management with automatic cleanup on errors and cancellations
 
 **Section sources**
 - [vite.config.ts:1-304](file://vite.config.ts#L1-L304)
@@ -343,6 +350,87 @@ Check --> |No| Fail["Exit failure"]
 **Section sources**
 - [electron-builder.yml:1-62](file://electron-builder.yml#L1-L62)
 
+## Build Resilience and Error Handling
+
+The build pipeline now includes comprehensive defensive error handling to prevent UI freezing during build operations. This enhancement addresses two critical client bugs that left the interface frozen on "building..." status after cancelled or failed build turns.
+
+### Cancel Detection and State Cleanup
+
+The implementation adds explicit cancellation detection using `wasCancelled` variables to identify user-initiated build cancellations (exitCode 130). When a build is cancelled, the system:
+
+1. **Skips post-build quality gates**: Prevents cancelled builds from entering auto-heal loops
+2. **Clears build banners**: Ensures the "building" banner is removed immediately
+3. **Maintains UI responsiveness**: Keeps the stop button functional without leaving stale states
+
+Both web-codex and desktop-codex execution paths implement identical cancellation logic:
+
+```mermaid
+flowchart TD
+A[Build Execution] --> B{Exit Code = 130?}
+B --> |Yes| C[wasCancelled = true]
+B --> |No| D[wasCancelled = false]
+C --> E[Skip Quality Gate]
+D --> F[Run Post-Build Audit]
+E --> G[clearBuildStage()]
+F --> H[Handle Results]
+G --> I[UI Responsive]
+H --> I
+```
+
+**Diagram sources**
+- [app/components/chat/Chat.client.tsx:2073-2090](file://app/components/chat/Chat.client.tsx#L2073-L2090)
+- [app/components/chat/Chat.client.tsx:2322-2339](file://app/components/chat/Chat.client.tsx#L2322-L2339)
+
+### Stream Recovery Enhancement
+
+For stream disconnections during build operations, the system now provides user feedback before entering recovery polling loops. The codex-client.ts implementation emits a progress event with label 'stream-recovery' before the bounded polling loop starts, informing users that stream recovery is in progress.
+
+Key improvements:
+- **User feedback**: Clear messaging about stream recovery status
+- **Bounded polling**: Maximum 1200 attempts with 500ms intervals (10 minutes max)
+- **Signal support**: Respects abort signals for clean cancellation
+- **Graceful fallback**: Syncs workspace files even when stream recovery fails
+
+### Test Coverage for Build Stuck State Prevention
+
+Comprehensive contract tests ensure the build resilience features remain functional:
+
+1. **Cancellation detection verification**: Tests confirm `wasCancelled` logic prevents quality gate execution
+2. **Banner cleanup validation**: Ensures `clearBuildStage()` is called on all error paths
+3. **Stream recovery ordering**: Verifies progress events fire before polling loops begin
+
+```mermaid
+sequenceDiagram
+participant User as "User"
+participant Chat as "Chat.client.tsx"
+participant Codex as "codex-client.ts"
+Note over User,Codex : Build Operation Lifecycle
+User->>Chat : Trigger Build
+Chat->>Chat : Set build stage banner
+Chat->>Codex : Execute build
+alt Build cancelled (exitCode 130)
+Codex-->>Chat : Result with exitCode 130
+Chat->>Chat : wasCancelled = true
+Chat->>Chat : Skip quality gate
+Chat->>Chat : clearBuildStage()
+else Build successful
+Codex-->>Chat : Normal result
+Chat->>Chat : Run quality gate
+end
+Note over Chat : UI remains responsive throughout
+```
+
+**Diagram sources**
+- [app/components/chat/Chat.client.tsx:2073-2090](file://app/components/chat/Chat.client.tsx#L2073-L2090)
+- [app/lib/desktop/codex-client.ts:1076-1121](file://app/lib/desktop/codex-client.ts#L1076-L1121)
+- [tests/unit/phase15-build-stuck-state.spec.ts:15-52](file://tests/unit/phase15-build-stuck-state.spec.ts#L15-L52)
+
+**Section sources**
+- [app/components/chat/Chat.client.tsx:2073-2090](file://app/components/chat/Chat.client.tsx#L2073-L2090)
+- [app/components/chat/Chat.client.tsx:2322-2339](file://app/components/chat/Chat.client.tsx#L2322-L2339)
+- [app/lib/desktop/codex-client.ts:1076-1121](file://app/lib/desktop/codex-client.ts#L1076-L1121)
+- [tests/unit/phase15-build-stuck-state.spec.ts:1-53](file://tests/unit/phase15-build-stuck-state.spec.ts#L1-L53)
+
 ## Dependency Analysis
 Key relationships:
 - package.json scripts drive Vite and React Router builds
@@ -352,6 +440,8 @@ Key relationships:
 - electron-builder.yml packages outputs into platform installers
 - scripts/electron-dev.mjs orchestrates dev workflow
 - scripts/analyze-bundle.js enforces performance budgets
+- Chat.client.tsx implements build resilience with cancellation detection
+- codex-client.ts provides stream recovery with user feedback
 
 ```mermaid
 graph LR
@@ -363,6 +453,11 @@ P --> EB["electron-builder.yml"]
 P --> ED["scripts/electron-dev.mjs"]
 P --> AB["scripts/analyze-bundle.js"]
 AB --> PB[".performance-budgets.json"]
+CC["Chat.client.tsx"] --> CR["Build Resilience"]
+CR --> CB["clearBuildStage()"]
+CR --> WC["wasCancelled detection"]
+CD["codex-client.ts"] --> SR["Stream Recovery"]
+SR --> SF["Stream Feedback"]
 ```
 
 **Diagram sources**
@@ -375,6 +470,8 @@ AB --> PB[".performance-budgets.json"]
 - [scripts/electron-dev.mjs:1-182](file://scripts/electron-dev.mjs#L1-L182)
 - [scripts/analyze-bundle.js:1-139](file://scripts/analyze-bundle.js#L1-L139)
 - [.performance-budgets.json:1-173](file://.performance-budgets.json#L1-L173)
+- [app/components/chat/Chat.client.tsx:2073-2090](file://app/components/chat/Chat.client.tsx#L2073-L2090)
+- [app/lib/desktop/codex-client.ts:1076-1121](file://app/lib/desktop/codex-client.ts#L1076-L1121)
 
 **Section sources**
 - [package.json:13-59](file://package.json#L13-L59)
@@ -386,8 +483,7 @@ AB --> PB[".performance-budgets.json"]
 - Apply production CSS optimization only in build mode
 - Monitor bundle sizes using the analyzer and enforce budgets
 - Keep SSR externals to avoid bundling server-only modules
-
-[No sources needed since this section provides general guidance]
+- Implement build resilience to prevent UI freezes during long-running operations
 
 ## Troubleshooting Guide
 Common issues and resolutions:
@@ -397,6 +493,7 @@ Common issues and resolutions:
 - React DOM server import in Electron: The renderer build replaces react-dom/server with react-dom/server.browser for Electron compatibility.
 - Dependency resolution failures: Review overrides and peerDependencyRules in package.json and ensure compatible versions.
 - Performance budget violations: Run the bundle analyzer and adjust chunking or imports to meet budgets.
+- Build stuck state prevention: If the UI appears frozen during builds, check that `clearBuildStage()` is being called in error paths and that `wasCancelled` detection is working properly for exitCode 130 scenarios.
 
 **Section sources**
 - [vite.config.ts:254-278](file://vite.config.ts#L254-L278)
@@ -405,8 +502,10 @@ Common issues and resolutions:
 - [vite-electron.config.ts:45-59](file://vite-electron.config.ts#L45-L59)
 - [package.json:219-243](file://package.json#L219-L243)
 - [scripts/analyze-bundle.js:105-135](file://scripts/analyze-bundle.js#L105-L135)
+- [app/components/chat/Chat.client.tsx:2073-2090](file://app/components/chat/Chat.client.tsx#L2073-L2090)
+- [app/lib/desktop/codex-client.ts:1076-1121](file://app/lib/desktop/codex-client.ts#L1076-L1121)
 
 ## Conclusion
 The build pipeline combines Vite, React Router, and Electron with clear separation between web client, Electron renderer, main, and preload builds. Environment variables are carefully exposed, dependencies are pre-bundled and chunked for performance, and packaging is configured per platform. The development workflow supports hot reload and debugging, while bundle analysis enforces performance budgets to keep the application fast and maintainable.
 
-[No sources needed since this section summarizes without analyzing specific files]
+Recent enhancements have significantly improved build resilience through defensive error handling, explicit cancellation detection, and comprehensive test coverage. These improvements prevent UI freezing during build operations and provide better user feedback during stream recovery scenarios, ensuring a more robust and user-friendly development experience.

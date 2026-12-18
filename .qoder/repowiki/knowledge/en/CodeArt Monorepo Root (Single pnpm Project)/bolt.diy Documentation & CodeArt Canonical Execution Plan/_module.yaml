@@ -1,6 +1,6 @@
 schema_version: 1
 module_path: docs
-title: CodeArt Documentation & Canonical Execution Plan Site
+title: bolt.diy Documentation & CodeArt Canonical Execution Plan
 scope:
     - docs/
 source_files: []
