@@ -1,1 +1,0 @@
-Single pnpm project that wires the React Router web app, Electron desktop shell, Cloudflare Worker server, shared contracts, tests, docs site, and deployment tooling into one build pipeline.

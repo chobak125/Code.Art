@@ -6,6 +6,7 @@
 - [api.codex.runs.$runId.ts](file://app/routes/api.codex.runs.$runId.ts)
 - [api.codex.ts](file://app/routes/api.codex.ts)
 - [server-codex.ts](file://app/lib/.server/codex/server-codex.ts)
+- [plan-model.ts](file://app/lib/.server/llm/plan-model.ts)
 - [run-journal.ts](file://app/lib/.server/orchestration/run-journal.ts)
 - [execution-product-contract.ts](file://shared/execution-product-contract.ts)
 - [canonical-request.ts](file://shared/canonical-request.ts)
@@ -28,9 +29,9 @@ This document provides detailed API documentation for the Codex integration endp
 - POST /api/codex/chat: initiating or resuming a streaming coding session, including workspace seeding, model routing, rules and skills compilation, design direction injection, and NDJSON event streaming.
 - GET /api/codex/runs/:runId: retrieving an execution run snapshot with incremental replay support.
 - DELETE /api/codex/runs/:runId: cancelling an active run.
-- Run lifecycle management, code generation workflows, build process integration, deployment coordination, execution contexts, workspace management, result handling, and canonical prompt serialization.
+- Run lifecycle management, code generation workflows, build process integration, deployment coordination, execution contexts, workspace management, result handling, canonical prompt serialization, and planning pipeline timeout behavior.
 
-The endpoints are implemented as React Router server routes backed by server-side orchestration utilities, a persistent execution journal, and shared canonical request serialization used by both web and desktop Codex transports.
+The endpoints are implemented as React Router server routes backed by server-side orchestration utilities, a persistent execution journal, shared canonical request serialization used by both web and desktop Codex transports, and a planning pipeline that applies floor timeouts to Codex CLI subprocesses.
 
 ## Project Structure
 The Codex integration is organized around three route files and supporting server libraries:
@@ -41,6 +42,8 @@ The Codex integration is organized around three route files and supporting serve
 - Server orchestration and persistence:
   - app/lib/.server/codex/server-codex.ts
   - app/lib/.server/orchestration/run-journal.ts
+- Planning and model routing:
+  - app/lib/.server/llm/plan-model.ts
 - Shared execution contract and canonical request serialization:
   - shared/execution-product-contract.ts
   - shared/canonical-request.ts
@@ -57,6 +60,7 @@ ChatRoute --> Journal["ExecutionRunJournal<br/>run-journal.ts"]
 ChatRoute --> Contract["Execution Product Contract<br/>execution-product-contract.ts"]
 ChatRoute --> CanonicalRequest["serializeCanonicalRequest<br/>canonical-request.ts"]
 ChatRoute --> Protocol["buildCodexOrchestratedPrompt<br/>codex-protocol.ts"]
+Planning["Plan Model Pipeline<br/>plan-model.ts"] --> ServerCodex
 RunsGet --> Journal
 RunsDelete --> ServerCodex
 ServerCodex --> Workspace["Workspace Paths & Docker Touch<br/>workspace-paths + docker orchestrator"]
@@ -68,6 +72,7 @@ Protocol --> CanonicalRequest
 - [api.codex.chat.ts:84-268](file://app/routes/api.codex.chat.ts#L84-L268)
 - [api.codex.runs.$runId.ts:7-53](file://app/routes/api.codex.runs.$runId.ts#L7-L53)
 - [server-codex.ts:652-724](file://app/lib/.server/codex/server-codex.ts#L652-L724)
+- [plan-model.ts:117-202](file://app/lib/.server/llm/plan-model.ts#L117-L202)
 - [run-journal.ts:101-195](file://app/lib/.server/orchestration/run-journal.ts#L101-L195)
 - [execution-product-contract.ts:106-138](file://shared/execution-product-contract.ts#L106-L138)
 - [canonical-request.ts:145-188](file://shared/canonical-request.ts#L145-L188)
@@ -78,6 +83,7 @@ Protocol --> CanonicalRequest
 - [api.codex.runs.$runId.ts:1-54](file://app/routes/api.codex.runs.$runId.ts#L1-L54)
 - [api.codex.ts:1-81](file://app/routes/api.codex.ts#L1-L81)
 - [server-codex.ts:1-800](file://app/lib/.server/codex/server-codex.ts#L1-L800)
+- [plan-model.ts:1-394](file://app/lib/.server/llm/plan-model.ts#L1-L394)
 - [run-journal.ts:1-211](file://app/lib/.server/orchestration/run-journal.ts#L1-L211)
 - [execution-product-contract.ts:1-457](file://shared/execution-product-contract.ts#L1-L457)
 - [canonical-request.ts:1-189](file://shared/canonical-request.ts#L1-L189)
@@ -96,12 +102,18 @@ Protocol --> CanonicalRequest
   - Loads owner context, validates runId, supports after query parameter for incremental replay, and returns a JSON snapshot of the run and its events.
 - DELETE /api/codex/runs/:runId
   - Cancels an active server-side Codex run if possible.
+- Planning pipeline timeout floors
+  - Light suggestions use a minimum 60-second wall-clock budget.
+  - Full planning operations use a minimum 300-second wall-clock budget.
+  - Explicit per-call timeouts always win when larger than the floor.
+  - Context-specific Persian error messages distinguish light task failures from planning operation failures.
 
 Key responsibilities:
 - Request validation and normalization
 - Design direction block acceptance and propagation
 - Workspace initialization and file seeding
 - Model routing and capability selection
+- Planning pipeline timeout enforcement
 - Execution journaling and event replay
 - Streaming NDJSON responses for real-time progress
 
@@ -110,12 +122,14 @@ Key responsibilities:
 - [api.codex.chat.ts:84-268](file://app/routes/api.codex.chat.ts#L84-L268)
 - [api.codex.runs.$runId.ts:7-53](file://app/routes/api.codex.runs.$runId.ts#L7-L53)
 - [server-codex.ts:652-724](file://app/lib/.server/codex/server-codex.ts#L652-L724)
+- [plan-model.ts:117-202](file://app/lib/.server/llm/plan-model.ts#L117-L202)
 - [run-journal.ts:101-195](file://app/lib/.server/orchestration/run-journal.ts#L101-L195)
 
 ## Architecture Overview
 The Codex integration follows a layered architecture:
 - Route layer: React Router server routes handle HTTP requests, validate inputs, resolve ownership, and return responses.
 - Orchestration layer: `server-codex.ts` coordinates spawning the Codex CLI, managing workspaces, saving images, building prompts, and streaming events.
+- Planning layer: `plan-model.ts` selects models, enforces floor timeouts for Codex CLI subprocesses, and surfaces context-aware Persian error messages for light tasks versus planning operations.
 - Persistence layer: `run-journal.ts` persists execution snapshots and events to disk with atomic writes and in-memory caching.
 - Contract layer: `execution-product-contract.ts` defines the canonical event vocabulary, run descriptors, and replay utilities.
 - Canonical prompt layer: `canonical-request.ts` serializes mode directives, architect mandate, design direction, rules and skills, conversation history, and current user request into a single prompt text consumed by both API and desktop Codex transports.
@@ -128,6 +142,7 @@ participant R as "POST /api/codex/chat"
 participant P as "buildCodexOrchestratedPrompt"
 participant S as "serializeCanonicalRequest"
 participant SC as "server-codex.createWebCodexStream"
+participant PM as "plan-model.openCodexChannel"
 participant J as "ExecutionRunJournal"
 participant W as "Workspace & Docker"
 participant E as "Codex CLI Process"
@@ -139,9 +154,13 @@ S-->>P : Canonical prompt text
 P-->>R : fullPrompt
 R->>W : Ensure workspace dir exists
 R->>SC : Create stream with prompt, filesSnapshot, images
+SC->>PM : Plan completion with taskKind and timeoutMs
+PM->>PM : Apply CODEX_LIGHT_TIMEOUT_MS or CODEX_PLAN_TIMEOUT_MS
+PM->>E : Spawn codex exec with enforced floor timeout
+E-->>PM : Text or upstream failure
+PM-->>SC : Completion result or context-specific error
 SC->>J : Create or load execution journal
 SC->>W : Seed files if build mode
-SC->>E : Spawn codex with args
 E-->>SC : Stream events (thinking, tool, text.delta, usage, completion)
 SC-->>R : NDJSON stream of canonical events
 R-->>C : application/x-ndjson stream
@@ -149,6 +168,7 @@ R-->>C : application/x-ndjson stream
 
 **Diagram sources**
 - [api.codex.chat.ts:84-268](file://app/routes/api.codex.chat.ts#L84-L268)
+- [plan-model.ts:117-202](file://app/lib/.server/llm/plan-model.ts#L117-L202)
 - [codex-protocol.ts:441-535](file://app/lib/desktop/codex-protocol.ts#L441-L535)
 - [canonical-request.ts:145-188](file://shared/canonical-request.ts#L145-L188)
 - [server-codex.ts:652-724](file://app/lib/.server/codex/server-codex.ts#L652-L724)
@@ -344,6 +364,43 @@ A-->>C : { cancelled }
 **Section sources**
 - [api.codex.runs.$runId.ts:32-53](file://app/routes/api.codex.runs.$runId.ts#L32-L53)
 
+### Planning Pipeline Timeout Floors and Error Messaging
+The planning pipeline now applies explicit floor timeouts to Codex CLI subprocesses so cold-start and reasoning phases do not produce misleading upstream errors.
+
+Key behaviors:
+- `CODEX_LIGHT_TIMEOUT_MS` is 60 seconds for suggestion-style calls.
+- `CODEX_PLAN_TIMEOUT_MS` is 300 seconds for full planning calls.
+- The effective timeout is the larger of the caller-supplied `timeoutMs` and the floor for the task kind.
+- Light task failures surface a concise Persian message indicating the model response was incomplete.
+- Planning failures surface a longer Persian message explaining long analysis time and suggesting retry, smaller input, or a lighter model.
+- Early completion still returns immediately; the floor is a minimum budget, not a forced wait.
+
+Operational implications:
+- Strong reasoning models can spend more time thinking before emitting plan text without being killed by tight API-oriented caps.
+- Clients may still override the floor by passing a larger `timeoutMs` when calling planning helpers.
+- Error classification distinguishes timeout-like upstream failures from other upstream errors, allowing callers to surface clearer UI feedback.
+
+```mermaid
+flowchart TD
+Input["openCodexChannel.complete(input)"] --> TaskKind{"taskKind === 'suggestions'?"}
+TaskKind --> |Yes| LightFloor["Use CODEX_LIGHT_TIMEOUT_MS = 60s"]
+TaskKind --> |No| PlanFloor["Use CODEX_PLAN_TIMEOUT_MS = 300s"]
+LightFloor --> Effective["effectiveTimeout = max(input.timeoutMs ?? 0, floor)"]
+PlanFloor --> Effective
+Effective --> Call["runServerCodexQuickCompletion(timeoutMs)"]
+Call --> Result{"text returned?"}
+Result --> |Yes| Success["Return completion"]
+Result --> |No| ErrorBranch{"isLightCall?"}
+ErrorBranch --> |Yes| LightError["Persian light-task error"]
+ErrorBranch --> |No| PlanError["Persian planning error with retry guidance"]
+```
+
+**Diagram sources**
+- [plan-model.ts:117-202](file://app/lib/.server/llm/plan-model.ts#L117-L202)
+
+**Section sources**
+- [plan-model.ts:117-202](file://app/lib/.server/llm/plan-model.ts#L117-L202)
+
 ### Execution Contexts and Workspace Management
 - Workspace directories are resolved per ownerKey and workspaceId.
 - In build mode, the server seeds starter files atomically to avoid browser navigation races.
@@ -375,7 +432,7 @@ Integration points:
 
 **Section sources**
 - [api.codex.chat.ts:161-217](file://app/routes/api.codex.chat.ts#L161-L217)
-- [api.codex.chat.ts:220-259](file://app/routes/api.codex.chat.ts#L220-L259)
+- [api.codex.chat.ts:220-259](file://app/routes/api.codex.chat.ts#L220-259)
 - [codex-protocol.ts:441-535](file://app/lib/desktop/codex-protocol.ts#L441-L535)
 - [canonical-request.ts:145-188](file://shared/canonical-request.ts#L145-L188)
 - [server-codex.ts:652-724](file://app/lib/.server/codex/server-codex.ts#L652-L724)
@@ -448,6 +505,12 @@ The Codex integration depends on several modules:
   - Docker orchestrator for workspace lifecycle.
   - Execution journal for persistence.
   - Product contract for event normalization and replay.
+- plan-model.ts depends on:
+  - Workspace owner resolution.
+  - Codex CLI status checks.
+  - Model routing helpers.
+  - `runServerCodexQuickCompletion` with enforced floor timeouts.
+  - Context-aware Persian error formatting.
 - Desktop protocol depends on:
   - Shared canonical request serializer.
   - Architect mandate, execution contract, and canonical context builders.
@@ -461,6 +524,7 @@ ChatRoute --> Journal["run-journal.ts"]
 ChatRoute --> Contract["execution-product-contract.ts"]
 ChatRoute --> Protocol["codex-protocol.ts"]
 ChatRoute --> CanonicalRequest["canonical-request.ts"]
+Planning["plan-model.ts"] --> ServerCodex
 RunsRoute["api.codex.runs.$runId.ts"] --> Journal
 RunsRoute --> ServerCodex
 Protocol --> CanonicalRequest
@@ -473,6 +537,7 @@ Journal --> Contract
 - [api.codex.chat.ts:1-269](file://app/routes/api.codex.chat.ts#L1-L269)
 - [api.codex.runs.$runId.ts:1-54](file://app/routes/api.codex.runs.$runId.ts#L1-L54)
 - [server-codex.ts:1-800](file://app/lib/.server/codex/server-codex.ts#L1-L800)
+- [plan-model.ts:1-394](file://app/lib/.server/llm/plan-model.ts#L1-L394)
 - [run-journal.ts:1-211](file://app/lib/.server/orchestration/run-journal.ts#L1-L211)
 - [execution-product-contract.ts:1-457](file://shared/execution-product-contract.ts#L1-L457)
 - [codex-protocol.ts:1-536](file://app/lib/desktop/codex-protocol.ts#L1-L536)
@@ -482,6 +547,7 @@ Journal --> Contract
 - [api.codex.chat.ts:1-269](file://app/routes/api.codex.chat.ts#L1-L269)
 - [api.codex.runs.$runId.ts:1-54](file://app/routes/api.codex.runs.$runId.ts#L1-L54)
 - [server-codex.ts:1-800](file://app/lib/.server/codex/server-codex.ts#L1-L800)
+- [plan-model.ts:1-394](file://app/lib/.server/llm/plan-model.ts#L1-L394)
 - [run-journal.ts:1-211](file://app/lib/.server/orchestration/run-journal.ts#L1-L211)
 - [execution-product-contract.ts:1-457](file://shared/execution-product-contract.ts#L1-L457)
 - [codex-protocol.ts:1-536](file://app/lib/desktop/codex-protocol.ts#L1-L536)
@@ -495,12 +561,19 @@ Journal --> Contract
 - Status cache for Codex CLI avoids repeated checks within TTL window.
 - Execution journal uses atomic writes and in-memory snapshots to ensure consistency and fast reads.
 - `designDirectionBlock` is limited to 4000 characters to keep prompt size predictable.
+- Planning floor timeouts absorb Codex CLI cold-start and reasoning phases:
+  - Suggestions use a 60-second minimum budget.
+  - Planning uses a 300-second minimum budget.
+  - Larger caller-supplied timeouts still take precedence.
+  - Early completion returns immediately without waiting for the floor.
 
 Recommendations:
 - Use afterSequence to minimize event transfer during reconnection.
 - Prefer discuss mode when no workspace changes are needed.
 - Avoid sending large filesSnapshot; rely on workspace contents instead.
 - Keep designDirectionBlock concise and focused on identity or style constraints.
+- For planning-heavy prompts, consider supplying a larger `timeoutMs` when calling planning helpers to exceed the floor intentionally.
+- Monitor planning error messages to distinguish light-task incompleteness from long-analysis planning failures.
 
 [No sources needed since this section provides general guidance]
 
@@ -520,22 +593,29 @@ Common issues and resolutions:
   - Ensure `chatMode` is 'build' when relying on design direction injection.
   - Keep `designDirectionBlock` under 4000 characters.
   - Confirm the block is part of the canonical prompt order: architect mandate, design direction, rules and skills.
+- Planning timeout or incomplete response:
+  - Light-task errors indicate the model response for that section was incomplete.
+  - Planning errors indicate long analysis time and suggest retrying with a smaller request or lighter model.
+  - Increase `timeoutMs` when calling planning helpers if the floor is insufficient for your workload.
+  - Inspect upstream error codes and classify timeout-like failures separately from other upstream errors.
 
 Operational tips:
 - Monitor NDJSON stream for 'error' type events and handle reconnection using afterSequence.
 - Inspect completion report for outcome, summary, and usage metrics.
 - Use workspace APIs to inspect generated files and build artifacts after completion.
 - Validate canonical prompt ordering when debugging unexpected rule or design direction placement.
+- Treat planning floor timeouts as minimum budgets; strong reasoning models may need the full 300 seconds before emitting final plan text.
 
 **Section sources**
 - [api.codex.chat.ts:95-131](file://app/routes/api.codex.chat.ts#L95-L131)
 - [api.codex.chat.ts:31-31](file://app/routes/api.codex.chat.ts#L31-L31)
 - [api.codex.runs.$runId.ts:17-30](file://app/routes/api.codex.runs.$runId.ts#L17-L30)
 - [api.codex.runs.$runId.ts:32-53](file://app/routes/api.codex.runs.$runId.ts#L32-L53)
+- [plan-model.ts:117-202](file://app/lib/.server/llm/plan-model.ts#L117-L202)
 - [canonical-request.ts:174-187](file://shared/canonical-request.ts#L174-L187)
 - [codex-protocol.ts:517-534](file://app/lib/desktop/codex-protocol.ts#L517-L534)
 
 ## Conclusion
-The Codex integration endpoints provide a robust foundation for AI-assisted coding sessions with strong lifecycle management, secure workspace handling, reliable event streaming, and consistent canonical prompt serialization across API, Web Codex, and Desktop Codex transports. The addition of `designDirectionBlock` allows clients to inject locked per-project design guidance into build-mode prompts while preserving discuss-mode behavior. By leveraging the canonical execution contract, persistent journal, and shared canonical serializer, clients can initiate tasks, monitor progress, retrieve generated code, coordinate build and deployment processes, and apply consistent design direction. Proper use of runId and afterSequence enables resilient reconnection and incremental updates, while workspace isolation and file safeguards ensure safe operation across multi-user environments.
+The Codex integration endpoints provide a robust foundation for AI-assisted coding sessions with strong lifecycle management, secure workspace handling, reliable event streaming, consistent canonical prompt serialization across API, Web Codex, and Desktop Codex transports, and a planning pipeline that protects strong reasoning models from premature termination. The addition of `designDirectionBlock` allows clients to inject locked per-project design guidance into build-mode prompts while preserving discuss-mode behavior. Floor timeouts for Codex CLI subprocesses make planning more resilient during cold-start and thinking phases, while context-specific Persian error messages help callers distinguish light-task incompleteness from planning operation failures. By leveraging the canonical execution contract, persistent journal, shared canonical serializer, and improved planning timeouts, clients can initiate tasks, monitor progress, retrieve generated code, coordinate build and deployment processes, apply consistent design direction, and recover gracefully from upstream planning errors. Proper use of runId and afterSequence enables resilient reconnection and incremental updates, while workspace isolation and file safeguards ensure safe operation across multi-user environments.
 
 [No sources needed since this section summarizes without analyzing specific files]

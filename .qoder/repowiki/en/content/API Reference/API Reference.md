@@ -17,10 +17,22 @@
 - [api.chats.ts](file://app/routes/api.chats.ts)
 - [api.plan.ts](file://app/routes/api.plan.ts)
 - [api.plan.section.ts](file://app/routes/api.plan.section.ts)
+- [api.codex.ts](file://app/routes/api.codex.ts)
+- [api.codex.chat.ts](file://app/routes/api.codex.chat.ts)
+- [api.codex.runs.$runId.ts](file://app/routes/api.codex.runs.$runId.ts)
+- [plan-model.ts](file://app/lib/.server/llm/plan-model.ts)
+- [server-codex.ts](file://app/lib/.server/codex/server-codex.ts)
 - [security.ts](file://app/lib/security.ts)
 - [runtime-gateway.mjs](file://server/runtime-gateway.mjs)
 - [docker-workspace-client.ts](file://app/lib/runtime/docker-workspace-client.ts)
 </cite>
+
+## Update Summary
+**Changes Made**
+- Added comprehensive Codex integration API documentation including authentication, chat streaming, and run management endpoints
+- Updated plan management section to document enhanced timeout handling with minimum budget floors for Codex CLI operations
+- Added detailed timeout floor specifications (60s for light tasks, 300s for planning) that prevent premature termination during reasoning phases
+- Enhanced error handling documentation for Codex-specific timeout scenarios and subprocess lifecycle management
 
 ## Table of Contents
 1. [Introduction](#introduction)
@@ -34,7 +46,7 @@
 9. [Conclusion](#conclusion)
 
 ## Introduction
-This document provides comprehensive API reference documentation for the application's public endpoints. It covers authentication, chat and LLM streaming, file operations within a runtime workspace, deployment APIs, system diagnostics, health checks, model listing, chat persistence, and plan management with surgical editing capabilities. It also documents security headers, rate limiting behavior, error handling patterns, and WebSocket endpoints used for real-time terminal communication.
+This document provides comprehensive API reference documentation for the application's public endpoints. It covers authentication, chat and LLM streaming, file operations within a runtime workspace, deployment APIs, system diagnostics, health checks, model listing, chat persistence, plan management with surgical editing capabilities, and Codex integration with enhanced timeout handling. It also documents security headers, rate limiting behavior, error handling patterns, and WebSocket endpoints used for real-time terminal communication.
 
 ## Project Structure
 The API surface is implemented as React Router server routes under app/routes. Each route file exports either a loader (GET), an action (POST/PATCH/DELETE), or both. Security middleware wraps selected handlers to enforce allowed methods, CORS, and rate limits.
@@ -55,6 +67,7 @@ HEALTH["Health Route<br/>/api/health"]
 MODELS["Models Route<br/>/api/models"]
 CHATS["Chats Route<br/>/api/chats"]
 PLAN["Plan Routes<br/>/api/plan*"]
+CODEX["Codex Routes<br/>/api/codex*"]
 end
 subgraph "Runtime Gateway"
 WS["WebSocket Terminal<br/>/ws/runtime/terminal"]
@@ -69,6 +82,7 @@ UI --> HEALTH
 UI --> MODELS
 UI --> CHATS
 UI --> PLAN
+UI --> CODEX
 UI --> WS
 ```
 
@@ -88,6 +102,9 @@ UI --> WS
 - [api.chats.ts:1-109](file://app/routes/api.chats.ts#L1-L109)
 - [api.plan.ts:1-417](file://app/routes/api.plan.ts#L1-L417)
 - [api.plan.section.ts:1-302](file://app/routes/api.plan.section.ts#L1-L302)
+- [api.codex.ts:1-81](file://app/routes/api.codex.ts#L1-L81)
+- [api.codex.chat.ts:1-269](file://app/routes/api.codex.chat.ts#L1-L269)
+- [api.codex.runs.$runId.ts:1-54](file://app/routes/api.codex.runs.$runId.ts#L1-L54)
 - [runtime-gateway.mjs:786-836](file://server/runtime-gateway.mjs#L786-L836)
 
 **Section sources**
@@ -106,6 +123,9 @@ UI --> WS
 - [api.chats.ts:1-109](file://app/routes/api.chats.ts#L1-L109)
 - [api.plan.ts:1-417](file://app/routes/api.plan.ts#L1-L417)
 - [api.plan.section.ts:1-302](file://app/routes/api.plan.section.ts#L1-L302)
+- [api.codex.ts:1-81](file://app/routes/api.codex.ts#L1-L81)
+- [api.codex.chat.ts:1-269](file://app/routes/api.codex.chat.ts#L1-L269)
+- [api.codex.runs.$runId.ts:1-54](file://app/routes/api.codex.runs.$runId.ts#L1-L54)
 
 ## Core Components
 - Authentication: login, register, and current user info.
@@ -116,7 +136,8 @@ UI --> WS
 - System: diagnostics and disk information.
 - Health and models: health check and provider/model listing with enhanced caching.
 - Chats: list and save chat sessions.
-- Plan management: generation, revision, and surgical section editing with research integration.
+- Plan management: generation, revision, and surgical section editing with research integration and enhanced timeout handling.
+- Codex integration: OAuth authentication, status checking, chat streaming, and run management with subprocess-safe timeout budgets.
 
 Security and rate limiting are enforced via a shared security wrapper that applies CORS, method restrictions, and per-endpoint rate limits.
 
@@ -128,6 +149,7 @@ The API follows a layered approach:
 - HTTP routes handle request parsing, validation, authorization, and orchestration.
 - Shared services manage LLM routing, billing guards, MCP tools, and workspace ownership.
 - The runtime gateway exposes a WebSocket endpoint for terminal I/O.
+- Codex integration uses subprocess-based execution with enhanced timeout floors to prevent premature termination during reasoning phases.
 
 ```mermaid
 sequenceDiagram
@@ -138,6 +160,7 @@ participant G as "Billing Guard"
 participant M as "LLM Manager"
 participant ST as "Stream Text"
 participant J as "Execution Journal"
+participant CC as "Codex Channel"
 C->>R : POST /api/chat
 R->>S : withSecurity(handler)
 S-->>R : allow/deny (CORS + rate limit)
@@ -148,11 +171,13 @@ R->>ST : streamText({ messages, options })
 ST-->>R : chunks, usage
 R-->>C : SSE stream (UI message format)
 R->>J : finish({ outcome, usage })
+Note over CC : Enhanced timeout floors : <br/>60s light tasks, 300s planning
 ```
 
 **Diagram sources**
 - [api.chat.ts:1-807](file://app/routes/api.chat.ts#L1-L807)
 - [security.ts:328-491](file://app/lib/security.ts#L328-L491)
+- [plan-model.ts:117-128](file://app/lib/.server/llm/plan-model.ts#L117-L128)
 
 ## Detailed Component Analysis
 
@@ -466,7 +491,7 @@ R-->>C : JSON or text stream
 ### Plan Management APIs
 
 #### POST /api/plan
-- Purpose: Generate or revise implementation plans with integrated research capabilities.
+- Purpose: Generate or revise implementation plans with integrated research capabilities and enhanced timeout handling.
 - Request body (validated):
   - prompt: string (min 1, max 40,000)
   - provider: string (max 120, optional)
@@ -488,11 +513,13 @@ R-->>C : JSON or text stream
   - Supports both synchronous and streaming (NDJSON) responses.
   - Includes progress events for thinking, commands, and info updates.
   - Automatically persists generated plans to server-side revisions.
+  - **Enhanced Timeout Handling**: For Codex CLI operations, uses minimum budget floors (60s for light tasks, 300s for planning) instead of hard limits to prevent premature termination during reasoning phases while maintaining optimal performance.
 
-**Updated** Enhanced with research contract integration and improved error handling for better reliability.
+**Updated** Enhanced with research contract integration, improved error handling, and enhanced timeout handling with minimum budget floors for Codex CLI operations.
 
 **Section sources**
 - [api.plan.ts:1-417](file://app/routes/api.plan.ts#L1-L417)
+- [plan-model.ts:117-128](file://app/lib/.server/llm/plan-model.ts#L117-L128)
 
 #### POST /api/plan/section
 - Purpose: Surgical editing of individual plan sections with preview and commit capabilities.
@@ -525,6 +552,125 @@ R-->>C : JSON or text stream
 
 **Section sources**
 - [api.plan.section.ts:1-302](file://app/routes/api.plan.section.ts#L1-L302)
+
+### Codex Integration APIs
+
+#### GET /api/codex
+- Purpose: Get Codex CLI status and configuration.
+- Response:
+  - 200: { installed, version?, loggedIn, pendingOAuth?, quota?, models?, hintFa }
+- Notes:
+  - Requires workspace owner resolution.
+  - Cached status with 30-second TTL.
+
+#### POST /api/codex
+- Purpose: Manage Codex CLI authentication lifecycle.
+- Request body (validated):
+  - action: enum ["start_login", "complete_callback", "logout", "status"], default "status"
+  - callbackUrl: string (max 2048, required for complete_callback)
+- Response:
+  - 200: { installed, version?, loggedIn, pendingOAuth?, quota?, models?, hintFa }
+  - 400: invalid request or missing callback URL
+  - 405: method not allowed
+  - 500: operation error
+- Notes:
+  - Handles OAuth login flow with local callback listener.
+  - Manages pending login states and cleanup.
+
+**Section sources**
+- [api.codex.ts:1-81](file://app/routes/api.codex.ts#L1-L81)
+
+#### POST /api/codex/chat
+- Purpose: Stream Codex-powered chat responses with enhanced timeout handling.
+- Request body (validated):
+  - runId: string (min 8, max 160, optional)
+  - afterSequence: number (min 0, default 0)
+  - prompt: string (min 1, max 200,000)
+  - model: string (max 120, default "codex-auto")
+  - provider: string (max 120, optional)
+  - workspaceId: string (min 1, max 80, default "default")
+  - chatMode: enum ["build", "discuss"], default "build"
+  - designDirectionBlock: string (max 4000, optional)
+  - projectId: string (max 120, optional)
+  - internalDbActive: boolean (optional)
+  - webSearchEnabled: boolean (default true)
+  - conversationHistory: array (max 200)
+  - rulesSkills: array (max 100, optional)
+  - filesSnapshot: array (max 120, optional)
+  - images: array (max 4, optional)
+  - capabilities: record (optional)
+  - canonicalRequest: object (optional)
+- Response:
+  - 200: NDJSON stream with execution events
+  - 400: codex_not_installed or validation error
+  - 401: codex_not_logged_in
+  - 405: method not allowed
+- Notes:
+  - Supports run replay functionality.
+  - Integrates rules and skills compilation.
+  - Handles starter file seeding atomically.
+  - Uses hybrid model routing with classifier timeouts.
+
+**Section sources**
+- [api.codex.chat.ts:1-269](file://app/routes/api.codex.chat.ts#L1-L269)
+
+#### GET /api/codex/runs/:runId
+- Purpose: Replay execution events for a Codex run.
+- Query params:
+  - after: number (min 0, default 0)
+- Response:
+  - 200: execution run data
+  - 400: missing runId
+  - 404: run not found
+  - 405: method not allowed
+
+#### DELETE /api/codex/runs/:runId
+- Purpose: Cancel an active Codex run.
+- Response:
+  - 200: { cancelled: true }
+  - 405: method not allowed
+  - 409: run not found or cancellation failed
+- Notes:
+  - Terminates child process tree.
+  - Updates execution journal with cancelled state.
+
+**Section sources**
+- [api.codex.runs.$runId.ts:1-54](file://app/routes/api.codex.runs.$runId.ts#L1-L54)
+
+### Enhanced Timeout Handling for Codex CLI
+
+The Codex integration now implements enhanced timeout handling with minimum budget floors rather than hard limits:
+
+- **Light Tasks**: Minimum 60 seconds (CODEX_LIGHT_TIMEOUT_MS = 60_000)
+- **Planning Tasks**: Minimum 300 seconds (CODEX_PLAN_TIMEOUT_MS = 300_000)
+- **Explicit Overrides**: Client-provided timeoutMs values always take precedence
+- **Subprocess Safety**: Each completion runs as a fresh `codex exec` subprocess
+- **Reasoning Phase Protection**: Budgets absorb cold-start time plus reasoning model thinking phases
+
+This approach ensures planning stays as fast as the model can complete while preventing premature termination during reasoning phases that previously caused misleading "incomplete answer" errors.
+
+```mermaid
+flowchart TD
+A["Plan Model Request"] --> B{"Task Type?"}
+B --> |Light Task| C["Apply 60s floor"]
+B --> |Planning Task| D["Apply 300s floor"]
+C --> E["timeoutMs = Math.max(input.timeoutMs ?? 0, floor)"]
+D --> E
+E --> F["Execute codex exec subprocess"]
+F --> G{Completion Status}
+G --> |Success| H["Return result immediately"]
+G --> |Timeout| I["Terminate process gracefully"]
+G --> |Error| J["Return structured error"]
+```
+
+**Diagram sources**
+- [plan-model.ts:117-128](file://app/lib/.server/llm/plan-model.ts#L117-L128)
+- [plan-model.ts:172-185](file://app/lib/.server/llm/plan-model.ts#L172-L185)
+
+**Section sources**
+- [plan-model.ts:117-128](file://app/lib/.server/llm/plan-model.ts#L117-L128)
+- [plan-model.ts:172-185](file://app/lib/.server/llm/plan-model.ts#L172-L185)
+- [server-codex.ts:1335-1484](file://app/lib/.server/codex/server-codex.ts#L1335-L1484)
 
 ### WebSocket Endpoints
 
@@ -590,6 +736,12 @@ end
   - Research integration for informed planning
   - Section-based surgical editing with validation
   - Owner-scoped caching and rate limiting
+  - Enhanced timeout handling for Codex CLI operations
+- Codex integration depends on:
+  - Subprocess management with enhanced timeout floors
+  - OAuth authentication flow
+  - Execution journaling and run management
+  - Hybrid model routing with classifier timeouts
 
 ```mermaid
 graph LR
@@ -600,6 +752,7 @@ SEC --> FS["Runtime FS Route"]
 SEC --> DEPLOY["Deploy Routes"]
 SEC --> SYSTEM["System Routes"]
 SEC --> PLAN["Plan Routes"]
+SEC --> CODEX["Codex Routes"]
 CHAT --> BILL["Billing Guard"]
 CHAT --> LLMGR["LLM Manager"]
 CHAT --> JRN["Execution Journal"]
@@ -608,6 +761,10 @@ FS --> DOCK["Docker Orchestrator"]
 DEPLOY --> PUB["Publish Manager"]
 PLAN --> RESEARCH["Research Integration"]
 PLAN --> SECTIONS["Section Editor"]
+PLAN --> TIMEOUTS["Enhanced Timeouts"]
+CODEX --> SUBPROC["Subprocess Management"]
+CODEX --> OAUTH["OAuth Flow"]
+CODEX --> RUNMAN["Run Management"]
 ```
 
 **Diagram sources**
@@ -619,6 +776,10 @@ PLAN --> SECTIONS["Section Editor"]
 - [api.deploy.domain.ts:1-57](file://app/routes/api.deploy.domain.ts#L1-L57)
 - [api.plan.ts:1-417](file://app/routes/api.plan.ts#L1-L417)
 - [api.plan.section.ts:1-302](file://app/routes/api.plan.section.ts#L1-L302)
+- [api.codex.ts:1-81](file://app/routes/api.codex.ts#L1-L81)
+- [api.codex.chat.ts:1-269](file://app/routes/api.codex.chat.ts#L1-L269)
+- [api.codex.runs.$runId.ts:1-54](file://app/routes/api.codex.runs.$runId.ts#L1-L54)
+- [plan-model.ts:117-128](file://app/lib/.server/llm/plan-model.ts#L117-L128)
 
 **Section sources**
 - [security.ts:1-491](file://app/lib/security.ts#L1-L491)
@@ -632,6 +793,8 @@ PLAN --> SECTIONS["Section Editor"]
 - Model listing uses owner-scoped caching with credential fingerprinting to prevent cache poisoning.
 - Plan generation includes research phase that degrades gracefully when search providers fail.
 - Section editing uses deterministic merging to ensure consistency and prevent conflicts.
+- **Enhanced Codex Performance**: Subprocess-safe timeout floors (60s light, 300s planning) prevent premature termination while maintaining optimal performance through early completion returns.
+- **Subprocess Lifecycle**: Each Codex completion runs in isolated subprocesses with proper cleanup and resource management.
 
 ## Troubleshooting Guide
 - Authentication failures:
@@ -653,10 +816,16 @@ PLAN --> SECTIONS["Section Editor"]
   - Research phase failures degrade gracefully; check progress events for detailed status.
   - Truncated responses indicate model output limits; try smaller prompts or different models.
   - Stale revision errors require refreshing the plan before making edits.
+  - **Enhanced Timeout Issues**: If planning fails with timeout errors, check if the model requires longer reasoning phases; the enhanced timeout floors should prevent premature termination but explicit overrides may be needed for complex tasks.
 - Section editing problems:
   - Validation errors provide specific feedback for model-generated revisions.
   - Merge failures indicate structural inconsistencies in the proposed changes.
   - Preview mode allows testing changes without affecting the live plan.
+- **Codex Integration Issues**:
+  - Installation errors: Verify Codex CLI is properly installed and accessible.
+  - Authentication failures: Complete OAuth flow through the provided callback URL.
+  - Timeout errors: Enhanced timeout floors should prevent premature termination; if issues persist, consider increasing explicit timeoutMs values.
+  - Subprocess issues: Each completion runs in isolated subprocesses; check system resources and process limits.
 
 **Section sources**
 - [api.auth.login.ts:1-81](file://app/routes/api.auth.login.ts#L1-L81)
@@ -669,6 +838,10 @@ PLAN --> SECTIONS["Section Editor"]
 - [api.health.ts:1-11](file://app/routes/api.health.ts#L1-L11)
 - [api.plan.ts:1-417](file://app/routes/api.plan.ts#L1-L417)
 - [api.plan.section.ts:1-302](file://app/routes/api.plan.section.ts#L1-L302)
+- [api.codex.ts:1-81](file://app/routes/api.codex.ts#L1-L81)
+- [api.codex.chat.ts:1-269](file://app/routes/api.codex.chat.ts#L1-L269)
+- [api.codex.runs.$runId.ts:1-54](file://app/routes/api.codex.runs.$runId.ts#L1-L54)
+- [plan-model.ts:117-128](file://app/lib/.server/llm/plan-model.ts#L117-L128)
 
 ## Conclusion
-This API reference documents the core endpoints for authentication, chat, LLM calls, runtime filesystem operations, deployment management, system diagnostics, health checks, model listing, chat persistence, and plan management with surgical editing capabilities. Security headers, CORS policies, and rate limiting are applied consistently through a shared wrapper. WebSocket support enables real-time terminal interaction. The enhanced plan management system provides research integration and precise section editing capabilities. Clients should implement robust error handling, respect rate limits, and validate inputs according to the schemas described above.
+This API reference documents the core endpoints for authentication, chat, LLM calls, runtime filesystem operations, deployment management, system diagnostics, health checks, model listing, chat persistence, plan management with surgical editing capabilities, and Codex integration with enhanced timeout handling. Security headers, CORS policies, and rate limiting are applied consistently through a shared wrapper. WebSocket support enables real-time terminal interaction. The enhanced plan management system provides research integration, precise section editing capabilities, and robust timeout handling with minimum budget floors for Codex CLI operations. The Codex integration now features subprocess-safe timeout floors (60s for light tasks, 300s for planning) that prevent premature termination during reasoning phases while maintaining optimal performance. Clients should implement robust error handling, respect rate limits, validate inputs according to the schemas described above, and leverage the enhanced timeout handling for reliable Codex operations.

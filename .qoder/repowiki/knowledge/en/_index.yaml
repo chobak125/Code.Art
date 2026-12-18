@@ -3,11 +3,11 @@ schema_version: 1
 locale: en-US
 branch: main
 nodes_managed: true
-exported_at: "2026-12-18T12:14:22Z"
+exported_at: "2026-12-18T13:14:28Z"
 modules:
     "":
-        dir_name: CodeArt Monorepo Root (pnpm Project)
-        title: CodeArt Monorepo Root (pnpm Project)
+        dir_name: CodeArt Monorepo Root (Single pnpm Project)
+        title: CodeArt Monorepo Root (Single pnpm Project)
         scope:
             - .gitignore
             - package.json
@@ -105,8 +105,8 @@ modules:
         depends_on: []
         related_to: []
     docs:
-        dir_name: bolt.diy Documentation & Canonical Execution Plan
-        title: bolt.diy Documentation & Canonical Execution Plan
+        dir_name: CodeArt Documentation & Canonical Execution Plan Site
+        title: CodeArt Documentation & Canonical Execution Plan Site
         scope:
             - docs/
         source_files: []
@@ -136,8 +136,8 @@ modules:
         related_to:
             - path: electron_desktop
     tests:
-        dir_name: Bolt Product Test Suite (Vitest + Playwright)
-        title: Bolt Product Test Suite (Vitest + Playwright)
+        dir_name: Bolt Test Suite (Vitest + Playwright)
+        title: Bolt Test Suite (Vitest + Playwright)
         scope:
             - tests/
             - e2e-tests/
