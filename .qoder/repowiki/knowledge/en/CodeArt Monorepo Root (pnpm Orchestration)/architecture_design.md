@@ -1,4 +1,4 @@
-This is a single pnpm-managed project (not a workspace) where every child module is wired together through shared configuration rather than runtime imports:
+The root is a flat pnpm project (not a workspace) where every child module is wired together through shared configuration rather than runtime imports:
 - `app_frontend` + `app_routes_and_lib` form the React Router v8 SSR application; `react-router.config.ts` enables SSR and `vite.config.ts` plugs in `@react-router/dev`, UnoCSS, browser polyfills, and a Docker runtime gateway middleware.
 - `electron_desktop` is built separately via `vite-electron.config.ts` and `scripts/electron-dev.mjs`, reusing the same `~/*` path alias (`tsconfig.json`) so the renderer shares code with the web app while main/preload expose a typed IPC surface.
 - `shared_contracts` provides transport-neutral TypeScript types consumed by both the Cloudflare Worker server (`wrangler.jsonc` + `worker-configuration.d.ts`) and the desktop/server runtimes.

@@ -1,1 +1,0 @@
-Aggregates Vitest specs under tests/ (unit, integration, performance) and a separate Playwright suite under e2e-tests/ to assert the Bolt product's phase-gated contracts across node, jsdom, and live-browser environments.

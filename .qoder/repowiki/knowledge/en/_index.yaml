@@ -3,11 +3,11 @@ schema_version: 1
 locale: en-US
 branch: main
 nodes_managed: true
-exported_at: "2026-12-18T16:17:50Z"
+exported_at: "2026-12-18T18:15:21Z"
 modules:
     "":
-        dir_name: CodeArt Monorepo Root (Single pnpm Project)
-        title: CodeArt Monorepo Root (Single pnpm Project)
+        dir_name: CodeArt Monorepo Root (pnpm Orchestration)
+        title: CodeArt Monorepo Root (pnpm Orchestration)
         scope:
             - .gitignore
             - package.json
@@ -61,8 +61,8 @@ modules:
         depends_on: []
         related_to: []
     app_frontend:
-        dir_name: CodeArt Frontend Application (React Router v8)
-        title: CodeArt Frontend Application (React Router v8)
+        dir_name: CodeArt Frontend Application (React Router v8 UI)
+        title: CodeArt Frontend Application (React Router v8 UI)
         scope:
             - app/
         source_files: []
@@ -105,8 +105,8 @@ modules:
         depends_on: []
         related_to: []
     docs:
-        dir_name: bolt.diy Documentation & CodeArt Canonical Execution Plan
-        title: bolt.diy Documentation & CodeArt Canonical Execution Plan
+        dir_name: CodeArt Documentation & Canonical Execution Plan Site
+        title: CodeArt Documentation & Canonical Execution Plan Site
         scope:
             - docs/
         source_files: []
@@ -136,8 +136,8 @@ modules:
         related_to:
             - path: electron_desktop
     tests:
-        dir_name: Bolt Product Test Suites (Vitest + Playwright)
-        title: Bolt Product Test Suites (Vitest + Playwright)
+        dir_name: Bolt Product Test Suite (Vitest + Playwright)
+        title: Bolt Product Test Suite (Vitest + Playwright)
         scope:
             - tests/
             - e2e-tests/

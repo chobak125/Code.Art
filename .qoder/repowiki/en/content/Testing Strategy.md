@@ -24,12 +24,14 @@
 - [tests/unit/phase15-plan-research.spec.ts](file://tests/unit/phase15-plan-research.spec.ts)
 - [tests/unit/phase15-plan-sections.spec.ts](file://tests/unit/phase15-plan-sections.spec.ts)
 - [tests/unit/phase15-plan-section-route.spec.ts](file://tests/unit/phase15-plan-section-route.spec.ts)
+- [tests/unit/phase15-build-stuck-state.spec.ts](file://tests/unit/phase15-build-stuck-state.spec.ts)
 - [app/lib/orchestrator/plan-sections.ts](file://app/lib/orchestrator/plan-sections.ts)
 - [app/lib/orchestrator/plan-research-contract.ts](file://app/lib/orchestrator/plan-research-contract.ts)
 - [app/routes/api.plan.section.ts](file://app/routes/api.plan.section.ts)
 - [app/lib/orchestrator/design-direction.ts](file://app/lib/orchestrator/design-direction.ts)
 - [app/lib/quality/static-code-audit.ts](file://app/lib/quality/static-code-audit.ts)
 - [app/lib/orchestrator/unified-build-pipeline.ts](file://app/lib/orchestrator/unified-build-pipeline.ts)
+- [app/components/chat/Chat.client.tsx](file://app/components/chat/Chat.client.tsx)
 </cite>
 
 ## Table of Contents
@@ -49,7 +51,7 @@ This document defines the testing strategy for the project, covering unit testin
 
 Phase 14 introduces a frozen corpus-driven quality evaluation infrastructure: a rubric-based weighted scoring engine across six dimensions, disposable workspace provisioning for integration runs, E2E product-path validation using Playwright, an enhanced benchmark parity suite with twelve frozen scenarios, and cross-engine parity contracts for API, Web Codex, and Desktop Codex engines. Quality claims remain tied to real execution evidence; contract tests validate structure, parity, and scoring behavior only.
 
-Phase 15 extends the testing strategy with comprehensive coverage for design adherence rules, plan research subagents, section-scoped plan editing, and secure API routing. These tests enforce design system compliance, concurrent investigation orchestration, byte-safe plan merging, and security boundaries around model access and database writes. The design adherence gate now implements a nuanced severity policy where component-level style drift is advisory (warning) while palette identity violations remain blocking (error), ensuring builds complete in a single fast pass without triggering full silent rewrites of every screen.
+Phase 15 extends the testing strategy with comprehensive coverage for design adherence rules, plan research subagents, section-scoped plan editing, secure API routing, and build stuck-state prevention. These tests enforce design system compliance, concurrent investigation orchestration, byte-safe plan merging, security boundaries around model access and database writes, and infrastructure guard logic that prevents auto-heal loops on container failures. The design adherence gate now implements a nuanced severity policy where component-level style drift is advisory (warning) while palette identity violations remain blocking (error), ensuring builds complete in a single fast pass without triggering full silent rewrites of every screen.
 
 ## Project Structure
 The repository organizes tests into clear layers:
@@ -66,6 +68,7 @@ subgraph "Unit Tests"
 U1["app/**/*.spec.{ts,tsx}"]
 U2["tests/unit/**"]
 U3["Phase 15: Design adherence & plan features"]
+U4["Build stuck-state contracts"]
 end
 subgraph "Integration Tests"
 I1["tests/integration/**"]
@@ -92,6 +95,7 @@ end
 V["Vitest Config"] --> U1
 V --> U2
 V --> U3
+V --> U4
 V --> I1
 V --> I2
 V --> P1
@@ -324,6 +328,43 @@ PW-->>PW : capture screenshots/video on failure
 - [playwright.config.e2e.ts:1-59](file://playwright.config.e2e.ts#L1-L59)
 - [e2e-tests/00-health-check.e2e.ts:1-47](file://e2e-tests/00-health-check.e2e.ts#L1-L47)
 - [e2e-tests/01-basic-chat.e2e.ts:1-147](file://e2e-tests/01-basic-chat.e2e.ts#L1-L147)
+
+### Phase 15 Build Stuck State Testing
+Phase 15 introduces source-level contract tests that prevent build stuck-state regressions by validating critical infrastructure guard logic and build banner lifecycle management. These tests ensure the UI never freezes on "در حال آماده‌سازی..." after cancelled or failed build turns.
+
+**Updated** The infrastructure guard logic prevents auto-heal loops on container failures by checking if `audit.staticPassed=true` and `audit.browserState==='unavailable'`, which indicates an infrastructure failure rather than a code defect. When this condition is met, the system displays an honest runtime message instead of dispatching auto-heal, preventing quota waste and UI freezing.
+
+Key testing scenarios:
+- Build banner lifecycle validation ensuring cancellation detection for both web-codex and desktop-codex paths
+- Auto-heal infrastructure guard positioning verification ensuring the guard sits before heal dispatch decision
+- Stream recovery progress event emission before silent polling loop begins
+- Banner clearing on every build error path including both catch blocks
+
+```mermaid
+flowchart TD
+A["Build Result"] --> B{"Was Cancelled?"}
+B --> |Yes| C["Skip Quality Gate"]
+B --> |No| D{"Static Audit Passed?"}
+D --> |No| E["Auto-Heal Decision"]
+D --> |Yes| F{"Browser Available?"}
+F --> |No| G["Infrastructure Guard"]
+F --> |Yes| E
+G --> H["Show Honest Message"]
+G --> I["Clear Build Stage"]
+G --> J["Return Without Healing"]
+E --> K["evaluateAutoHealAttempt"]
+K --> L{"Should Heal?"}
+L --> |Yes| M["Send Heal Prompt"]
+L --> |No| N["Clear Build Stage"]
+```
+
+**Diagram sources**
+- [tests/unit/phase15-build-stuck-state.spec.ts:1-68](file://tests/unit/phase15-build-stuck-state.spec.ts#L1-L68)
+- [app/components/chat/Chat.client.tsx:460-524](file://app/components/chat/Chat.client.tsx#L460-L524)
+
+**Section sources**
+- [tests/unit/phase15-build-stuck-state.spec.ts:1-68](file://tests/unit/phase15-build-stuck-state.spec.ts#L1-L68)
+- [app/components/chat/Chat.client.tsx:460-524](file://app/components/chat/Chat.client.tsx#L460-L524)
 
 ### Phase 15 Design Adherence Testing
 Phase 15 introduces comprehensive design adherence testing that enforces design system compliance through static code analysis with a nuanced severity policy. The design adherence gate catches violations like hardcoded colors, inline style overrides, reimplemented UI primitives, and missing identity application, but treats component-level style drift as advisory warnings rather than blocking errors.
@@ -615,6 +656,7 @@ Testing dependencies and relationships:
 - Corpus scoring depends on frozen rubric weights, thresholds, and scenario definitions
 - Benchmark parity suite depends on execution run snapshots, event appenders, and cross-engine equality checks
 - Phase 15 design adherence tests depend on static code audit implementation with severity-based filtering
+- Phase 15 build stuck-state tests depend on Chat.client.tsx infrastructure guard logic and stream recovery implementation
 
 ```mermaid
 graph LR
@@ -631,9 +673,13 @@ PH15["Phase 15 tests"] --> DS["design adherence"]
 PH15 --> PR["plan research"]
 PH15 --> PS["plan sections"]
 PH15 --> PA["plan API route"]
+PH15 --> BS["build stuck-state"]
 DS --> SA["static-code-audit.ts"]
 SA --> SD["severity policy"]
 SD --> AW["auto-heal routing"]
+BS --> CC["Chat.client.tsx"]
+CC --> IG["infrastructure guard"]
+IG --> AH["auto-heal decision"]
 ```
 
 **Diagram sources**
@@ -644,6 +690,8 @@ SD --> AW["auto-heal routing"]
 - [app/lib/quality/corpus-scoring.ts:1-574](file://app/lib/quality/corpus-scoring.ts#L1-L574)
 - [app/lib/.server/llm/benchmark-parity.spec.ts:219-641](file://app/lib/.server/llm/benchmark-parity.spec.ts#L219-L641)
 - [app/lib/quality/static-code-audit.ts:1-531](file://app/lib/quality/static-code-audit.ts#L1-L531)
+- [tests/unit/phase15-build-stuck-state.spec.ts:1-68](file://tests/unit/phase15-build-stuck-state.spec.ts#L1-L68)
+- [app/components/chat/Chat.client.tsx:460-524](file://app/components/chat/Chat.client.tsx#L460-L524)
 
 **Section sources**
 - [vitest.config.ts:1-168](file://vitest.config.ts#L1-L168)
@@ -653,6 +701,8 @@ SD --> AW["auto-heal routing"]
 - [app/lib/quality/corpus-scoring.ts:1-574](file://app/lib/quality/corpus-scoring.ts#L1-L574)
 - [app/lib/.server/llm/benchmark-parity.spec.ts:219-641](file://app/lib/.server/llm/benchmark-parity.spec.ts#L219-L641)
 - [app/lib/quality/static-code-audit.ts:1-531](file://app/lib/quality/static-code-audit.ts#L1-L531)
+- [tests/unit/phase15-build-stuck-state.spec.ts:1-68](file://tests/unit/phase15-build-stuck-state.spec.ts#L1-L68)
+- [app/components/chat/Chat.client.tsx:460-524](file://app/components/chat/Chat.client.tsx#L460-L524)
 
 ## Performance Considerations
 - Keep unit tests fast by avoiding DOM when unnecessary; rely on the node project for pure logic
@@ -663,6 +713,7 @@ SD --> AW["auto-heal routing"]
 - Corpus scoring is deterministic and lightweight; heavy execution belongs to integration and E2E runners
 - Cross-engine parity checks compare event vocabulary and sequence equality, which is fast but should be scoped to frozen scenarios
 - Design adherence tests benefit from scoped file inspection to avoid scanning entire projects unnecessarily
+- Build stuck-state tests are source-level contract tests that read files directly, making them fast and deterministic
 
 ## Troubleshooting Guide
 Common issues and resolutions:
@@ -675,6 +726,7 @@ Common issues and resolutions:
 - Parity contract failures: inspect event vocabulary differences, sequence mismatches, permission discrepancies, and budget inconsistencies
 - Frozen corpus validation errors: confirm schema version, exactly twelve scenarios, unique IDs, required fields, and rubric weights summing to 100
 - Design adherence test failures: verify severity assignments (warning vs error), scope path filtering, and auto-heal routing logic
+- Build stuck-state test failures: verify infrastructure guard positioning relative to auto-heal decision, cancellation detection logic, and banner clearing on error paths
 
 Debugging tips:
 - Use --debug mode in Playwright for step-by-step execution
@@ -684,6 +736,7 @@ Debugging tips:
 - Validate QUALITY_EVALUATION_SET.json structure before running live corpus execution
 - Check static code audit severity assignments for design adherence issues
 - Verify formatStaticAuditForAutoHeal filters only blocking errors for repair turns
+- Inspect Chat.client.tsx infrastructure guard placement to ensure it precedes evaluateAutoHealAttempt calls
 
 **Section sources**
 - [vitest.config.ts:36-149](file://vitest.config.ts#L36-L149)
@@ -695,9 +748,11 @@ Debugging tips:
 - [app/lib/.server/llm/benchmark-parity.spec.ts:361-641](file://app/lib/.server/llm/benchmark-parity.spec.ts#L361-L641)
 - [docs/remediation/QUALITY_EVALUATION_SET.json:1-191](file://docs/remediation/QUALITY_EVALUATION_SET.json#L1-L191)
 - [app/lib/quality/static-code-audit.ts:491-531](file://app/lib/quality/static-code-audit.ts#L491-L531)
+- [tests/unit/phase15-build-stuck-state.spec.ts:53-66](file://tests/unit/phase15-build-stuck-state.spec.ts#L53-L66)
+- [app/components/chat/Chat.client.tsx:470-499](file://app/components/chat/Chat.client.tsx#L470-L499)
 
 ## Conclusion
-This testing strategy balances speed, reliability, and coverage by separating environments, enforcing explicit DOM usage, integrating performance budgets, and adding corpus-driven quality evaluation. Playwright validates user journeys against a real browser, while Vitest covers unit, integration, and performance concerns. Phase 14 introduces frozen corpus scoring, disposable workspace provisioning, E2E product-path validation, and cross-engine parity contracts for API, Web Codex, and Desktop Codex engines. Phase 15 extends the strategy with comprehensive design adherence testing featuring a nuanced severity policy where component-level style drift is advisory (warning) while palette identity violations remain blocking (error), concurrent plan research subagents, byte-safe section editing, and secure API routing. The advisory policy ensures builds complete in a single fast pass without triggering full silent rewrites of every screen, while still maintaining design system compliance. CI pipelines automate these checks, and reporting tools support ongoing maintenance and improvement. Quality claims remain grounded in real execution evidence and strict acceptance thresholds.
+This testing strategy balances speed, reliability, and coverage by separating environments, enforcing explicit DOM usage, integrating performance budgets, and adding corpus-driven quality evaluation. Playwright validates user journeys against a real browser, while Vitest covers unit, integration, and performance concerns. Phase 14 introduces frozen corpus scoring, disposable workspace provisioning, E2E product-path validation, and cross-engine parity contracts for API, Web Codex, and Desktop Codex engines. Phase 15 extends the strategy with comprehensive design adherence testing featuring a nuanced severity policy where component-level style drift is advisory (warning) while palette identity violations remain blocking (error), concurrent plan research subagents, byte-safe section editing, secure API routing, and build stuck-state prevention through infrastructure guard logic. The advisory policy ensures builds complete in a single fast pass without triggering full silent rewrites of every screen, while still maintaining design system compliance. The infrastructure guard prevents auto-heal loops on container failures by displaying honest runtime messages instead of burning quota on impossible repairs. CI pipelines automate these checks, and reporting tools support ongoing maintenance and improvement. Quality claims remain grounded in real execution evidence and strict acceptance thresholds.
 
 ## Appendices
 
@@ -735,6 +790,11 @@ This testing strategy balances speed, reliability, and coverage by separating en
   - Component-level style drift (off-token-color, inline-style-override, reimplemented-ui-primitive): warning severity, build passes
   - Palette identity violations (identity-not-applied): error severity, build fails
   - Auto-heal routing: only blocking errors enter repair turn, advisory findings excluded
+- Build stuck-state prevention:
+  - Infrastructure guard checks `audit.staticPassed && audit.browserState === 'unavailable'` before auto-heal decision
+  - Cancellation detection for exitCode 130 prevents quality gate execution
+  - Banner clearing on all error paths prevents UI freezing
+  - Stream recovery emits progress events before polling loops
 
 **Section sources**
 - [vitest.config.ts:1-168](file://vitest.config.ts#L1-L168)
@@ -746,3 +806,5 @@ This testing strategy balances speed, reliability, and coverage by separating en
 - [docs/remediation/QUALITY_EVALUATION_SET.json:39-191](file://docs/remediation/QUALITY_EVALUATION_SET.json#L39-L191)
 - [app/lib/quality/static-code-audit.ts:352-489](file://app/lib/quality/static-code-audit.ts#L352-L489)
 - [app/lib/quality/static-code-audit.ts:491-531](file://app/lib/quality/static-code-audit.ts#L491-L531)
+- [tests/unit/phase15-build-stuck-state.spec.ts:17-66](file://tests/unit/phase15-build-stuck-state.spec.ts#L17-L66)
+- [app/components/chat/Chat.client.tsx:470-524](file://app/components/chat/Chat.client.tsx#L470-L524)

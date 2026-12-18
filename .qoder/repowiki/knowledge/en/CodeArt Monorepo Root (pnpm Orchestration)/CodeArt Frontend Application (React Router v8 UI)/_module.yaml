@@ -1,6 +1,6 @@
 schema_version: 1
 module_path: app_frontend
-title: CodeArt Frontend Application (React Router v8)
+title: CodeArt Frontend Application (React Router v8 UI)
 scope:
     - app/
 source_files: []

@@ -12,3 +12,4 @@
 - Design-adherence violations are classified as `warning` severity so the build completes in a single pass, while only structural/blocking codes like `identity-not-applied` remain `error` and are excluded from auto-heal repair prompts.
 - Plan model access goes through `openPlanModelChannel` which opens exactly one credit guard per request, accumulates usage across all completions on the returned channel, and settles once via `settle({ failed })`.
 - Stream errors and user aborts in the chat transport clear fake loading, finish the activity timeline turn, reset canonical activity, persist a `failed` run status, and call `handleError(e, 'chat')` so retries start from a known terminal state.
+- Infrastructure failures such as a stopped isolated runtime container are short-circuited from auto-heal flows and surfaced as honest runtime messages instead of attempting model-driven repair.

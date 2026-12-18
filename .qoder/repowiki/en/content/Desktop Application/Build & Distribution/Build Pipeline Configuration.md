@@ -13,6 +13,7 @@
 - [.performance-budgets.json](file://.performance-budgets.json)
 - [app/components/chat/Chat.client.tsx](file://app/components/chat/Chat.client.tsx)
 - [app/lib/desktop/codex-client.ts](file://app/lib/desktop/codex-client.ts)
+- [app/lib/orchestrator/unified-build-pipeline.ts](file://app/lib/orchestrator/unified-build-pipeline.ts)
 - [tests/unit/phase15-build-stuck-state.spec.ts](file://tests/unit/phase15-build-stuck-state.spec.ts)
 </cite>
 
@@ -36,7 +37,7 @@ This document explains the build pipeline configuration for a Vite-based applica
 - Environment variable handling
 - Asset bundling, chunking, and optimization
 - Bundle analysis and performance budgets
-- Build resilience with defensive error handling and stuck state prevention
+- Build resilience with defensive error handling, stuck state prevention, and infrastructure failure guards
 - Common issues, dependency resolution, and platform-specific packaging
 
 ## Project Structure
@@ -82,7 +83,7 @@ H --> I[".performance-budgets.json<br/>Budgets"]
 - Packaging: electron-builder with per-platform targets and update metadata
 - Dev workflow: orchestrates building Electron deps, starting dev server, launching Electron with hot reload
 - Bundle analysis: custom analyzer enforcing performance budgets
-- Build resilience: defensive error handling with explicit cancellation detection and proper cleanup
+- Build resilience: defensive error handling with explicit cancellation detection, proper cleanup, and infrastructure failure guards
 
 Key responsibilities:
 - Environment variables exposure to client code
@@ -90,6 +91,7 @@ Key responsibilities:
 - SSR externals for server-only modules
 - Platform-specific packaging options
 - Build state management with automatic cleanup on errors and cancellations
+- Infrastructure failure detection to prevent infinite auto-heal loops
 
 **Section sources**
 - [vite.config.ts:1-304](file://vite.config.ts#L1-L304)
@@ -352,7 +354,7 @@ Check --> |No| Fail["Exit failure"]
 
 ## Build Resilience and Error Handling
 
-The build pipeline now includes comprehensive defensive error handling to prevent UI freezing during build operations. This enhancement addresses two critical client bugs that left the interface frozen on "building..." status after cancelled or failed build turns.
+The build pipeline now includes comprehensive defensive error handling to prevent UI freezing during build operations. This enhancement addresses critical client bugs that left the interface frozen on "building..." status after cancelled or failed build turns, plus infrastructure failure detection to prevent infinite auto-heal loops.
 
 ### Cancel Detection and State Cleanup
 
@@ -378,8 +380,30 @@ H --> I
 ```
 
 **Diagram sources**
-- [app/components/chat/Chat.client.tsx:2073-2090](file://app/components/chat/Chat.client.tsx#L2073-L2090)
+- [app/components/chat/Chat.client.tsx:2107-2114](file://app/components/chat/Chat.client.tsx#L2107-L2114)
 - [app/components/chat/Chat.client.tsx:2322-2339](file://app/components/chat/Chat.client.tsx#L2322-L2339)
+
+### Infrastructure Failure Guard Against Infinite Auto-Heal Loops
+
+A critical new guard prevents infinite auto-heal loops when the isolated execution engine container is stopped. The implementation checks if `audit.staticPassed` is true and only blocking finding is unavailable browser audit, displaying honest runtime messages instead of attempting healing:
+
+```mermaid
+flowchart TD
+A[Audit Results] --> B{audit.staticPassed &&<br/>audit.browserState === 'unavailable'?}
+B --> |Yes| C[Display Honest Runtime Message]
+B --> |No| D[Proceed with Auto-Heal Logic]
+C --> E[Set Build Stage to 'ready']
+C --> F[Show Warning Toast]
+C --> G[Log Activity Entry]
+C --> H[Auto-clear Build Stage]
+D --> I[Evaluate Auto-Heal Attempt]
+I --> J{shouldHeal?}
+J --> |Yes| K[Dispatch Silent Auto-Heal]
+J --> |No| L[Clear Build Stage]
+```
+
+**Diagram sources**
+- [app/components/chat/Chat.client.tsx:470-489](file://app/components/chat/Chat.client.tsx#L470-L489)
 
 ### Stream Recovery Enhancement
 
@@ -398,13 +422,15 @@ Comprehensive contract tests ensure the build resilience features remain functio
 1. **Cancellation detection verification**: Tests confirm `wasCancelled` logic prevents quality gate execution
 2. **Banner cleanup validation**: Ensures `clearBuildStage()` is called on all error paths
 3. **Stream recovery ordering**: Verifies progress events fire before polling loops begin
+4. **Infrastructure guard verification**: Confirms auto-heal is not dispatched when only browser audit is unavailable
 
 ```mermaid
 sequenceDiagram
 participant User as "User"
 participant Chat as "Chat.client.tsx"
 participant Codex as "codex-client.ts"
-Note over User,Codex : Build Operation Lifecycle
+participant Audit as "unified-build-pipeline.ts"
+Note over User,Audit : Build Operation Lifecycle
 User->>Chat : Trigger Build
 Chat->>Chat : Set build stage banner
 Chat->>Codex : Execute build
@@ -415,21 +441,31 @@ Chat->>Chat : Skip quality gate
 Chat->>Chat : clearBuildStage()
 else Build successful
 Codex-->>Chat : Normal result
-Chat->>Chat : Run quality gate
+Chat->>Audit : Run unified post-build audit
+Audit-->>Chat : Audit results
+alt Static passed but browser unavailable
+Chat->>Chat : Display honest runtime message
+Chat->>Chat : Show warning toast
+Chat->>Chat : Auto-clear build stage
+else Normal audit flow
+Chat->>Chat : Evaluate auto-heal attempt
+end
 end
 Note over Chat : UI remains responsive throughout
 ```
 
 **Diagram sources**
-- [app/components/chat/Chat.client.tsx:2073-2090](file://app/components/chat/Chat.client.tsx#L2073-L2090)
+- [app/components/chat/Chat.client.tsx:2107-2114](file://app/components/chat/Chat.client.tsx#L2107-L2114)
 - [app/lib/desktop/codex-client.ts:1076-1121](file://app/lib/desktop/codex-client.ts#L1076-L1121)
-- [tests/unit/phase15-build-stuck-state.spec.ts:15-52](file://tests/unit/phase15-build-stuck-state.spec.ts#L15-L52)
+- [app/lib/orchestrator/unified-build-pipeline.ts:170-361](file://app/lib/orchestrator/unified-build-pipeline.ts#L170-L361)
+- [tests/unit/phase15-build-stuck-state.spec.ts:15-67](file://tests/unit/phase15-build-stuck-state.spec.ts#L15-L67)
 
 **Section sources**
-- [app/components/chat/Chat.client.tsx:2073-2090](file://app/components/chat/Chat.client.tsx#L2073-L2090)
-- [app/components/chat/Chat.client.tsx:2322-2339](file://app/components/chat/Chat.client.tsx#L2322-L2339)
+- [app/components/chat/Chat.client.tsx:2107-2114](file://app/components/chat/Chat.client.tsx#L2107-L2114)
+- [app/components/chat/Chat.client.tsx:470-489](file://app/components/chat/Chat.client.tsx#L470-L489)
 - [app/lib/desktop/codex-client.ts:1076-1121](file://app/lib/desktop/codex-client.ts#L1076-L1121)
-- [tests/unit/phase15-build-stuck-state.spec.ts:1-53](file://tests/unit/phase15-build-stuck-state.spec.ts#L1-L53)
+- [app/lib/orchestrator/unified-build-pipeline.ts:170-361](file://app/lib/orchestrator/unified-build-pipeline.ts#L170-L361)
+- [tests/unit/phase15-build-stuck-state.spec.ts:1-68](file://tests/unit/phase15-build-stuck-state.spec.ts#L1-L68)
 
 ## Dependency Analysis
 Key relationships:
@@ -440,8 +476,9 @@ Key relationships:
 - electron-builder.yml packages outputs into platform installers
 - scripts/electron-dev.mjs orchestrates dev workflow
 - scripts/analyze-bundle.js enforces performance budgets
-- Chat.client.tsx implements build resilience with cancellation detection
+- Chat.client.tsx implements build resilience with cancellation detection and infrastructure failure guards
 - codex-client.ts provides stream recovery with user feedback
+- unified-build-pipeline.ts coordinates static and browser audits with fresh verification tokens
 
 ```mermaid
 graph LR
@@ -456,8 +493,11 @@ AB --> PB[".performance-budgets.json"]
 CC["Chat.client.tsx"] --> CR["Build Resilience"]
 CR --> CB["clearBuildStage()"]
 CR --> WC["wasCancelled detection"]
+CR --> IFG["Infrastructure Failure Guard"]
 CD["codex-client.ts"] --> SR["Stream Recovery"]
 SR --> SF["Stream Feedback"]
+UBP["unified-build-pipeline.ts"] --> AUD["Unified Audit"]
+AUD --> VT["Verification Tokens"]
 ```
 
 **Diagram sources**
@@ -470,8 +510,9 @@ SR --> SF["Stream Feedback"]
 - [scripts/electron-dev.mjs:1-182](file://scripts/electron-dev.mjs#L1-L182)
 - [scripts/analyze-bundle.js:1-139](file://scripts/analyze-bundle.js#L1-L139)
 - [.performance-budgets.json:1-173](file://.performance-budgets.json#L1-L173)
-- [app/components/chat/Chat.client.tsx:2073-2090](file://app/components/chat/Chat.client.tsx#L2073-L2090)
+- [app/components/chat/Chat.client.tsx:2107-2114](file://app/components/chat/Chat.client.tsx#L2107-L2114)
 - [app/lib/desktop/codex-client.ts:1076-1121](file://app/lib/desktop/codex-client.ts#L1076-L1121)
+- [app/lib/orchestrator/unified-build-pipeline.ts:170-361](file://app/lib/orchestrator/unified-build-pipeline.ts#L170-L361)
 
 **Section sources**
 - [package.json:13-59](file://package.json#L13-L59)
@@ -484,6 +525,7 @@ SR --> SF["Stream Feedback"]
 - Monitor bundle sizes using the analyzer and enforce budgets
 - Keep SSR externals to avoid bundling server-only modules
 - Implement build resilience to prevent UI freezes during long-running operations
+- Use infrastructure failure guards to prevent wasted auto-heal attempts on stopped containers
 
 ## Troubleshooting Guide
 Common issues and resolutions:
@@ -494,6 +536,8 @@ Common issues and resolutions:
 - Dependency resolution failures: Review overrides and peerDependencyRules in package.json and ensure compatible versions.
 - Performance budget violations: Run the bundle analyzer and adjust chunking or imports to meet budgets.
 - Build stuck state prevention: If the UI appears frozen during builds, check that `clearBuildStage()` is being called in error paths and that `wasCancelled` detection is working properly for exitCode 130 scenarios.
+- Infrastructure failure detection: When seeing "browser audit unavailable" messages, verify the isolated execution engine container is running. The system will display honest runtime messages instead of attempting healing when static audit passes but browser audit cannot run.
+- Stream recovery issues: If stream disconnections occur, the system will emit 'stream-recovery' progress events and poll for up to 10 minutes before falling back to workspace sync.
 
 **Section sources**
 - [vite.config.ts:254-278](file://vite.config.ts#L254-L278)
@@ -502,10 +546,11 @@ Common issues and resolutions:
 - [vite-electron.config.ts:45-59](file://vite-electron.config.ts#L45-L59)
 - [package.json:219-243](file://package.json#L219-L243)
 - [scripts/analyze-bundle.js:105-135](file://scripts/analyze-bundle.js#L105-L135)
-- [app/components/chat/Chat.client.tsx:2073-2090](file://app/components/chat/Chat.client.tsx#L2073-L2090)
+- [app/components/chat/Chat.client.tsx:2107-2114](file://app/components/chat/Chat.client.tsx#L2107-L2114)
+- [app/components/chat/Chat.client.tsx:470-489](file://app/components/chat/Chat.client.tsx#L470-L489)
 - [app/lib/desktop/codex-client.ts:1076-1121](file://app/lib/desktop/codex-client.ts#L1076-L1121)
 
 ## Conclusion
 The build pipeline combines Vite, React Router, and Electron with clear separation between web client, Electron renderer, main, and preload builds. Environment variables are carefully exposed, dependencies are pre-bundled and chunked for performance, and packaging is configured per platform. The development workflow supports hot reload and debugging, while bundle analysis enforces performance budgets to keep the application fast and maintainable.
 
-Recent enhancements have significantly improved build resilience through defensive error handling, explicit cancellation detection, and comprehensive test coverage. These improvements prevent UI freezing during build operations and provide better user feedback during stream recovery scenarios, ensuring a more robust and user-friendly development experience.
+Recent enhancements have significantly improved build resilience through defensive error handling, explicit cancellation detection, infrastructure failure guards, and comprehensive test coverage. These improvements prevent UI freezing during build operations, detect when isolated execution engines are stopped to avoid infinite auto-heal loops, provide better user feedback during stream recovery scenarios, and ensure honest runtime messaging instead of attempting impossible healing operations. Together, these features create a more robust and user-friendly development experience that gracefully handles both user-initiated cancellations and infrastructure failures.

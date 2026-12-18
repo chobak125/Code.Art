@@ -1,6 +1,6 @@
 schema_version: 1
 module_path: ""
-title: CodeArt Monorepo Root (Single pnpm Project)
+title: CodeArt Monorepo Root (pnpm Orchestration)
 scope:
     - .gitignore
     - package.json

@@ -25,6 +25,9 @@
 - [app/lib/orchestrator/plan-research-contract.ts](file://app/lib/orchestrator/plan-research-contract.ts)
 - [app/lib/.server/llm/plan-research.ts](file://app/lib/.server/llm/plan-research.ts)
 - [app/lib/orchestrator/unified-build-pipeline.ts](file://app/lib/orchestrator/unified-build-pipeline.ts)
+- [app/components/chat/Chat.client.tsx](file://app/components/chat/Chat.client.tsx)
+- [app/lib/desktop/codex-client.ts](file://app/lib/desktop/codex-client.ts)
+- [tests/unit/phase15-build-stuck-state.spec.ts](file://tests/unit/phase15-build-stuck-state.spec.ts)
 </cite>
 
 ## Table of Contents
@@ -305,6 +308,57 @@ Under normal conditions, the build is expected to complete in one pass. The auto
 - [app/lib/quality/static-code-audit.ts:491-531](file://app/lib/quality/static-code-audit.ts#L491-L531)
 - [app/lib/orchestrator/auto-heal-controller.ts:1-153](file://app/lib/orchestrator/auto-heal-controller.ts#L1-L153)
 
+### Enhanced Infrastructure Failure Handling and Actionable User Messaging
+
+The auto-heal controller still decides whether another silent repair round is warranted, but infrastructure failures are no longer treated as ordinary code defects. When the isolated runtime engine is unavailable, the build banner shows a ready state, a toast warning explains that static quality passed while the browser audit could not run, and a timeline narration records why the container was skipped. The controller then returns `shouldHeal: false` and clears the build stage instead of dispatching a repair turn.
+
+This policy change prevents repeated diagnostic turns that produce zero file changes when the underlying problem is a stopped container rather than editable source code. The Phase 15 follow-up also ensures that cancelled or failed builds clear the build banner on every error path and emit a visible stream-recovery progress event before any bounded polling loop begins.
+
+Key behaviors include:
+
+- Skip post-build quality gates when the turn was cancelled.
+- Show a ready banner and toast warning when `audit.browserState === 'unavailable'`.
+- Record a runtime-unavailable timeline entry with the verification token and summary.
+- Clear the build stage after the temporary notice expires.
+- Reject empty diagnostics, stale verification tokens, maximum attempts, and duplicate error loops.
+- Escalate to a stronger model on attempt two or later.
+- Emit a stream-recovery progress event before polling the server journal.
+- Keep healing limited to actionable, file-scoped blocking issues.
+
+```mermaid
+flowchart TD
+Audit["Post-Build Audit"]
+Unavailable["Browser State Unavailable"]
+Banner["Ready Banner"]
+Toast["Toast Warning"]
+Timeline["Timeline Narration"]
+Decision["evaluateAutoHealAttempt"]
+Heal["Silent Repair Turn"]
+Clear["Clear Build Stage"]
+StreamRecovery["Stream-Recovery Progress Event"]
+Poll["Bounded Journal Poll"]
+Audit --> Unavailable
+Unavailable --> Banner
+Unavailable --> Toast
+Unavailable --> Timeline
+Audit --> Decision
+Decision --> Heal
+Decision --> Clear
+StreamRecovery --> Poll
+```
+
+**Diagram sources**
+- [app/components/chat/Chat.client.tsx:470-524](file://app/components/chat/Chat.client.tsx#L470-L524)
+- [app/lib/orchestrator/auto-heal-controller.ts:51-135](file://app/lib/orchestrator/auto-heal-controller.ts#L51-L135)
+- [app/lib/desktop/codex-client.ts:1076-1121](file://app/lib/desktop/codex-client.ts#L1076-L1121)
+- [tests/unit/phase15-build-stuck-state.spec.ts:15-67](file://tests/unit/phase15-build-stuck-state.spec.ts#L15-L67)
+
+**Section sources**
+- [app/components/chat/Chat.client.tsx:470-524](file://app/components/chat/Chat.client.tsx#L470-L524)
+- [app/lib/orchestrator/auto-heal-controller.ts:1-153](file://app/lib/orchestrator/auto-heal-controller.ts#L1-L153)
+- [app/lib/desktop/codex-client.ts:1076-1121](file://app/lib/desktop/codex-client.ts#L1076-L1121)
+- [tests/unit/phase15-build-stuck-state.spec.ts:1-68](file://tests/unit/phase15-build-stuck-state.spec.ts#L1-L68)
+
 ### Enhanced Plan Research Subsystem
 
 The plan research subsystem implements a bounded investigation framework with three specialized agents that run concurrently to gather evidence before planning. Each agent operates in its own fresh, bounded context and fails softly — a dead search provider degrades the report but never blocks the plan.
@@ -558,28 +612,32 @@ The data flow follows these patterns:
 2. **Design Direction Resolution**: The frontend resolves or regenerates a deterministic visual identity per project and persists it under `codeart.designDirection.v1`.
 3. **Static Code Audit**: Generated code is scanned for design adherence violations against the locked design direction.
 4. **Advisory vs Blocking Classification**: Component-level stylistic drifts become warnings; missing token-layer application remains a blocking error.
-5. **Auto-Heal Filtering**: Only blocking findings reach the silent repair loop.
-6. **Surgical Repair Prompt**: The model receives minimal, file-scoped instructions for blocking issues.
-7. **Plan Research Investigation**: Three specialized agents run concurrently to gather evidence before planning.
-8. **Surgical Plan Editing**: Comments target specific sections with deterministic merge verification.
-9. **API Communication**: Client calls `/api/*` endpoints handled by route files, optionally including the rendered design direction block.
-10. **Server Processing**: Node server applies security headers, handles CORS, and routes to appropriate handlers.
-11. **System Prompt Injection**: LLM streaming builders inject the design direction block into build-mode system prompts.
-12. **Runtime Operations**: Runtime gateway manages Docker containers, previews, and terminal sessions.
-13. **Desktop Integration**: Electron IPC bridges native operations with the renderer process.
-14. **Remote Synchronization**: Desktop client synchronizes workspace snapshots with the remote server.
+5. **Infrastructure Guard**: When the isolated runtime engine is unavailable, the UI surfaces a ready banner, toast warning, and timeline narration instead of attempting repair.
+6. **Auto-Heal Filtering**: Only blocking findings reach the silent repair loop.
+7. **Surgical Repair Prompt**: The model receives minimal, file-scoped instructions for blocking issues.
+8. **Plan Research Investigation**: Three specialized agents run concurrently to gather evidence before planning.
+9. **Surgical Plan Editing**: Comments target specific sections with deterministic merge verification.
+10. **API Communication**: Client calls `/api/*` endpoints handled by route files, optionally including the rendered design direction block.
+11. **Server Processing**: Node server applies security headers, handles CORS, and routes to appropriate handlers.
+12. **System Prompt Injection**: LLM streaming builders inject the design direction block into build-mode system prompts.
+13. **Runtime Operations**: Runtime gateway manages Docker containers, previews, and terminal sessions.
+14. **Desktop Integration**: Electron IPC bridges native operations with the renderer process.
+15. **Remote Synchronization**: Desktop client synchronizes workspace snapshots with the remote server.
+16. **Stream Recovery**: If a Codex stream ends without a terminal event, the client emits a visible recovery progress event and polls the server journal before giving up.
 
 **Section sources**
 - [app/lib/orchestrator/design-direction.ts:552-581](file://app/lib/orchestrator/design-direction.ts#L552-L581)
 - [shared/canonical-request.ts:114-119](file://shared/canonical-request.ts#L114-L119)
 - [app/lib/.server/llm/stream-text.ts:267-270](file://app/lib/.server/llm/stream-text.ts#L267-L270)
 - [app/lib/quality/static-code-audit.ts:226-531](file://app/lib/quality/static-code-audit.ts#L226-L531)
+- [app/components/chat/Chat.client.tsx:470-524](file://app/components/chat/Chat.client.tsx#L470-L524)
 - [app/lib/orchestrator/auto-heal-controller.ts:137-152](file://app/lib/orchestrator/auto-heal-controller.ts#L137-L152)
 - [app/lib/orchestrator/plan-sections.ts:147-299](file://app/lib/orchestrator/plan-sections.ts#L147-L299)
 - [app/lib/.server/llm/plan-research.ts:1-90](file://app/lib/.server/llm/plan-research.ts#L1-L90)
 - [server/index.mjs:86-135](file://server/index.mjs#L86-L135)
 - [server/runtime-gateway.mjs:420-596](file://server/runtime-gateway.mjs#L420-L596)
 - [electron/main/index.ts:109-459](file://electron/main/index.ts#L109-L459)
+- [app/lib/desktop/codex-client.ts:1076-1121](file://app/lib/desktop/codex-client.ts#L1076-L1121)
 
 ## Detailed Component Analysis
 
@@ -777,6 +835,24 @@ Because `formatStaticAuditForAutoHeal` now passes only blocking findings, the ge
 
 **Section sources**
 - [app/lib/orchestrator/auto-heal-controller.ts:1-153](file://app/lib/orchestrator/auto-heal-controller.ts#L1-L153)
+
+### Enhanced Infrastructure Failure Policy
+
+The updated policy treats infrastructure failures differently from code defects. When the isolated runtime engine is unavailable, the build banner becomes ready, a toast warning explains the situation, and a timeline narration records the reason. The auto-heal decision is then rejected before any repair turn is dispatched.
+
+Phase 15 follow-up details include:
+
+- Cancelled builds skip the post-build quality gate.
+- Every build error path clears the build banner.
+- A failed or disconnected build must never leave the UI frozen.
+- Stream recovery emits a visible progress event before bounded polling.
+- Repeated diagnostic turns with zero file changes are prevented by distinguishing infrastructure unavailability from actionable code issues.
+- The guard sits before the heal dispatch decision so unavailable browser audits cannot be mistaken for fixable code errors.
+
+**Section sources**
+- [app/components/chat/Chat.client.tsx:470-524](file://app/components/chat/Chat.client.tsx#L470-L524)
+- [app/lib/desktop/codex-client.ts:1076-1121](file://app/lib/desktop/codex-client.ts#L1076-L1121)
+- [tests/unit/phase15-build-stuck-state.spec.ts:1-68](file://tests/unit/phase15-build-stuck-state.spec.ts#L1-L68)
 
 ### Plan Research Subsystem
 
@@ -1044,6 +1120,8 @@ The system implements several performance optimizations:
 - Concurrent plan research agents reduce planning latency.
 - Scoped static code audit limits analysis to changed files only.
 - Advisory design-adherence classification prevents unnecessary full-screen auto-heals.
+- Infrastructure guards prevent wasted repair turns when the runtime engine is unavailable.
+- Stream recovery emits visible progress before bounded polling instead of leaving the UI frozen.
 
 ### Server Optimizations
 
@@ -1093,6 +1171,15 @@ The system implements several performance optimizations:
 - **Stale Verification Tokens**: A heal attempt requires a fresh verification token.
 - **Maximum Attempts**: Healing stops after the configured attempt limit.
 - **Prompt Scope**: The model is instructed to make minimal, file-scoped edits rather than restyle unrelated screens.
+- **Infrastructure Unavailable**: When the isolated runtime engine is stopped, the UI shows a ready banner, toast warning, and timeline narration instead of attempting repair.
+
+#### Infrastructure Failure Handling
+
+- **Stopped Container**: A browser audit marked unavailable does not trigger auto-heal.
+- **Cancelled Build**: Exit code 130 skips the post-build quality gate.
+- **Failed Build Banner**: Every error path must call `clearBuildStage()` after showing the toast.
+- **Stream Recovery**: A visible stream-recovery progress event appears before the bounded polling loop starts.
+- **Zero File Changes**: Repeated diagnostic turns are blocked when the underlying issue is infrastructure rather than editable code.
 
 #### Plan Research Issues
 
@@ -1133,7 +1220,10 @@ The system implements several performance optimizations:
 - [app/lib/quality/static-code-audit.ts:74-78](file://app/lib/quality/static-code-audit.ts#L74-L78)
 - [app/lib/quality/static-code-audit.ts:189-191](file://app/lib/quality/static-code-audit.ts#L189-L191)
 - [app/lib/quality/static-code-audit.ts:491-531](file://app/lib/quality/static-code-audit.ts#L491-L531)
+- [app/components/chat/Chat.client.tsx:470-524](file://app/components/chat/Chat.client.tsx#L470-L524)
 - [app/lib/orchestrator/auto-heal-controller.ts:137-152](file://app/lib/orchestrator/auto-heal-controller.ts#L137-L152)
+- [app/lib/desktop/codex-client.ts:1076-1121](file://app/lib/desktop/codex-client.ts#L1076-L1121)
+- [tests/unit/phase15-build-stuck-state.spec.ts:15-67](file://tests/unit/phase15-build-stuck-state.spec.ts#L15-L67)
 - [app/lib/orchestrator/plan-research-contract.ts:46-54](file://app/lib/orchestrator/plan-research-contract.ts#L46-L54)
 - [app/lib/orchestrator/plan-sections.ts:297-299](file://app/lib/orchestrator/plan-sections.ts#L297-L299)
 - [app/routes/api.plan.section.ts:121-127](file://app/routes/api.plan.section.ts#L121-L127)
@@ -1150,11 +1240,13 @@ Key architectural strengths include:
 - **Deterministic Visual Identity**: Per-project design direction generation produces stable, reproducible visual output while still allowing domain-appropriate diversity.
 - **Advisory Design Adherence Enforcement**: Component-level stylistic drifts are reported as warnings so builds complete quickly, while missing token-layer application remains a blocking error.
 - **Filtered Auto-Heal Loop**: Only blocking findings reach the silent repair turn, and prompts request minimal, file-scoped edits.
+- **Infrastructure Failure Policy**: Stopped containers and unavailable runtime engines surface actionable banners, toast warnings, and timeline entries instead of triggering repeated diagnostic turns with zero file changes.
 - **Intelligent Planning**: Enhanced plan research subsystem with three specialized agents provides evidence-based planning with bounded contexts and concurrent execution.
 - **Surgical Plan Editing**: Section-based management with deterministic merge operations ensures precise, verifiable plan modifications.
+- **Resilient Stream Recovery**: Visible progress events and bounded polling prevent frozen UI states when Codex streams disconnect.
 - **Flexible Deployment**: Support for web, cloud workers, and desktop environments.
 - **Security Focus**: Comprehensive security headers, CORS handling, and IPC validation.
-- **Performance Optimization**: Bundle splitting, caching strategies, runtime optimizations, deterministic storage-backed generation, bounded research operations, and advisory-driven healing.
+- **Performance Optimization**: Bundle splitting, caching strategies, runtime optimizations, deterministic storage-backed generation, bounded research operations, advisory-driven healing, and infrastructure guards.
 - **Developer Experience**: Hot reload, debugging support, and comprehensive testing infrastructure.
 
-The system successfully balances complexity with usability, providing powerful features while maintaining clean architectural principles. The file-based routing, SSR setup, cross-platform considerations, deterministic design direction pipeline, advisory versus blocking static code audit, filtered auto-heal loop, enhanced plan research subsystem, and surgical plan editing capabilities demonstrate mature engineering practices suitable for enterprise-scale applications.
+The system successfully balances complexity with usability, providing powerful features while maintaining clean architectural principles. The file-based routing, SSR setup, cross-platform considerations, deterministic design direction pipeline, advisory versus blocking static code audit, filtered auto-heal loop, infrastructure failure policy, enhanced plan research subsystem, resilient stream recovery, and surgical plan editing capabilities demonstrate mature engineering practices suitable for enterprise-scale applications.

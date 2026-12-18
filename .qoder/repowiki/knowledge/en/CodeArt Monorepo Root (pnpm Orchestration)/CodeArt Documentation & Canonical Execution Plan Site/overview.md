@@ -1,0 +1,1 @@
+MkDocs Material site that hosts bolt.diy user guides alongside the authoritative append-only CodeArt canonical API execution plan, phased evidence ledger, frozen remediation corpus, and engineering plans.
