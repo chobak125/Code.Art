@@ -20,6 +20,16 @@
 - [app/lib/quality/corpus-scoring.ts](file://app/lib/quality/corpus-scoring.ts)
 - [app/lib/.server/llm/benchmark-parity.spec.ts](file://app/lib/.server/llm/benchmark-parity.spec.ts)
 - [docs/remediation/QUALITY_EVALUATION_SET.json](file://docs/remediation/QUALITY_EVALUATION_SET.json)
+- [tests/unit/phase15-design-adherence.spec.ts](file://tests/unit/phase15-design-adherence.spec.ts)
+- [tests/unit/phase15-plan-research.spec.ts](file://tests/unit/phase15-plan-research.spec.ts)
+- [tests/unit/phase15-plan-sections.spec.ts](file://tests/unit/phase15-plan-sections.spec.ts)
+- [tests/unit/phase15-plan-section-route.spec.ts](file://tests/unit/phase15-plan-section-route.spec.ts)
+- [app/lib/orchestrator/plan-sections.ts](file://app/lib/orchestrator/plan-sections.ts)
+- [app/lib/orchestrator/plan-research-contract.ts](file://app/lib/orchestrator/plan-research-contract.ts)
+- [app/routes/api.plan.section.ts](file://app/routes/api.plan.section.ts)
+- [app/lib/orchestrator/design-direction.ts](file://app/lib/orchestrator/design-direction.ts)
+- [app/lib/quality/static-code-audit.ts](file://app/lib/quality/static-code-audit.ts)
+- [app/lib/orchestrator/unified-build-pipeline.ts](file://app/lib/orchestrator/unified-build-pipeline.ts)
 </cite>
 
 ## Table of Contents
@@ -39,6 +49,8 @@ This document defines the testing strategy for the project, covering unit testin
 
 Phase 14 introduces a frozen corpus-driven quality evaluation infrastructure: a rubric-based weighted scoring engine across six dimensions, disposable workspace provisioning for integration runs, E2E product-path validation using Playwright, an enhanced benchmark parity suite with twelve frozen scenarios, and cross-engine parity contracts for API, Web Codex, and Desktop Codex engines. Quality claims remain tied to real execution evidence; contract tests validate structure, parity, and scoring behavior only.
 
+Phase 15 extends the testing strategy with comprehensive coverage for design adherence rules, plan research subagents, section-scoped plan editing, and secure API routing. These tests enforce design system compliance, concurrent investigation orchestration, byte-safe plan merging, and security boundaries around model access and database writes. The design adherence gate now implements a nuanced severity policy where component-level style drift is advisory (warning) while palette identity violations remain blocking (error), ensuring builds complete in a single fast pass without triggering full silent rewrites of every screen.
+
 ## Project Structure
 The repository organizes tests into clear layers:
 - Unit tests under app/* and tests/unit
@@ -53,6 +65,7 @@ graph TB
 subgraph "Unit Tests"
 U1["app/**/*.spec.{ts,tsx}"]
 U2["tests/unit/**"]
+U3["Phase 15: Design adherence & plan features"]
 end
 subgraph "Integration Tests"
 I1["tests/integration/**"]
@@ -78,6 +91,7 @@ S3["tests/setup.ts"]
 end
 V["Vitest Config"] --> U1
 V --> U2
+V --> U3
 V --> I1
 V --> I2
 V --> P1
@@ -91,7 +105,7 @@ P --> E3
 ```
 
 **Diagram sources**
-- [vitest.config.ts:1-166](file://vitest.config.ts#L1-L166)
+- [vitest.config.ts:1-168](file://vitest.config.ts#L1-L168)
 - [playwright.config.e2e.ts:1-59](file://playwright.config.e2e.ts#L1-L59)
 - [tests/setup-base.ts:1-48](file://tests/setup-base.ts#L1-L48)
 - [tests/setup-dom.ts:1-175](file://tests/setup-dom.ts#L1-L175)
@@ -101,7 +115,7 @@ P --> E3
 - [docs/remediation/QUALITY_EVALUATION_SET.json:1-191](file://docs/remediation/QUALITY_EVALUATION_SET.json#L1-L191)
 
 **Section sources**
-- [vitest.config.ts:1-166](file://vitest.config.ts#L1-L166)
+- [vitest.config.ts:1-168](file://vitest.config.ts#L1-L168)
 - [playwright.config.e2e.ts:1-59](file://playwright.config.e2e.ts#L1-L59)
 - [tests/setup-base.ts:1-48](file://tests/setup-base.ts#L1-L48)
 - [tests/setup-dom.ts:1-175](file://tests/setup-dom.ts#L1-L175)
@@ -130,7 +144,7 @@ Key responsibilities:
 - QUALITY_EVALUATION_SET.json: frozen corpus definition and execution policy
 
 **Section sources**
-- [vitest.config.ts:1-166](file://vitest.config.ts#L1-L166)
+- [vitest.config.ts:1-168](file://vitest.config.ts#L1-L168)
 - [playwright.config.e2e.ts:1-59](file://playwright.config.e2e.ts#L1-L59)
 - [tests/setup-base.ts:1-48](file://tests/setup-base.ts#L1-L48)
 - [tests/setup-dom.ts:1-175](file://tests/setup-dom.ts#L1-L175)
@@ -189,10 +203,10 @@ Report --> End(["Exit"])
 ```
 
 **Diagram sources**
-- [vitest.config.ts:1-166](file://vitest.config.ts#L1-L166)
+- [vitest.config.ts:1-168](file://vitest.config.ts#L1-L168)
 
 **Section sources**
-- [vitest.config.ts:1-166](file://vitest.config.ts#L1-L166)
+- [vitest.config.ts:1-168](file://vitest.config.ts#L1-L168)
 
 ### Shared Test Setup Utilities
 - tests/setup-base.ts:
@@ -245,7 +259,7 @@ Best practices:
 
 **Section sources**
 - [tests/setup-dom.ts:1-175](file://tests/setup-dom.ts#L1-L175)
-- [vitest.config.ts:36-91](file://vitest.config.ts#L36-L91)
+- [vitest.config.ts:36-93](file://vitest.config.ts#L36-L93)
 
 ### API Testing Approaches
 - For server-side modules, prefer unit tests that import handlers directly and pass mock contexts
@@ -311,13 +325,159 @@ PW-->>PW : capture screenshots/video on failure
 - [e2e-tests/00-health-check.e2e.ts:1-47](file://e2e-tests/00-health-check.e2e.ts#L1-L47)
 - [e2e-tests/01-basic-chat.e2e.ts:1-147](file://e2e-tests/01-basic-chat.e2e.ts#L1-L147)
 
+### Phase 15 Design Adherence Testing
+Phase 15 introduces comprehensive design adherence testing that enforces design system compliance through static code analysis with a nuanced severity policy. The design adherence gate catches violations like hardcoded colors, inline style overrides, reimplemented UI primitives, and missing identity application, but treats component-level style drift as advisory warnings rather than blocking errors.
+
+**Updated** The severity policy distinguishes between component-level style drift (advisory warning) and palette identity violations (blocking error). This ensures builds complete in a single fast pass without triggering full silent rewrites of every screen, while still preventing generic scaffold look.
+
+Key testing patterns:
+- Four audit codes with distinct severities: off-token-color (warning), inline-style-override (warning), reimplemented-ui-primitive (warning), identity-not-applied (error)
+- Scoped auditing that only inspects changed files to prevent project-wide refactoring demands
+- Exemption system with mandatory reasons for legitimate color usage
+- Auto-heal integration that routes only blocking palette errors to the repair turn, excluding advisory component drift
+- Post-build audit enforcement that fails builds only on identity-not-applied errors
+
+```mermaid
+flowchart TD
+A["Static Code Audit"] --> B{"Design Direction Locked?"}
+B --> |Yes| C["Run Design Rules"]
+B --> |No| D["Skip Design Rules"]
+C --> E["Check Hardcoded Colors"]
+C --> F["Check Inline Styles"]
+C --> G["Check UI Primitives"]
+C --> H["Check Identity Application"]
+E --> I["Warning Severity"]
+F --> I
+G --> I
+H --> J["Error Severity"]
+I --> K["Advisory Findings"]
+J --> L["Blocking Findings"]
+K --> M["Build Passes"]
+L --> N["Auto-Heal Repair Turn"]
+M --> O["Single Fast Pass"]
+N --> P["Palette Fix Only"]
+```
+
+**Diagram sources**
+- [tests/unit/phase15-design-adherence.spec.ts:1-419](file://tests/unit/phase15-design-adherence.spec.ts#L1-L419)
+- [app/lib/quality/static-code-audit.ts:1-531](file://app/lib/quality/static-code-audit.ts#L1-L531)
+
+**Section sources**
+- [tests/unit/phase15-design-adherence.spec.ts:1-419](file://tests/unit/phase15-design-adherence.spec.ts#L1-L419)
+- [app/lib/quality/static-code-audit.ts:1-531](file://app/lib/quality/static-code-audit.ts#L1-L531)
+
+### Phase 15 Plan Research Subagent Testing
+Phase 15 adds comprehensive testing for pre-plan research subagents that run concurrent investigations with strict bounds and traceability guarantees.
+
+Critical testing scenarios:
+- Concurrent investigation execution with peak concurrency tracking
+- Soft failure handling when search providers fail
+- Timeout enforcement for hanging investigations
+- Evidence traceability ensuring agents only cite shown URLs
+- Prompt budget enforcement to prevent context overflow
+- Workspace investigator safety checks against empty workspaces
+
+```mermaid
+flowchart TD
+A["Research Planner"] --> B{"Agents Selected?"}
+B --> |Yes| C["Launch Concurrent Investigations"]
+B --> |No| D["Return Empty Report"]
+C --> E["Domain Researcher"]
+C --> F["Technical Benchmark Researcher"]
+C --> G["Workspace Investigator"]
+E --> H["Search Results"]
+F --> H
+G --> I["Workspace Snapshot"]
+H --> J["Evidence Validation"]
+I --> J
+J --> K["Synthesis & Budget Cap"]
+K --> L["Traceable Findings"]
+```
+
+**Diagram sources**
+- [tests/unit/phase15-plan-research.spec.ts:1-339](file://tests/unit/phase15-plan-research.spec.ts#L1-L339)
+
+**Section sources**
+- [tests/unit/phase15-plan-research.spec.ts:1-339](file://tests/unit/phase15-plan-research.spec.ts#L1-L339)
+
+### Phase 15 Section-Scoped Plan Editing Testing
+Phase 15 implements deterministic section-scoped plan editing with byte-for-byte verification guarantees. The testing suite proves that comments on one heading change only that specific heading.
+
+Core testing focuses on:
+- Deterministic section ID generation based on document order
+- Byte-for-byte preservation of untouched sections
+- Forgery detection for malicious section lists
+- Stable re-merge operations for preview/commit consistency
+- Heading level validation to preserve document outline
+- Prompt scoping to limit model context to single sections
+
+```mermaid
+flowchart TD
+A["Original Plan"] --> B["Split Sections"]
+B --> C["Target Section"]
+C --> D["Model Revision"]
+D --> E["Normalize & Validate"]
+E --> F["Merge with Verification"]
+F --> G{"Byte-Safe?"}
+G --> |Yes| H["New Plan"]
+G --> |No| I["Reject & Return Original"]
+H --> J["Verify Untouched Sections"]
+```
+
+**Diagram sources**
+- [tests/unit/phase15-plan-sections.spec.ts:1-316](file://tests/unit/phase15-plan-sections.spec.ts#L1-L316)
+
+**Section sources**
+- [tests/unit/phase15-plan-sections.spec.ts:1-316](file://tests/unit/phase15-plan-sections.spec.ts#L1-L316)
+
+### Phase 15 Secure API Route Testing
+Phase 15 adds comprehensive security testing for the plan section route, proving critical security boundaries around authentication, authorization, rate limiting, and database access.
+
+Security testing covers:
+- Request method validation before any processing
+- Authentication failures without side effects
+- Schema validation with proper error responses
+- Database availability checks before mutations
+- Per-owner rate limiting before model channel access
+- Stale revision detection to prevent race conditions
+- Section ID validation against current revision
+- Preview mode isolation from database writes
+- Commit mode deterministic merge verification
+- Forgery detection for malicious payloads
+
+```mermaid
+flowchart TD
+A["Request"] --> B{"Method Valid?"}
+B --> |No| C["405 Method Not Allowed"]
+B --> |Yes| D{"Auth OK?"}
+D --> |No| E["401 Unauthorized"]
+D --> |Yes| F{"Schema Valid?"}
+F --> |No| G["400 Bad Request"]
+F --> |Yes| H{"DB Available?"}
+H --> |No| I["503 Service Unavailable"]
+H --> |Yes| J{"Rate Limit OK?"}
+J --> |No| K["429 Too Many Requests"]
+J --> |Yes| L{"Revision Valid?"}
+L --> |No| M["409 Conflict"]
+L --> |Yes| N["Process Request"]
+N --> O{"Mode?"}
+O --> |Preview| P["Model Channel Only"]
+O --> |Commit| Q["Database Write"]
+```
+
+**Diagram sources**
+- [tests/unit/phase15-plan-section-route.spec.ts:1-542](file://tests/unit/phase15-plan-section-route.spec.ts#L1-L542)
+
+**Section sources**
+- [tests/unit/phase15-plan-section-route.spec.ts:1-542](file://tests/unit/phase15-plan-section-route.spec.ts#L1-L542)
+
 ### Corpus-Driven Quality Evaluation Infrastructure
 Phase 14 adds a frozen corpus-driven evaluation layer that scores real product output rather than asserting prompt strings.
 
 Key elements:
 - Rubric dimensions: requestFit, functionalCorrectness, visualQuality, preservationAndScopeControl, verificationIntegrity, accessibilityResponsiveRtl
 - Thresholds define minimum weighted score per scenario, minimum functional correctness, minimum verification integrity, maximum hard-gate violations, and required pass rates for overall and held-out sets
-- Evidence captures engine type, availability, prompt, resolved model, provider, latency, token usage, initial/final file manifests, sanitized diff, primary flow result, dimension scores, hard gate failures, completion state, verification states, and event count
+- Evidence captures engine type, availability, prompt, resolved model, provider, latency, initial/final file manifests, sanitized diff, primary flow result, dimension scores, hard gate failures, completion state, verification states, and event count
 - Hard gates reject false completion claims, security boundary failures, data loss events, primary flow failures, unrequested major features, excessive user interventions, and excessive automatic repair attempts
 - Aggregate report tracks total, executed, passed, failed, unavailable scenarios, pass rates, held-out statistics, development statistics, hard gate summary, scenario reports, quality claim eligibility, and parity divergences
 - Structural validation enforces schema version, exactly twelve scenarios, unique IDs, required fields, boolean development flags, prompt or turns, and rubric weights summing to 100
@@ -454,6 +614,7 @@ Testing dependencies and relationships:
 - Integration tests depend on database client utilities and environment variables
 - Corpus scoring depends on frozen rubric weights, thresholds, and scenario definitions
 - Benchmark parity suite depends on execution run snapshots, event appenders, and cross-engine equality checks
+- Phase 15 design adherence tests depend on static code audit implementation with severity-based filtering
 
 ```mermaid
 graph LR
@@ -466,23 +627,32 @@ Q["corpus-scoring.ts"] --> R["rubric & thresholds"]
 Q --> S["scenario evidence"]
 C["benchmark-parity.spec.ts"] --> E["execution snapshots"]
 C --> P["parity contracts"]
+PH15["Phase 15 tests"] --> DS["design adherence"]
+PH15 --> PR["plan research"]
+PH15 --> PS["plan sections"]
+PH15 --> PA["plan API route"]
+DS --> SA["static-code-audit.ts"]
+SA --> SD["severity policy"]
+SD --> AW["auto-heal routing"]
 ```
 
 **Diagram sources**
-- [vitest.config.ts:1-166](file://vitest.config.ts#L1-L166)
+- [vitest.config.ts:1-168](file://vitest.config.ts#L1-L168)
 - [playwright.config.e2e.ts:1-59](file://playwright.config.e2e.ts#L1-L59)
 - [scripts/bench.mjs:1-74](file://scripts/bench.mjs#L1-L74)
 - [app/lib/.server/db/client.ts:82-174](file://app/lib/.server/db/client.ts#L82-L174)
 - [app/lib/quality/corpus-scoring.ts:1-574](file://app/lib/quality/corpus-scoring.ts#L1-L574)
 - [app/lib/.server/llm/benchmark-parity.spec.ts:219-641](file://app/lib/.server/llm/benchmark-parity.spec.ts#L219-L641)
+- [app/lib/quality/static-code-audit.ts:1-531](file://app/lib/quality/static-code-audit.ts#L1-L531)
 
 **Section sources**
-- [vitest.config.ts:1-166](file://vitest.config.ts#L1-L166)
+- [vitest.config.ts:1-168](file://vitest.config.ts#L1-L168)
 - [playwright.config.e2e.ts:1-59](file://playwright.config.e2e.ts#L1-L59)
 - [scripts/bench.mjs:1-74](file://scripts/bench.mjs#L1-L74)
 - [app/lib/.server/db/client.ts:82-174](file://app/lib/.server/db/client.ts#L82-L174)
 - [app/lib/quality/corpus-scoring.ts:1-574](file://app/lib/quality/corpus-scoring.ts#L1-L574)
 - [app/lib/.server/llm/benchmark-parity.spec.ts:219-641](file://app/lib/.server/llm/benchmark-parity.spec.ts#L219-L641)
+- [app/lib/quality/static-code-audit.ts:1-531](file://app/lib/quality/static-code-audit.ts#L1-L531)
 
 ## Performance Considerations
 - Keep unit tests fast by avoiding DOM when unnecessary; rely on the node project for pure logic
@@ -492,8 +662,7 @@ C --> P["parity contracts"]
 - In Playwright, leverage reuseExistingServer and targeted selectors to reduce flakiness and improve speed
 - Corpus scoring is deterministic and lightweight; heavy execution belongs to integration and E2E runners
 - Cross-engine parity checks compare event vocabulary and sequence equality, which is fast but should be scoped to frozen scenarios
-
-[No sources needed since this section provides general guidance]
+- Design adherence tests benefit from scoped file inspection to avoid scanning entire projects unnecessarily
 
 ## Troubleshooting Guide
 Common issues and resolutions:
@@ -505,6 +674,7 @@ Common issues and resolutions:
 - Corpus scoring failures: check evidence availability, primary flow result, dimension scores, hard gate violations, and completion state
 - Parity contract failures: inspect event vocabulary differences, sequence mismatches, permission discrepancies, and budget inconsistencies
 - Frozen corpus validation errors: confirm schema version, exactly twelve scenarios, unique IDs, required fields, and rubric weights summing to 100
+- Design adherence test failures: verify severity assignments (warning vs error), scope path filtering, and auto-heal routing logic
 
 Debugging tips:
 - Use --debug mode in Playwright for step-by-step execution
@@ -512,6 +682,8 @@ Debugging tips:
 - Review Vitest coverage reports to identify untested branches
 - Compare corpus report parityDivergences array to locate engine mismatches
 - Validate QUALITY_EVALUATION_SET.json structure before running live corpus execution
+- Check static code audit severity assignments for design adherence issues
+- Verify formatStaticAuditForAutoHeal filters only blocking errors for repair turns
 
 **Section sources**
 - [vitest.config.ts:36-149](file://vitest.config.ts#L36-L149)
@@ -522,11 +694,10 @@ Debugging tips:
 - [app/lib/quality/corpus-scoring.ts:235-574](file://app/lib/quality/corpus-scoring.ts#L235-L574)
 - [app/lib/.server/llm/benchmark-parity.spec.ts:361-641](file://app/lib/.server/llm/benchmark-parity.spec.ts#L361-L641)
 - [docs/remediation/QUALITY_EVALUATION_SET.json:1-191](file://docs/remediation/QUALITY_EVALUATION_SET.json#L1-L191)
+- [app/lib/quality/static-code-audit.ts:491-531](file://app/lib/quality/static-code-audit.ts#L491-L531)
 
 ## Conclusion
-This testing strategy balances speed, reliability, and coverage by separating environments, enforcing explicit DOM usage, integrating performance budgets, and adding corpus-driven quality evaluation. Playwright validates user journeys against a real browser, while Vitest covers unit, integration, and performance concerns. Phase 14 introduces frozen corpus scoring, disposable workspace provisioning, E2E product-path validation, and cross-engine parity contracts for API, Web Codex, and Desktop Codex engines. CI pipelines automate these checks, and reporting tools support ongoing maintenance and improvement. Quality claims remain grounded in real execution evidence and strict acceptance thresholds.
-
-[No sources needed since this section summarizes without analyzing specific files]
+This testing strategy balances speed, reliability, and coverage by separating environments, enforcing explicit DOM usage, integrating performance budgets, and adding corpus-driven quality evaluation. Playwright validates user journeys against a real browser, while Vitest covers unit, integration, and performance concerns. Phase 14 introduces frozen corpus scoring, disposable workspace provisioning, E2E product-path validation, and cross-engine parity contracts for API, Web Codex, and Desktop Codex engines. Phase 15 extends the strategy with comprehensive design adherence testing featuring a nuanced severity policy where component-level style drift is advisory (warning) while palette identity violations remain blocking (error), concurrent plan research subagents, byte-safe section editing, and secure API routing. The advisory policy ensures builds complete in a single fast pass without triggering full silent rewrites of every screen, while still maintaining design system compliance. CI pipelines automate these checks, and reporting tools support ongoing maintenance and improvement. Quality claims remain grounded in real execution evidence and strict acceptance thresholds.
 
 ## Appendices
 
@@ -560,12 +731,18 @@ This testing strategy balances speed, reliability, and coverage by separating en
 - Benchmark parity:
   - Frozen scenario set covers new builds, edits, bug fixes, multi-turn refinement, visual references, full-stack development, Persian RTL, planning-only modes, material ambiguity, and external dependencies
   - Cross-engine contracts assert identical event sequences, permissions, and budgets
+- Design adherence severity policy:
+  - Component-level style drift (off-token-color, inline-style-override, reimplemented-ui-primitive): warning severity, build passes
+  - Palette identity violations (identity-not-applied): error severity, build fails
+  - Auto-heal routing: only blocking errors enter repair turn, advisory findings excluded
 
 **Section sources**
-- [vitest.config.ts:1-166](file://vitest.config.ts#L1-L166)
+- [vitest.config.ts:1-168](file://vitest.config.ts#L1-L168)
 - [playwright.config.e2e.ts:1-59](file://playwright.config.e2e.ts#L1-L59)
 - [vite.config.ts:27-46](file://vite.config.ts#L27-L46)
 - [vite.config.ts:87-188](file://vite.config.ts#L87-L188)
 - [app/lib/quality/corpus-scoring.ts:176-574](file://app/lib/quality/corpus-scoring.ts#L176-L574)
 - [app/lib/.server/llm/benchmark-parity.spec.ts:232-641](file://app/lib/.server/llm/benchmark-parity.spec.ts#L232-L641)
 - [docs/remediation/QUALITY_EVALUATION_SET.json:39-191](file://docs/remediation/QUALITY_EVALUATION_SET.json#L39-L191)
+- [app/lib/quality/static-code-audit.ts:352-489](file://app/lib/quality/static-code-audit.ts#L352-L489)
+- [app/lib/quality/static-code-audit.ts:491-531](file://app/lib/quality/static-code-audit.ts#L491-L531)

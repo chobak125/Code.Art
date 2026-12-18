@@ -1,6 +1,6 @@
 schema_version: 1
 module_path: ""
-title: CodeArt AI Developer Workspace (Root Monorepo)
+title: CodeArt Monorepo Root (pnpm Project)
 scope:
     - .gitignore
     - package.json

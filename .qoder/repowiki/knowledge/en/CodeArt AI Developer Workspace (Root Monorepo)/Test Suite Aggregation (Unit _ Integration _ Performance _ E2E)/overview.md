@@ -1,1 +1,0 @@
-Aggregates Vitest-based unit, integration, performance, and Playwright end-to-end test suites that share a common DOM/node setup and assert against the Bolt product's phase-gated contracts.

@@ -18,6 +18,13 @@
 - [shared/canonical-request.ts](file://shared/canonical-request.ts)
 - [app/lib/.server/llm/stream-text.ts](file://app/lib/.server/llm/stream-text.ts)
 - [app/routes/api.chat.ts](file://app/routes/api.chat.ts)
+- [app/lib/quality/static-code-audit.ts](file://app/lib/quality/static-code-audit.ts)
+- [app/lib/orchestrator/auto-heal-controller.ts](file://app/lib/orchestrator/auto-heal-controller.ts)
+- [app/lib/orchestrator/plan-sections.ts](file://app/lib/orchestrator/plan-sections.ts)
+- [app/routes/api.plan.section.ts](file://app/routes/api.plan.section.ts)
+- [app/lib/orchestrator/plan-research-contract.ts](file://app/lib/orchestrator/plan-research-contract.ts)
+- [app/lib/.server/llm/plan-research.ts](file://app/lib/.server/llm/plan-research.ts)
+- [app/lib/orchestrator/unified-build-pipeline.ts](file://app/lib/orchestrator/unified-build-pipeline.ts)
 </cite>
 
 ## Table of Contents
@@ -74,6 +81,10 @@ Electron["Electron Main Process<br/>electron/main/index.ts"]
 Serve["Desktop Asset Loader<br/>electron/main/utils/serve.ts"]
 DesignDirection["Design Direction Module<br/>app/lib/orchestrator/design-direction.ts"]
 CanonicalRequest["Canonical Request Serializer<br/>shared/canonical-request.ts"]
+StaticAudit["Static Code Audit<br/>app/lib/quality/static-code-audit.ts"]
+AutoHeal["Silent Auto-Heal Controller<br/>app/lib/orchestrator/auto-heal-controller.ts"]
+PlanSections["Plan Sections Manager<br/>app/lib/orchestrator/plan-sections.ts"]
+PlanResearch["Plan Research Contract<br/>app/lib/orchestrator/plan-research-contract.ts"]
 Config["Build Configuration<br/>vite.config.ts<br/>react-router.config.ts"]
 Config --> App
 Config --> Server
@@ -81,7 +92,12 @@ Config --> Electron
 Routes --> App
 App --> Server
 App --> DesignDirection
+App --> StaticAudit
+App --> AutoHeal
+App --> PlanSections
+App --> PlanResearch
 DesignDirection --> CanonicalRequest
+StaticAudit --> AutoHeal
 Server --> Gateway
 Electron --> Server
 Electron --> Serve
@@ -95,6 +111,10 @@ Electron --> Serve
 - [electron/main/utils/serve.ts:1-73](file://electron/main/utils/serve.ts#L1-L73)
 - [app/lib/orchestrator/design-direction.ts:1-612](file://app/lib/orchestrator/design-direction.ts#L1-L612)
 - [shared/canonical-request.ts:110-189](file://shared/canonical-request.ts#L110-L189)
+- [app/lib/quality/static-code-audit.ts:1-531](file://app/lib/quality/static-code-audit.ts#L1-L531)
+- [app/lib/orchestrator/auto-heal-controller.ts:1-153](file://app/lib/orchestrator/auto-heal-controller.ts#L1-L153)
+- [app/lib/orchestrator/plan-sections.ts:1-299](file://app/lib/orchestrator/plan-sections.ts#L1-L299)
+- [app/lib/orchestrator/plan-research-contract.ts:1-315](file://app/lib/orchestrator/plan-research-contract.ts#L1-L315)
 - [vite.config.ts:17-252](file://vite.config.ts#L17-L252)
 - [react-router.config.ts:1-6](file://react-router.config.ts#L1-L6)
 
@@ -105,6 +125,7 @@ Electron --> Serve
 | `app/` | React components, routes, stores, hooks, styles, types, and utilities |
 | `app/routes/` | File-based route modules for pages and API endpoints |
 | `app/lib/` | Shared libraries including services, stores, orchestrator, persistence, and runtime helpers |
+| `app/lib/quality/` | Static code audit and design adherence enforcement |
 | `server/` | Node.js HTTP server, request listener, preview proxy, and runtime gateway |
 | `electron/` | Electron main process, preload script, menu, window management, and desktop utilities |
 | `scripts/` | Build, performance, bundle analysis, and environment setup scripts |
@@ -138,17 +159,20 @@ ChatById["Chat By ID<br/>routes/chat.$id.tsx"]
 Git["Git Page<br/>routes/git.tsx"]
 Login["Login Page<br/>routes/login.tsx"]
 ApiRoutes["API Routes<br/>routes/api.*.ts"]
+PlanSection["Plan Section Route<br/>routes/api.plan.section.ts"]
 Root --> Index
 Index --> ChatHome
 Index --> ChatById
 Root --> Git
 Root --> Login
 Root --> ApiRoutes
+ApiRoutes --> PlanSection
 ```
 
 **Diagram sources**
 - [app/routes.ts:1-100](file://app/routes.ts#L1-L100)
 - [app/root.tsx:1-157](file://app/root.tsx#L1-L157)
+- [app/routes/api.plan.section.ts:1-302](file://app/routes/api.plan.section.ts#L1-L302)
 
 **Section sources**
 - [app/routes.ts:1-100](file://app/routes.ts#L1-L100)
@@ -198,6 +222,167 @@ The stored structure tracks both the locked `DesignDirection` and the original p
 
 **Section sources**
 - [app/lib/orchestrator/design-direction.ts:1-612](file://app/lib/orchestrator/design-direction.ts#L1-L612)
+
+### Static Code Audit and Advisory Design Adherence Enforcement
+
+The static code audit system enforces design adherence by scanning generated React/TypeScript source files for quality gate violations. When a locked design direction is present, component-level stylistic drifts are reported as warnings so the build completes in one pass. Only token-layer failures such as `identity-not-applied` remain blocking errors because they leave the generic scaffold look unless corrected.
+
+Key audit capabilities include:
+
+- **Token Layer Detection**: Identifies CSS custom properties and theme modules that define the project's design tokens.
+- **Advisory Color Validation**: Detects hard-coded hex colors, Tailwind arbitrary values, rgb/hsl functions, and named CSS colors that bypass the token layer as warnings.
+- **Advisory UI Primitive Prevention**: Flags native controls consumed instead of project primitives as warnings.
+- **Advisory Inline Style Override Detection**: Reports static design values written inline instead of as tokens as warnings.
+- **Blocking Identity Check**: Treats missing locked palette application as a blocking error.
+- **Scope-Based Analysis**: Runs only on files touched during the current turn to avoid retroactively rewriting shipped projects.
+
+```mermaid
+flowchart TD
+Files["Source Files"]
+Normalization["Path Normalization"]
+TokenLayer["Token Layer Detection"]
+ColorValidation["Advisory Color Literal Detection"]
+PrimitiveCheck["Advisory UI Primitive Check"]
+InlineStyle["Advisory Inline Style Detection"]
+IdentityCheck["Blocking Identity Check"]
+Issues["Audit Issues"]
+Format["Auto-Heal Formatting"]
+Files --> Normalization
+Normalization --> TokenLayer
+TokenLayer --> ColorValidation
+ColorValidation --> PrimitiveCheck
+PrimitiveCheck --> InlineStyle
+InlineStyle --> IdentityCheck
+IdentityCheck --> Issues
+Issues --> Format
+```
+
+**Diagram sources**
+- [app/lib/quality/static-code-audit.ts:226-531](file://app/lib/quality/static-code-audit.ts#L226-L531)
+
+The advisory/blocking split changes how the silent auto-heal loop behaves. `formatStaticAuditForAutoHeal` filters the result to only blocking findings before constructing the repair diagnostic. As a result, off-token-color, inline-style-override, and reimplemented-ui-primitive no longer trigger a full-screen rewrite; only structural errors and missing token-layer application reach the automated repair turn.
+
+**Section sources**
+- [app/lib/quality/static-code-audit.ts:1-531](file://app/lib/quality/static-code-audit.ts#L1-L531)
+- [app/lib/orchestrator/unified-build-pipeline.ts:170-226](file://app/lib/orchestrator/unified-build-pipeline.ts#L170-L226)
+
+### Silent Auto-Heal Loop Receives Blocking Errors Only
+
+The silent auto-heal controller receives diagnostics produced by `formatStaticAuditForAutoHeal`, which now excludes advisory design-adherence warnings. The generated prompt asks the model to fix only the listed blocking issues with minimal, surgical edits rather than restyling every screen.
+
+Updated prompt behavior includes:
+
+- Explicitly listing blocking issues instead of all detected problems.
+- Restricting fixes to referenced files.
+- Requiring H S% L% triples in the token layer when scaffold values remain.
+- Avoiding blanket instructions to wire every control or eliminate every console exception.
+- Keeping turn cost low by preventing unnecessary full-project rewrites.
+
+```mermaid
+flowchart TD
+Audit["Static Code Audit"]
+Filter["formatStaticAuditForAutoHeal<br/>blocking filter"]
+Diagnostic["Blocking Diagnostic"]
+Controller["evaluateAutoHealAttempt"]
+Prompt["buildSilentAutoHealPrompt"]
+Model["Repair Model Call"]
+Result["One-Pass Build Result"]
+Audit --> Filter
+Filter --> Diagnostic
+Diagnostic --> Controller
+Controller --> Prompt
+Prompt --> Model
+Model --> Result
+```
+
+**Diagram sources**
+- [app/lib/quality/static-code-audit.ts:491-531](file://app/lib/quality/static-code-audit.ts#L491-L531)
+- [app/lib/orchestrator/auto-heal-controller.ts:137-152](file://app/lib/orchestrator/auto-heal-controller.ts#L137-L152)
+
+Under normal conditions, the build is expected to complete in one pass. The auto-heal loop remains available for genuine blocking failures such as TypeScript suppressions, unwired interactive controls, placeholder text, monolithic app structure, or a token layer that never received the locked palette.
+
+**Section sources**
+- [app/lib/quality/static-code-audit.ts:491-531](file://app/lib/quality/static-code-audit.ts#L491-L531)
+- [app/lib/orchestrator/auto-heal-controller.ts:1-153](file://app/lib/orchestrator/auto-heal-controller.ts#L1-L153)
+
+### Enhanced Plan Research Subsystem
+
+The plan research subsystem implements a bounded investigation framework with three specialized agents that run concurrently to gather evidence before planning. Each agent operates in its own fresh, bounded context and fails softly — a dead search provider degrades the report but never blocks the plan.
+
+The three specialized agents are:
+
+- **Workspace Investigator**: Inspects existing project files to understand stack, framework, entry points, and existing conventions.
+- **Domain Researcher**: Performs live web research about what real products in this exact domain require — data-model constraints, mandatory flows, regional/legal rules.
+- **Technical Benchmark Researcher**: Conducts live web research about current, version-sensitive technical facts the plan would otherwise get wrong.
+
+```mermaid
+flowchart TD
+Planner["Research Planner<br/>Light Model Call"]
+Agents["Selected Agents"]
+Workspace["Workspace Investigator"]
+Domain["Domain Researcher"]
+Technical["Technical Benchmark Researcher"]
+Synthesis["Research Synthesizer"]
+Report["Plan Research Report"]
+Planner --> Agents
+Agents --> Workspace
+Agents --> Domain
+Agents --> Technical
+Workspace --> Synthesis
+Domain --> Synthesis
+Technical --> Synthesis
+Synthesis --> Report
+```
+
+**Diagram sources**
+- [app/lib/orchestrator/plan-research-contract.ts:13-86](file://app/lib/orchestrator/plan-research-contract.ts#L13-L86)
+- [app/lib/.server/llm/plan-research.ts:1-90](file://app/lib/.server/llm/plan-research.ts#L1-L90)
+
+The system includes defensive parsing, bounded summaries (max 1200 chars per finding, 6000 chars total), evidence validation, and timeout handling. Failed and skipped investigations are stated explicitly rather than silently dropped, so the plan knows what was not checked.
+
+**Section sources**
+- [app/lib/orchestrator/plan-research-contract.ts:1-315](file://app/lib/orchestrator/plan-research-contract.ts#L1-L315)
+- [app/lib/.server/llm/plan-research.ts:1-90](file://app/lib/.server/llm/plan-research.ts#L1-L90)
+
+### Surgical Plan Editing with Section-Based Management
+
+The surgical plan editing system makes plan comments surgical by ensuring a comment changes only one section. The target section is the only region the model may touch, the merge is a deterministic slice splice, and every other section is verified byte-for-byte before the new revision is accepted.
+
+Key features include:
+
+- **Section Parsing**: Splits plans into sections while skipping fenced code blocks to avoid mistaking `#` inside snippets for headings.
+- **Deterministic IDs**: Generates stable section IDs derived from heading text and position.
+- **Bounded Revision Prompts**: Creates narrow prompts that show the whole document for context but restrict output to the target block.
+- **Byte-for-Byte Verification**: Proves that every other section survived unchanged after merging.
+- **Stable Re-Merge**: Ensures committed bytes are exactly the previewed bytes.
+
+```mermaid
+flowchart TD
+Original["Original Plan"]
+Split["Split into Sections"]
+Target["Target Section"]
+Model["Model Revision"]
+Validate["Validate & Normalize"]
+Merge["Deterministic Merge"]
+Verify["Byte-for-Byte Verify"]
+Result["Verified Result"]
+Original --> Split
+Split --> Target
+Target --> Model
+Model --> Validate
+Validate --> Merge
+Merge --> Verify
+Verify --> Result
+```
+
+**Diagram sources**
+- [app/lib/orchestrator/plan-sections.ts:59-299](file://app/lib/orchestrator/plan-sections.ts#L59-L299)
+
+The `/api/plan/section` route handles both preview and commit modes, with the commit mode performing server-side verification and storing revisions. Stale base revisions fail closed to prevent rewriting wrong text.
+
+**Section sources**
+- [app/lib/orchestrator/plan-sections.ts:1-299](file://app/lib/orchestrator/plan-sections.ts#L1-L299)
+- [app/routes/api.plan.section.ts:1-302](file://app/routes/api.plan.section.ts#L1-L302)
 
 ### Server-Side Rendering Setup
 
@@ -298,6 +483,9 @@ Router["React Router v8"]
 Stores["Client Stores"]
 Components["Feature Components"]
 DesignDirection["Design Direction Module"]
+StaticAudit["Static Code Audit"]
+AutoHeal["Silent Auto-Heal Controller"]
+PlanSections["Plan Sections Manager"]
 end
 subgraph "Backend Layer"
 HttpServer["Node HTTP Server"]
@@ -306,6 +494,7 @@ PreviewProxy["Preview Proxy"]
 RuntimeGateway["Runtime Gateway"]
 StaticAssets["Static Asset Server"]
 StreamText["LLM Stream Builder"]
+PlanResearch["Plan Research Subsystem"]
 end
 subgraph "Desktop Layer"
 ElectronMain["Electron Main Process"]
@@ -325,12 +514,19 @@ ReactApp --> Router
 Router --> ApiRoutes
 Components --> Stores
 Components --> DesignDirection
+Components --> StaticAudit
+Components --> AutoHeal
+Components --> PlanSections
 DesignDirection --> LocalStorage
+StaticAudit --> AutoHeal
+AutoHeal --> ApiRoutes
+PlanSections --> ApiRoutes
 ApiRoutes --> HttpServer
 HttpServer --> PreviewProxy
 HttpServer --> RuntimeGateway
 HttpServer --> StaticAssets
 StreamText --> ApiRoutes
+PlanResearch --> ApiRoutes
 ElectronMain --> IpcBridge
 IpcBridge --> LocalVault
 IpcBridge --> WorkspaceSync
@@ -345,9 +541,13 @@ ElectronMain --> RemoteServer
 - [app/root.tsx:1-157](file://app/root.tsx#L1-L157)
 - [app/routes.ts:1-100](file://app/routes.ts#L1-L100)
 - [app/lib/orchestrator/design-direction.ts:1-612](file://app/lib/orchestrator/design-direction.ts#L1-L612)
+- [app/lib/quality/static-code-audit.ts:1-531](file://app/lib/quality/static-code-audit.ts#L1-L531)
+- [app/lib/orchestrator/auto-heal-controller.ts:1-153](file://app/lib/orchestrator/auto-heal-controller.ts#L1-L153)
+- [app/lib/orchestrator/plan-sections.ts:1-299](file://app/lib/orchestrator/plan-sections.ts#L1-L299)
 - [server/index.mjs:1-210](file://server/index.mjs#L1-L210)
 - [server/runtime-gateway.mjs:1-800](file://server/runtime-gateway.mjs#L1-L800)
 - [app/lib/.server/llm/stream-text.ts:260-280](file://app/lib/.server/llm/stream-text.ts#L260-L280)
+- [app/lib/.server/llm/plan-research.ts:1-90](file://app/lib/.server/llm/plan-research.ts#L1-L90)
 - [electron/main/index.ts:1-652](file://electron/main/index.ts#L1-L652)
 
 ### Data Flow Between Layers
@@ -356,17 +556,27 @@ The data flow follows these patterns:
 
 1. **User Interaction**: React components trigger actions through stores or API calls.
 2. **Design Direction Resolution**: The frontend resolves or regenerates a deterministic visual identity per project and persists it under `codeart.designDirection.v1`.
-3. **API Communication**: Client calls `/api/*` endpoints handled by route files, optionally including the rendered design direction block.
-4. **Server Processing**: Node server applies security headers, handles CORS, and routes to appropriate handlers.
-5. **System Prompt Injection**: LLM streaming builders inject the design direction block into build-mode system prompts.
-6. **Runtime Operations**: Runtime gateway manages Docker containers, previews, and terminal sessions.
-7. **Desktop Integration**: Electron IPC bridges native operations with the renderer process.
-8. **Remote Synchronization**: Desktop client synchronizes workspace snapshots with the remote server.
+3. **Static Code Audit**: Generated code is scanned for design adherence violations against the locked design direction.
+4. **Advisory vs Blocking Classification**: Component-level stylistic drifts become warnings; missing token-layer application remains a blocking error.
+5. **Auto-Heal Filtering**: Only blocking findings reach the silent repair loop.
+6. **Surgical Repair Prompt**: The model receives minimal, file-scoped instructions for blocking issues.
+7. **Plan Research Investigation**: Three specialized agents run concurrently to gather evidence before planning.
+8. **Surgical Plan Editing**: Comments target specific sections with deterministic merge verification.
+9. **API Communication**: Client calls `/api/*` endpoints handled by route files, optionally including the rendered design direction block.
+10. **Server Processing**: Node server applies security headers, handles CORS, and routes to appropriate handlers.
+11. **System Prompt Injection**: LLM streaming builders inject the design direction block into build-mode system prompts.
+12. **Runtime Operations**: Runtime gateway manages Docker containers, previews, and terminal sessions.
+13. **Desktop Integration**: Electron IPC bridges native operations with the renderer process.
+14. **Remote Synchronization**: Desktop client synchronizes workspace snapshots with the remote server.
 
 **Section sources**
 - [app/lib/orchestrator/design-direction.ts:552-581](file://app/lib/orchestrator/design-direction.ts#L552-L581)
 - [shared/canonical-request.ts:114-119](file://shared/canonical-request.ts#L114-L119)
 - [app/lib/.server/llm/stream-text.ts:267-270](file://app/lib/.server/llm/stream-text.ts#L267-L270)
+- [app/lib/quality/static-code-audit.ts:226-531](file://app/lib/quality/static-code-audit.ts#L226-L531)
+- [app/lib/orchestrator/auto-heal-controller.ts:137-152](file://app/lib/orchestrator/auto-heal-controller.ts#L137-L152)
+- [app/lib/orchestrator/plan-sections.ts:147-299](file://app/lib/orchestrator/plan-sections.ts#L147-L299)
+- [app/lib/.server/llm/plan-research.ts:1-90](file://app/lib/.server/llm/plan-research.ts#L1-L90)
 - [server/index.mjs:86-135](file://server/index.mjs#L86-L135)
 - [server/runtime-gateway.mjs:420-596](file://server/runtime-gateway.mjs#L420-L596)
 - [electron/main/index.ts:109-459](file://electron/main/index.ts#L109-L459)
@@ -375,7 +585,7 @@ The data flow follows these patterns:
 
 ### React Application Layer
 
-The React application layer consists of the root layout, entry points, route definitions, and the design direction module.
+The React application layer consists of the root layout, entry points, route definitions, and the enhanced orchestration modules.
 
 #### Root Layout and Theme Management
 
@@ -448,6 +658,8 @@ Key responsibilities:
 - Provide read-only access for synthetic turns.
 - Render a strict `<design_direction locked="true">` block for downstream consumption.
 
+The rendered block now describes hard-coded colors outside the token layer as discouraged rather than forbidden, and notes that an untouched scaffold palette is corrected automatically. This wording aligns with the advisory severity applied to most design-adherence checks.
+
 ```mermaid
 flowchart TD
 Resolve["resolveDesignDirectionForProject"]
@@ -477,6 +689,138 @@ Canonical --> SystemPrompt
 - [shared/canonical-request.ts:114-119](file://shared/canonical-request.ts#L114-L119)
 - [shared/canonical-request.ts:145-188](file://shared/canonical-request.ts#L145-L188)
 - [app/lib/.server/llm/stream-text.ts:267-270](file://app/lib/.server/llm/stream-text.ts#L267-L270)
+
+### Static Code Audit and Quality Gate
+
+The static code audit system provides comprehensive design adherence enforcement through pattern matching and scope-based analysis.
+
+Key audit codes include:
+
+- `ts-suppression`: Detects `@ts-nocheck` / `@ts-ignore` suppressions.
+- `unwired-control`: Finds interactive controls not wired to the design system.
+- `placeholder-text`: Identifies placeholder or coming-soon strings.
+- `monolithic-app`: Detects monolithic component structures.
+- `off-token-color`: Flags colors outside the token layer as warnings.
+- `inline-style-override`: Prevents static inline style overrides as warnings.
+- `reimplemented-ui-primitive`: Detects native controls re-implemented while primitives exist as warnings.
+- `identity-not-applied`: Verifies the locked identity was applied to the token layer as a blocking error.
+
+```mermaid
+flowchart TD
+Scan["Source File Scan"]
+Patterns["Pattern Matching"]
+TokenLayer["Token Layer Check"]
+ColorCheck["Advisory Color Validation"]
+PrimitiveCheck["Advisory Primitive Check"]
+InlineCheck["Advisory Inline Style Check"]
+IdentityCheck["Blocking Identity Check"]
+ScopeCheck["Scope Validation"]
+Issues["Quality Issues"]
+AutoHeal["Auto-Heal Formatting"]
+Scan --> Patterns
+Patterns --> TokenLayer
+TokenLayer --> ColorCheck
+ColorCheck --> PrimitiveCheck
+PrimitiveCheck --> InlineCheck
+InlineCheck --> IdentityCheck
+IdentityCheck --> ScopeCheck
+ScopeCheck --> Issues
+Issues --> AutoHeal
+```
+
+**Diagram sources**
+- [app/lib/quality/static-code-audit.ts:226-531](file://app/lib/quality/static-code-audit.ts#L226-L531)
+
+The advisory/blocking split is enforced in `formatStaticAuditForAutoHeal`. Structural errors and missing token-layer application remain blocking; component-level design-adherence deviations are advisory and excluded from the automated repair diagnostic. This keeps normal builds fast and predictable while still correcting scaffold token layers.
+
+**Section sources**
+- [app/lib/quality/static-code-audit.ts:1-531](file://app/lib/quality/static-code-audit.ts#L1-L531)
+- [app/lib/orchestrator/unified-build-pipeline.ts:170-226](file://app/lib/orchestrator/unified-build-pipeline.ts#L170-L226)
+
+### Silent Auto-Heal Controller
+
+The silent auto-heal controller decides whether another repair round is warranted, prevents duplicate loops, and produces surgical prompts for blocking issues.
+
+Key behaviors:
+
+- Reject empty diagnostics.
+- Require a fresh verification token when supplied.
+- Fail closed on stale or invalid tokens.
+- Respect maximum attempt limits.
+- Detect repeated identical diagnostics.
+- Escalate to a stronger model on later attempts.
+- Build prompts that restrict edits to referenced files.
+
+```mermaid
+flowchart TD
+Input["Diagnostic Input"]
+Empty["Empty Diagnostic"]
+Verification["Verification Token"]
+Attempts["Attempt Counter"]
+Signature["Error Signature"]
+Decision["Should Heal Decision"]
+Prompt["Surgical Prompt"]
+Input --> Empty
+Empty --> Decision
+Input --> Verification
+Verification --> Attempts
+Attempts --> Signature
+Signature --> Decision
+Decision --> Prompt
+```
+
+**Diagram sources**
+- [app/lib/orchestrator/auto-heal-controller.ts:51-135](file://app/lib/orchestrator/auto-heal-controller.ts#L51-L135)
+- [app/lib/orchestrator/auto-heal-controller.ts:137-152](file://app/lib/orchestrator/auto-heal-controller.ts#L137-L152)
+
+Because `formatStaticAuditForAutoHeal` now passes only blocking findings, the generated prompt focuses on fixing those specific issues rather than enforcing every component-level design preference.
+
+**Section sources**
+- [app/lib/orchestrator/auto-heal-controller.ts:1-153](file://app/lib/orchestrator/auto-heal-controller.ts#L1-L153)
+
+### Plan Research Subsystem
+
+The plan research subsystem implements a sophisticated investigation framework with three specialized agents that operate concurrently.
+
+Agent capabilities:
+
+- **Workspace Investigator**: Reads-only workspace snapshot analysis with path validation.
+- **Domain Researcher**: Live web research synthesis with evidence tracking.
+- **Technical Benchmark Researcher**: Current technical fact gathering with version sensitivity.
+
+The system includes:
+
+- Defensive JSON parsing with malformed input handling.
+- Bounded summaries (1200 chars per finding, 6000 chars total).
+- Evidence validation against known paths or URLs.
+- Timeout handling with soft failure degradation.
+- Explicit reporting of failed/skipped investigations.
+
+**Section sources**
+- [app/lib/orchestrator/plan-research-contract.ts:1-315](file://app/lib/orchestrator/plan-research-contract.ts#L1-L315)
+- [app/lib/.server/llm/plan-research.ts:1-90](file://app/lib/.server/llm/plan-research.ts#L1-L90)
+
+### Surgical Plan Editing System
+
+The surgical plan editing system ensures precise, verifiable plan modifications through section-scoped operations.
+
+Core components:
+
+- **Section Parser**: Handles fenced code blocks and generates deterministic IDs.
+- **Revision Prompt Builder**: Creates narrow prompts with strict scope rules.
+- **Section Merger**: Performs deterministic splice operations with byte-for-byte verification.
+- **Route Handler**: Manages preview and commit modes with stale revision protection.
+
+Security features:
+
+- Server-side verification prevents forged section lists.
+- Stale base revision detection prevents rewriting wrong text.
+- Byte-for-byte proof ensures untouched sections remain unchanged.
+- Bounded retry limits prevent infinite loops.
+
+**Section sources**
+- [app/lib/orchestrator/plan-sections.ts:1-299](file://app/lib/orchestrator/plan-sections.ts#L1-L299)
+- [app/routes/api.plan.section.ts:1-302](file://app/routes/api.plan.section.ts#L1-L302)
 
 ### Backend Server Layer
 
@@ -613,6 +957,10 @@ Vite["Vite 8"]
 UnoCSS["UnoCSS"]
 Stores["Nanostores/Zustand"]
 DesignDirection["Design Direction Module"]
+StaticAudit["Static Code Audit"]
+AutoHeal["Silent Auto-Heal Controller"]
+PlanSections["Plan Sections Manager"]
+PlanResearch["Plan Research Contract"]
 end
 subgraph "Backend Dependencies"
 Express["@react-router/node"]
@@ -638,6 +986,10 @@ Router --> Vite
 Vite --> UnoCSS
 Router --> Stores
 DesignDirection --> Canonical
+StaticAudit --> DesignDirection
+StaticAudit --> AutoHeal
+AutoHeal --> PlanSections
+PlanResearch --> Canonical
 Express --> Ws
 Express --> Pg
 Electron --> Log
@@ -651,6 +1003,10 @@ StreamText --> Canonical
 **Diagram sources**
 - [package.json:64-218](file://package.json#L64-L218)
 - [app/lib/orchestrator/design-direction.ts:1-612](file://app/lib/orchestrator/design-direction.ts#L1-L612)
+- [app/lib/quality/static-code-audit.ts:1-531](file://app/lib/quality/static-code-audit.ts#L1-L531)
+- [app/lib/orchestrator/auto-heal-controller.ts:1-153](file://app/lib/orchestrator/auto-heal-controller.ts#L1-L153)
+- [app/lib/orchestrator/plan-sections.ts:1-299](file://app/lib/orchestrator/plan-sections.ts#L1-L299)
+- [app/lib/orchestrator/plan-research-contract.ts:1-315](file://app/lib/orchestrator/plan-research-contract.ts#L1-L315)
 - [shared/canonical-request.ts:114-189](file://shared/canonical-request.ts#L114-L189)
 - [app/lib/.server/llm/stream-text.ts:267-270](file://app/lib/.server/llm/stream-text.ts#L267-L270)
 
@@ -685,6 +1041,9 @@ The system implements several performance optimizations:
 - Performance metrics collection and Web Vitals observation.
 - Frame rate monitoring and performance tracking.
 - Deterministic design direction generation avoids repeated randomization and expensive regeneration when a stored identity exists.
+- Concurrent plan research agents reduce planning latency.
+- Scoped static code audit limits analysis to changed files only.
+- Advisory design-adherence classification prevents unnecessary full-screen auto-heals.
 
 ### Server Optimizations
 
@@ -692,14 +1051,13 @@ The system implements several performance optimizations:
 - WebSocket gateway for real-time communication.
 - Connection pooling for database operations.
 - Graceful shutdown with resource cleanup.
+- Bounded timeouts for plan research operations.
 
 ### Desktop Optimizations
 
 - Lazy loading of server build in production.
 - Secure IPC validation to prevent unauthorized calls.
 - Efficient workspace snapshot comparison and diffing.
-
-[No sources needed since this section provides general guidance]
 
 ## Troubleshooting Guide
 
@@ -717,6 +1075,38 @@ The system implements several performance optimizations:
 - **Weak Prompt Upgrade**: Short initial prompts are regenerated once a longer prompt arrives.
 - **Explicit Reset**: Removing the stored entry forces regeneration on the next resolution.
 - **Storage Key Version**: The module uses `codeart.designDirection.v1`; schema changes should increment the version rather than mutate existing entries.
+
+#### Static Code Audit Issues
+
+- **False Positives**: Use `codeart-keep-color:` comments with reasons to opt out of color validation when genuinely necessary.
+- **Scope Limitations**: Design rules only run on files touched during the current turn to avoid retroactive changes.
+- **Token Layer Recognition**: Ensure CSS custom properties are defined in recognized token layer files.
+- **UI Primitive Detection**: The system scans for `src/components/ui/` directory to identify existing primitives.
+- **Advisory Severity**: Off-token-color, inline-style-override, and reimplemented-ui-primitive are warnings and do not block the build.
+- **Blocking Severity**: Only `identity-not-applied` among design-adherence checks blocks completion.
+- **Auto-Heal Filtering**: The silent repair loop receives only blocking findings, so advisory warnings will not trigger a full rewrite.
+
+#### Silent Auto-Heal Issues
+
+- **No Healing Triggered**: Advisory design-adherence warnings are intentionally excluded from the repair diagnostic.
+- **Duplicate Diagnostics**: Repeated identical blocking diagnostics stop further healing attempts.
+- **Stale Verification Tokens**: A heal attempt requires a fresh verification token.
+- **Maximum Attempts**: Healing stops after the configured attempt limit.
+- **Prompt Scope**: The model is instructed to make minimal, file-scoped edits rather than restyle unrelated screens.
+
+#### Plan Research Issues
+
+- **Agent Selection**: The planner may select zero agents if research wouldn't change the plan.
+- **Timeout Handling**: Individual agents have 12-second timeouts; failures degrade gracefully.
+- **Evidence Validation**: Workspace investigator only accepts paths present in the snapshot.
+- **Summary Limits**: Findings are capped at 1200 characters per finding and 6000 characters total.
+
+#### Surgical Plan Editing Issues
+
+- **Stale Revisions**: Base revision mismatches require reloading the plan.
+- **Section Validation**: Model responses must start with the correct heading level and contain only one section.
+- **Byte Verification**: Any unintended changes to other sections cause the merge to fail.
+- **Retry Limits**: Maximum 2 attempts for section revision to prevent infinite loops.
 
 #### Desktop Client Issues
 
@@ -740,6 +1130,13 @@ The system implements several performance optimizations:
 - [vite.config.ts:254-278](file://vite.config.ts#L254-L278)
 - [app/lib/orchestrator/design-direction.ts:534-544](file://app/lib/orchestrator/design-direction.ts#L534-L544)
 - [app/lib/orchestrator/design-direction.ts:558-581](file://app/lib/orchestrator/design-direction.ts#L558-L581)
+- [app/lib/quality/static-code-audit.ts:74-78](file://app/lib/quality/static-code-audit.ts#L74-L78)
+- [app/lib/quality/static-code-audit.ts:189-191](file://app/lib/quality/static-code-audit.ts#L189-L191)
+- [app/lib/quality/static-code-audit.ts:491-531](file://app/lib/quality/static-code-audit.ts#L491-L531)
+- [app/lib/orchestrator/auto-heal-controller.ts:137-152](file://app/lib/orchestrator/auto-heal-controller.ts#L137-L152)
+- [app/lib/orchestrator/plan-research-contract.ts:46-54](file://app/lib/orchestrator/plan-research-contract.ts#L46-L54)
+- [app/lib/orchestrator/plan-sections.ts:297-299](file://app/lib/orchestrator/plan-sections.ts#L297-L299)
+- [app/routes/api.plan.section.ts:121-127](file://app/routes/api.plan.section.ts#L121-L127)
 - [electron/main/index.ts:75-107](file://electron/main/index.ts#L75-L107)
 - [server/index.mjs:86-135](file://server/index.mjs#L86-L135)
 
@@ -751,11 +1148,13 @@ Key architectural strengths include:
 
 - **Modular Design**: Clear boundaries between layers with well-defined interfaces.
 - **Deterministic Visual Identity**: Per-project design direction generation produces stable, reproducible visual output while still allowing domain-appropriate diversity.
+- **Advisory Design Adherence Enforcement**: Component-level stylistic drifts are reported as warnings so builds complete quickly, while missing token-layer application remains a blocking error.
+- **Filtered Auto-Heal Loop**: Only blocking findings reach the silent repair turn, and prompts request minimal, file-scoped edits.
+- **Intelligent Planning**: Enhanced plan research subsystem with three specialized agents provides evidence-based planning with bounded contexts and concurrent execution.
+- **Surgical Plan Editing**: Section-based management with deterministic merge operations ensures precise, verifiable plan modifications.
 - **Flexible Deployment**: Support for web, cloud workers, and desktop environments.
 - **Security Focus**: Comprehensive security headers, CORS handling, and IPC validation.
-- **Performance Optimization**: Bundle splitting, caching strategies, runtime optimizations, and deterministic storage-backed generation.
+- **Performance Optimization**: Bundle splitting, caching strategies, runtime optimizations, deterministic storage-backed generation, bounded research operations, and advisory-driven healing.
 - **Developer Experience**: Hot reload, debugging support, and comprehensive testing infrastructure.
 
-The system successfully balances complexity with usability, providing powerful features while maintaining clean architectural principles. The file-based routing, SSR setup, cross-platform considerations, and deterministic design direction pipeline demonstrate mature engineering practices suitable for enterprise-scale applications.
-
-[No sources needed since this section summarizes without analyzing specific files]
+The system successfully balances complexity with usability, providing powerful features while maintaining clean architectural principles. The file-based routing, SSR setup, cross-platform considerations, deterministic design direction pipeline, advisory versus blocking static code audit, filtered auto-heal loop, enhanced plan research subsystem, and surgical plan editing capabilities demonstrate mature engineering practices suitable for enterprise-scale applications.

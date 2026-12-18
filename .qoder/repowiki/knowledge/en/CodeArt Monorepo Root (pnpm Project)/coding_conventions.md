@@ -3,3 +3,4 @@
 - Build targets are split per environment: `vite.config.ts` for the web app, `vite-electron.config.ts` for the Electron renderer, and `wrangler.jsonc` for the Cloudflare Worker server.
 - Shared type declarations live in `worker-configuration.d.ts` and are referenced from `tsconfig.json` so both server and client see the same Cloudflare runtime types.
 - Performance budgets and bundle analysis are enforced via `scripts/check-performance-budgets.js` and `scripts/analyze-bundle.js` wired through `pnpm perf:*` scripts.
+- Vitest uses two explicit projects (`node` and `dom`) with a hand-maintained `DOM_TESTS` glob list so UI-facing tests cannot silently fall out of the jsdom environment.

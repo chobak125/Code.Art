@@ -15,6 +15,8 @@
 - [api.health.ts](file://app/routes/api.health.ts)
 - [api.models.ts](file://app/routes/api.models.ts)
 - [api.chats.ts](file://app/routes/api.chats.ts)
+- [api.plan.ts](file://app/routes/api.plan.ts)
+- [api.plan.section.ts](file://app/routes/api.plan.section.ts)
 - [security.ts](file://app/lib/security.ts)
 - [runtime-gateway.mjs](file://server/runtime-gateway.mjs)
 - [docker-workspace-client.ts](file://app/lib/runtime/docker-workspace-client.ts)
@@ -32,7 +34,7 @@
 9. [Conclusion](#conclusion)
 
 ## Introduction
-This document provides comprehensive API reference documentation for the application’s public endpoints. It covers authentication, chat and LLM streaming, file operations within a runtime workspace, deployment APIs, system diagnostics, health checks, model listing, and chat persistence. It also documents security headers, rate limiting behavior, error handling patterns, and WebSocket endpoints used for real-time terminal communication.
+This document provides comprehensive API reference documentation for the application's public endpoints. It covers authentication, chat and LLM streaming, file operations within a runtime workspace, deployment APIs, system diagnostics, health checks, model listing, chat persistence, and plan management with surgical editing capabilities. It also documents security headers, rate limiting behavior, error handling patterns, and WebSocket endpoints used for real-time terminal communication.
 
 ## Project Structure
 The API surface is implemented as React Router server routes under app/routes. Each route file exports either a loader (GET), an action (POST/PATCH/DELETE), or both. Security middleware wraps selected handlers to enforce allowed methods, CORS, and rate limits.
@@ -52,6 +54,7 @@ SYSTEM["System Routes<br/>/api/system/*"]
 HEALTH["Health Route<br/>/api/health"]
 MODELS["Models Route<br/>/api/models"]
 CHATS["Chats Route<br/>/api/chats"]
+PLAN["Plan Routes<br/>/api/plan*"]
 end
 subgraph "Runtime Gateway"
 WS["WebSocket Terminal<br/>/ws/runtime/terminal"]
@@ -65,6 +68,7 @@ UI --> SYSTEM
 UI --> HEALTH
 UI --> MODELS
 UI --> CHATS
+UI --> PLAN
 UI --> WS
 ```
 
@@ -80,8 +84,10 @@ UI --> WS
 - [api.system.diagnostics.ts:1-144](file://app/routes/api.system.diagnostics.ts#L1-L144)
 - [api.system.disk-info.ts:1-312](file://app/routes/api.system.disk-info.ts#L1-L312)
 - [api.health.ts:1-11](file://app/routes/api.health.ts#L1-L11)
-- [api.models.ts:1-90](file://app/routes/api.models.ts#L1-L90)
+- [api.models.ts:1-207](file://app/routes/api.models.ts#L1-L207)
 - [api.chats.ts:1-109](file://app/routes/api.chats.ts#L1-L109)
+- [api.plan.ts:1-417](file://app/routes/api.plan.ts#L1-L417)
+- [api.plan.section.ts:1-302](file://app/routes/api.plan.section.ts#L1-L302)
 - [runtime-gateway.mjs:786-836](file://server/runtime-gateway.mjs#L786-L836)
 
 **Section sources**
@@ -96,8 +102,10 @@ UI --> WS
 - [api.system.diagnostics.ts:1-144](file://app/routes/api.system.diagnostics.ts#L1-L144)
 - [api.system.disk-info.ts:1-312](file://app/routes/api.system.disk-info.ts#L1-L312)
 - [api.health.ts:1-11](file://app/routes/api.health.ts#L1-L11)
-- [api.models.ts:1-90](file://app/routes/api.models.ts#L1-L90)
+- [api.models.ts:1-207](file://app/routes/api.models.ts#L1-L207)
 - [api.chats.ts:1-109](file://app/routes/api.chats.ts#L1-L109)
+- [api.plan.ts:1-417](file://app/routes/api.plan.ts#L1-L417)
+- [api.plan.section.ts:1-302](file://app/routes/api.plan.section.ts#L1-L302)
 
 ## Core Components
 - Authentication: login, register, and current user info.
@@ -106,8 +114,9 @@ UI --> WS
 - Runtime filesystem: create directories, read/write files, list directories, remove entries.
 - Deployment: publish, rollback, unpublish, and custom domain management.
 - System: diagnostics and disk information.
-- Health and models: health check and provider/model listing.
+- Health and models: health check and provider/model listing with enhanced caching.
 - Chats: list and save chat sessions.
+- Plan management: generation, revision, and surgical section editing with research integration.
 
 Security and rate limiting are enforced via a shared security wrapper that applies CORS, method restrictions, and per-endpoint rate limits.
 
@@ -413,10 +422,13 @@ R-->>C : JSON or text stream
   - 200: { modelList, providers, defaultProvider }
 - Notes:
   - Resolves effective API keys and provider settings.
-  - Caches provider info and default provider.
+  - Caches provider info and default provider with owner-scoped caching and credential fingerprinting.
+  - Enhanced with invalidation-aware caching to prevent stale model lists.
+
+**Updated** Enhanced with improved caching mechanism that prevents serving stale model lists across different users and credentials.
 
 **Section sources**
-- [api.models.ts:1-90](file://app/routes/api.models.ts#L1-L90)
+- [api.models.ts:1-207](file://app/routes/api.models.ts#L1-L207)
 
 ### Chat Persistence
 
@@ -450,6 +462,69 @@ R-->>C : JSON or text stream
 
 **Section sources**
 - [api.chats.ts:1-109](file://app/routes/api.chats.ts#L1-L109)
+
+### Plan Management APIs
+
+#### POST /api/plan
+- Purpose: Generate or revise implementation plans with integrated research capabilities.
+- Request body (validated):
+  - prompt: string (min 1, max 40,000)
+  - provider: string (max 120, optional)
+  - model: string (max 120, optional)
+  - conversationSummary: string (max 12,000, optional)
+  - webSearchEnabled: boolean (default true)
+  - workspaceId: string (min 1, max 80, optional)
+  - projectContext: object (optional)
+  - workspaceContext: object (optional)
+  - currentPlan: object (optional, for revisions)
+- Response:
+  - 200: { plan, source, modelUsed } or NDJSON stream with progress events
+  - 400: invalid request
+  - 429: rate limited
+  - 502: upstream error or truncated response
+  - 503: database unavailable
+- Notes:
+  - Integrates research phase for informed planning.
+  - Supports both synchronous and streaming (NDJSON) responses.
+  - Includes progress events for thinking, commands, and info updates.
+  - Automatically persists generated plans to server-side revisions.
+
+**Updated** Enhanced with research contract integration and improved error handling for better reliability.
+
+**Section sources**
+- [api.plan.ts:1-417](file://app/routes/api.plan.ts#L1-L417)
+
+#### POST /api/plan/section
+- Purpose: Surgical editing of individual plan sections with preview and commit capabilities.
+- Request body (validated):
+  - mode: "revise" | "commit"
+  - workspaceId: string (min 1, max 80)
+  - planId: string (min 1, max 120)
+  - baseRevision: number (min 1, max 10,000)
+  - sectionId: string (min 1, max 120)
+  - comment: string (max 4,000, required for revise mode)
+  - selectedText: string (max 4,000, optional)
+  - revisedSection: string (max 40,000, required for commit mode)
+  - provider: string (max 120, optional)
+  - model: string (max 120, optional)
+- Response:
+  - 200: { ok: true, mode: "preview"|"committed", ...details }
+  - 400: invalid request
+  - 404: plan not found
+  - 409: stale revision or section not found
+  - 422: merge failed or revision rejected
+  - 500: save failed
+- Notes:
+  - Provides surgical editing capabilities for individual sections.
+  - Revise mode returns preview without persisting changes.
+  - Commit mode validates and merges changes deterministically.
+  - Includes retry logic with validation feedback for model-generated revisions.
+  - Maintains byte-for-byte integrity of unchanged sections.
+
+**New** Added surgical editing capabilities for precise plan section modifications.
+
+**Section sources**
+- [api.plan.section.ts:1-302](file://app/routes/api.plan.section.ts#L1-L302)
 
 ### WebSocket Endpoints
 
@@ -511,6 +586,10 @@ end
   - Publish manager for publishing, rollback, unpublish, and domain attachment
 - System endpoints depend on:
   - Environment introspection and OS commands where available
+- Plan endpoints depend on:
+  - Research integration for informed planning
+  - Section-based surgical editing with validation
+  - Owner-scoped caching and rate limiting
 
 ```mermaid
 graph LR
@@ -520,12 +599,15 @@ SEC --> LLM["LLM Call Route"]
 SEC --> FS["Runtime FS Route"]
 SEC --> DEPLOY["Deploy Routes"]
 SEC --> SYSTEM["System Routes"]
+SEC --> PLAN["Plan Routes"]
 CHAT --> BILL["Billing Guard"]
 CHAT --> LLMGR["LLM Manager"]
 CHAT --> JRN["Execution Journal"]
 FS --> OWNER["Workspace Owner"]
 FS --> DOCK["Docker Orchestrator"]
 DEPLOY --> PUB["Publish Manager"]
+PLAN --> RESEARCH["Research Integration"]
+PLAN --> SECTIONS["Section Editor"]
 ```
 
 **Diagram sources**
@@ -535,6 +617,8 @@ DEPLOY --> PUB["Publish Manager"]
 - [api.runtime.fs.ts:1-114](file://app/routes/api.runtime.fs.ts#L1-L114)
 - [api.deploy.publish.ts:1-124](file://app/routes/api.deploy.publish.ts#L1-L124)
 - [api.deploy.domain.ts:1-57](file://app/routes/api.deploy.domain.ts#L1-L57)
+- [api.plan.ts:1-417](file://app/routes/api.plan.ts#L1-L417)
+- [api.plan.section.ts:1-302](file://app/routes/api.plan.section.ts#L1-L302)
 
 **Section sources**
 - [security.ts:1-491](file://app/lib/security.ts#L1-L491)
@@ -545,8 +629,9 @@ DEPLOY --> PUB["Publish Manager"]
 - Streaming endpoints use bounded timeouts and segment limits to prevent runaway loops.
 - Rate limiting protects high-cost endpoints like chat and llmcall.
 - Disk info endpoint may fall back to mock data in non-Node environments; avoid relying on it in production serverless deployments.
-
-[No sources needed since this section provides general guidance]
+- Model listing uses owner-scoped caching with credential fingerprinting to prevent cache poisoning.
+- Plan generation includes research phase that degrades gracefully when search providers fail.
+- Section editing uses deterministic merging to ensure consistency and prevent conflicts.
 
 ## Troubleshooting Guide
 - Authentication failures:
@@ -564,6 +649,14 @@ DEPLOY --> PUB["Publish Manager"]
   - Use /api/system/diagnostics to inspect environment, cookies, and external API reachability.
 - Health:
   - /api/health returns a report and appropriate HTTP status reflecting system health.
+- Plan generation issues:
+  - Research phase failures degrade gracefully; check progress events for detailed status.
+  - Truncated responses indicate model output limits; try smaller prompts or different models.
+  - Stale revision errors require refreshing the plan before making edits.
+- Section editing problems:
+  - Validation errors provide specific feedback for model-generated revisions.
+  - Merge failures indicate structural inconsistencies in the proposed changes.
+  - Preview mode allows testing changes without affecting the live plan.
 
 **Section sources**
 - [api.auth.login.ts:1-81](file://app/routes/api.auth.login.ts#L1-L81)
@@ -574,8 +667,8 @@ DEPLOY --> PUB["Publish Manager"]
 - [api.deploy.publish.ts:1-124](file://app/routes/api.deploy.publish.ts#L1-L124)
 - [api.system.diagnostics.ts:1-144](file://app/routes/api.system.diagnostics.ts#L1-L144)
 - [api.health.ts:1-11](file://app/routes/api.health.ts#L1-L11)
+- [api.plan.ts:1-417](file://app/routes/api.plan.ts#L1-L417)
+- [api.plan.section.ts:1-302](file://app/routes/api.plan.section.ts#L1-L302)
 
 ## Conclusion
-This API reference documents the core endpoints for authentication, chat, LLM calls, runtime filesystem operations, deployment management, system diagnostics, health checks, model listing, and chat persistence. Security headers, CORS policies, and rate limiting are applied consistently through a shared wrapper. WebSocket support enables real-time terminal interaction. Clients should implement robust error handling, respect rate limits, and validate inputs according to the schemas described above.
-
-[No sources needed since this section summarizes without analyzing specific files]
+This API reference documents the core endpoints for authentication, chat, LLM calls, runtime filesystem operations, deployment management, system diagnostics, health checks, model listing, chat persistence, and plan management with surgical editing capabilities. Security headers, CORS policies, and rate limiting are applied consistently through a shared wrapper. WebSocket support enables real-time terminal interaction. The enhanced plan management system provides research integration and precise section editing capabilities. Clients should implement robust error handling, respect rate limits, and validate inputs according to the schemas described above.

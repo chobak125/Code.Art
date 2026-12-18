@@ -1,0 +1,1 @@
+Routes are declared explicitly in `app/routes.ts` rather than relying on React Router's file-route helper, to avoid CommonJS lodash imports breaking the ESM config runner. Server-side endpoints live as `.ts` files under `app/routes/api.*` and expose `action`/`loader` functions consumed by client components via `fetch('/api/...')` or React Router loaders.

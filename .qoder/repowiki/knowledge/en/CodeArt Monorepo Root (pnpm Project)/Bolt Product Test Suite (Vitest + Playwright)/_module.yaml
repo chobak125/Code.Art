@@ -1,6 +1,6 @@
 schema_version: 1
 module_path: tests
-title: Test Suite Aggregation (Unit / Integration / Performance / E2E)
+title: Bolt Product Test Suite (Vitest + Playwright)
 scope:
     - tests/
     - e2e-tests/

@@ -1,1 +1,0 @@
-React Router v8 frontend shell providing the chat, workbench, settings tabs, deployment UIs, and server-side API routes that drive CodeArt's AI-assisted coding environment.

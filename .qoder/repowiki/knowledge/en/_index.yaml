@@ -3,11 +3,11 @@ schema_version: 1
 locale: en-US
 branch: main
 nodes_managed: true
-exported_at: "2026-12-17T23:27:33Z"
+exported_at: "2026-12-18T12:14:22Z"
 modules:
     "":
-        dir_name: CodeArt AI Developer Workspace (Root Monorepo)
-        title: CodeArt AI Developer Workspace (Root Monorepo)
+        dir_name: CodeArt Monorepo Root (pnpm Project)
+        title: CodeArt Monorepo Root (pnpm Project)
         scope:
             - .gitignore
             - package.json
@@ -61,8 +61,8 @@ modules:
         depends_on: []
         related_to: []
     app_frontend:
-        dir_name: CodeArt Frontend Application Shell
-        title: CodeArt Frontend Application Shell
+        dir_name: CodeArt Frontend Application (React Router v8)
+        title: CodeArt Frontend Application (React Router v8)
         scope:
             - app/
         source_files: []
@@ -105,8 +105,8 @@ modules:
         depends_on: []
         related_to: []
     docs:
-        dir_name: CodeArt Documentation, Remediation Roadmap & Canonical Execution Plan
-        title: CodeArt Documentation, Remediation Roadmap & Canonical Execution Plan
+        dir_name: bolt.diy Documentation & Canonical Execution Plan
+        title: bolt.diy Documentation & Canonical Execution Plan
         scope:
             - docs/
         source_files: []
@@ -136,8 +136,8 @@ modules:
         related_to:
             - path: electron_desktop
     tests:
-        dir_name: Test Suite Aggregation (Unit _ Integration _ Performance _ E2E)
-        title: Test Suite Aggregation (Unit / Integration / Performance / E2E)
+        dir_name: Bolt Product Test Suite (Vitest + Playwright)
+        title: Bolt Product Test Suite (Vitest + Playwright)
         scope:
             - tests/
             - e2e-tests/

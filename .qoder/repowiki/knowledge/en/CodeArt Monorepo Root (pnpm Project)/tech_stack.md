@@ -1,0 +1,1 @@
+pnpm 9 as the package manager; TypeScript 6 with strict mode and `noEmit`; React Router v8 + Vite + UnoCSS for the web app; Electron 44 + electron-builder for the desktop shell; Cloudflare Workers + Wrangler for the server; Vitest (node + jsdom dual projects) + Playwright for testing; ESLint + Prettier for lint/formatting; Docker + Compose for local/production orchestration.
