@@ -180,7 +180,7 @@ export async function getCurrentPlanRevision(input: {
     : await db.query<PlanRevisionRow>(
         `SELECT * FROM plan_revisions
          WHERE owner_key = $1 AND workspace_id = $2
-         ORDER BY revision DESC LIMIT 1`,
+         ORDER BY updated_at DESC, revision DESC LIMIT 1`,
         [input.ownerKey, input.workspaceId],
       );
 

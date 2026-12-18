@@ -2,20 +2,15 @@ import type { ActionFunctionArgs } from 'react-router';
 import { z } from 'zod';
 import { checkScopedRateLimit, rateLimitResponse } from '~/lib/.server/api/rate-limit';
 import { readJsonBody } from '~/lib/.server/api/read-body';
-import { prepareGuardedLlmExecution } from '~/lib/.server/billing/request-guard';
-import { getServerCodexStatus, runServerCodexQuickCompletion } from '~/lib/.server/codex/server-codex';
 import type { RuntimeEnv } from '~/lib/.server/db/client';
+import { openPlanModelChannel, type PlanModelChannel } from '~/lib/.server/llm/plan-model';
+import { runPlanResearch } from '~/lib/.server/llm/plan-research';
 import { loadPlanWorkspaceContext } from '~/lib/.server/llm/plan-workspace-context';
-import { resolveProviderModelsForRouting } from '~/lib/.server/llm/resolve-routing-models';
-import { streamText } from '~/lib/.server/llm/stream-text';
-import { runAiDrivenWebResearch } from '~/lib/.server/llm/unified-web-research';
 import { summarizeReasoning } from '~/lib/.server/orchestration/canonical-events';
 import { savePlanRevision } from '~/lib/.server/persistence/plan-repo';
 import { resolveWorkspaceOwner } from '~/lib/.server/runtime/workspace-auth';
 import { canonicalErrorResponse, classifyError, type CanonicalErrorCode } from '~/lib/common/canonical-error';
 import { formatPlanWorkspaceContext, type PlanWorkspaceContext } from '~/lib/common/project-context';
-import { LLMManager } from '~/lib/modules/llm/manager';
-import { AUTO_MODEL_ID, routeTaskToModel } from '~/lib/modules/llm/model-router';
 import {
   buildPlanGenerationPrompt,
   buildPlanRevisionPrompt,
@@ -62,6 +57,64 @@ const planRequestSchema = z.object({
 export const action = withSecurity(planAction, {
   allowedMethods: ['POST'],
 });
+
+interface PlanProgressEvent {
+  label: string;
+  kind: 'thinking' | 'command' | 'info';
+  status: 'in-progress' | 'complete';
+  message: string;
+  detail?: string;
+}
+
+type PlanOutcome =
+  | { ok: true; plan: StructuredPlan; source: string; modelUsed: string }
+  | { ok: false; status: number; error: string; code: CanonicalErrorCode };
+
+/**
+ * One read-only research pass, reused by generation and full-plan revision.
+ *
+ * The investigators are the difference between a plan that guesses and a plan
+ * that knows: what already exists in the project, what the domain actually
+ * requires, and which current technical facts would otherwise be wrong. Each
+ * one is bounded and fails soft, so a dead search provider degrades the
+ * evidence rather than blocking the user.
+ */
+async function collectPlanResearch(input: {
+  channel: PlanModelChannel;
+  emitProgress?: (evt: PlanProgressEvent) => void;
+  userPrompt: string;
+  conversationSummary?: string;
+  workspaceContext?: PlanWorkspaceContext;
+  webSearchEnabled: boolean;
+  env?: RuntimeEnv;
+}): Promise<string | undefined> {
+  const report = await runPlanResearch({
+    userPrompt: input.userPrompt,
+    conversationSummary: input.conversationSummary,
+    workspaceContext: input.workspaceContext,
+    env: input.env as Record<string, string | undefined> | undefined,
+    webSearchEnabled: input.webSearchEnabled,
+    runLightCompletion: (prompt) =>
+      input.channel.completeText({ prompt, taskKind: 'suggestions', maxOutputTokens: 1_500, timeoutMs: 10_000 }),
+    onEvent: (event) => {
+      /*
+       * The progress contract has two wire states, so a non-run investigation is
+       * marked in its message instead of being shown as a finished success.
+       */
+      const outcome = event.status === 'failed' ? 'ناموفق' : event.status === 'skipped' ? 'رد شده' : '';
+
+      input.emitProgress?.({
+        label: `research-${event.agent}`,
+        kind: 'info',
+        status: event.status === 'in-progress' ? 'in-progress' : 'complete',
+        message: outcome ? `${event.message} — ${outcome}` : event.message,
+        detail: event.detail,
+      });
+    },
+  }).catch(() => null);
+
+  return report?.block?.trim() ? report.block : undefined;
+}
 
 async function planAction({ request, context }: ActionFunctionArgs) {
   let body: z.infer<typeof planRequestSchema>;
@@ -133,41 +186,33 @@ async function planAction({ request, context }: ActionFunctionArgs) {
 
   const formattedWorkspaceContext = formatPlanWorkspaceContext(workspaceContext);
 
-  const executePlanPipeline = async (
-    emitProgress?: (evt: {
-      label: string;
-      kind: 'thinking' | 'command' | 'info';
-      status: 'in-progress' | 'complete';
-      message: string;
-      detail?: string;
-    }) => void,
-  ): Promise<
-    | { ok: true; plan: StructuredPlan; source: string; modelUsed: string }
-    | { ok: false; status: number; error: string; code: CanonicalErrorCode }
-  > => {
-    const buildLlmPromptWithResearch = async (
-      decideSearchWithAi?: (decisionPrompt: string) => Promise<string | null>,
-      decisionTimeoutMs?: number,
-    ) => {
-      let webResearchContext: string | undefined;
+  const executePlanPipeline = async (emitProgress?: (evt: PlanProgressEvent) => void): Promise<PlanOutcome> => {
+    const opened = await openPlanModelChannel({
+      request,
+      env,
+      provider: body.provider,
+      model: body.model,
+      estimatedPromptChars: body.prompt.length + (formattedWorkspaceContext?.length ?? 0) + 2_500,
+    });
 
-      if (!isRevision && body.webSearchEnabled !== false && decideSearchWithAi) {
-        webResearchContext = await runAiDrivenWebResearch({
-          userPrompt: body.prompt,
-          conversationSummary: body.conversationSummary,
-          decideWithAi: decideSearchWithAi,
-          decisionTimeoutMs,
-          env: env as Record<string, string | undefined> | undefined,
-          onSearchQuery: (query) => {
-            emitProgress?.({
-              label: `web-search-${query.slice(0, 24)}`,
-              kind: 'info',
-              status: 'complete',
-              message: `جستجوی وب: ${query}`,
-            });
-          },
-        });
-      }
+    if (!opened.ok) {
+      return { ok: false, status: opened.status, error: opened.error, code: opened.code };
+    }
+
+    const { channel } = opened;
+
+    try {
+      const researchBlock = isRevision
+        ? undefined
+        : await collectPlanResearch({
+            channel,
+            emitProgress,
+            userPrompt: body.prompt,
+            conversationSummary: body.conversationSummary,
+            workspaceContext,
+            webSearchEnabled: body.webSearchEnabled !== false,
+            env,
+          });
 
       const basePrompt = isRevision
         ? buildPlanRevisionPrompt({
@@ -178,245 +223,94 @@ async function planAction({ request, context }: ActionFunctionArgs) {
         : buildPlanGenerationPrompt({
             userPrompt: body.prompt,
             conversationSummary: body.conversationSummary,
-            webResearchContext,
+            researchBlock,
             workspaceContext: formattedWorkspaceContext,
           });
 
-      return `${basePrompt}\n\nIMPORTANT EXECUTION RULE: This route is read-only. Do NOT run shell commands and do NOT modify files. Use only the bounded workspace context supplied above, then directly output the complete Markdown implementation plan.`;
-    };
+      const llmPrompt = `${basePrompt}\n\nIMPORTANT EXECUTION RULE: This route is read-only. Do NOT run shell commands and do NOT modify files. Use only the bounded workspace context supplied above, then directly output the complete Markdown implementation plan.`;
 
-    // 1. Codex CLI (Web / VPS)
-    if (body.provider === 'CodexCLI') {
-      const owner = await resolveWorkspaceOwner(request, env);
+      let lastEmittedHeading = '';
 
-      if (owner instanceof Response) {
-        return {
-          ok: false,
-          status: owner.status,
-          error: 'برای تولید پلن ابتدا وارد حساب کاربری خود شوید.',
-          code: 'unauthorized',
-        };
-      }
-
-      const status = await getServerCodexStatus(owner.ownerKey, env);
-
-      if (!status.installed || !status.loggedIn) {
-        return {
-          ok: false,
-          status: 401,
-          error: status.hintFa || 'اکانت Codex CLI متصل نیست.',
-          code: 'provider_unavailable',
-        };
-      }
-
-      const lightRouted = routeTaskToModel({
-        requestedModel: AUTO_MODEL_ID,
-        availableModels: status.models ?? [],
-        taskKind: 'suggestions',
-      });
-      const llmPrompt = await buildLlmPromptWithResearch(
-        (decisionPrompt) =>
-          runServerCodexQuickCompletion({
-            ownerKey: owner.ownerKey,
-            prompt: decisionPrompt,
-            model: lightRouted.model,
-            env,
-            timeoutMs: 7_500,
-            retries: 0,
-          }),
-        8_000,
-      );
-
-      const routed = routeTaskToModel({
-        requestedModel: body.model === AUTO_MODEL_ID || !body.model ? 'codex-auto' : body.model,
-        availableModels: status.models ?? [],
-        taskKind: 'greenfield-build',
-      });
-
-      const rawText = await runServerCodexQuickCompletion({
-        ownerKey: owner.ownerKey,
+      const completion = await channel.complete({
         prompt: llmPrompt,
-        model: routed.model,
-        env,
-        timeoutMs: 120_000,
-        retries: 0,
+        onDelta: (accumulated) => {
+          // Emit real Markdown section headings generated by the model itself
+          const headingMatches = accumulated.match(/^##\s+(.+)$/gm);
+          const latestHeading = headingMatches?.[headingMatches.length - 1]?.replace(/^##\s+/, '').trim();
+
+          if (latestHeading && latestHeading !== lastEmittedHeading) {
+            lastEmittedHeading = latestHeading;
+            emitProgress?.({
+              label: `plan-section-${headingMatches?.length ?? 1}`,
+              kind: 'info',
+              status: 'complete',
+              message: latestHeading,
+            });
+          }
+        },
+        onCanonicalEvent: (event) => {
+          if (!event.type.startsWith('thinking.')) {
+            return;
+          }
+
+          const payload = event.payload as { id?: string; summary?: string };
+          const summary = summarizeReasoning(payload.summary) || 'در حال آماده‌سازی پلن...';
+          emitProgress?.({
+            label: `llm-reasoning-${payload.id ?? 'model'}`,
+            kind: 'thinking',
+            status: event.type === 'thinking.completed' ? 'complete' : 'in-progress',
+            message: summary,
+            detail: summary,
+          });
+        },
         onProgress: emitProgress,
       });
 
-      const structured = rawText ? parseMarkdownPlanResponse(rawText, baseOriginalPrompt, prevVersion) : null;
+      if (!completion.ok) {
+        return { ok: false, status: completion.status, error: completion.error, code: completion.code };
+      }
+
+      /*
+       * A truncated answer is a different failure from a malformed one. It used
+       * to be reported as "the plan was not complete" with no hint that the
+       * output cap was the cause, so the user retried the same doomed request.
+       */
+      if (completion.truncated) {
+        return {
+          ok: false,
+          status: 502,
+          error:
+            'پلن در میانهٔ خروجی و به‌دلیل سقف طول پاسخ مدل ناقص ماند. درخواست را کوچک‌تر کنید یا مدل دیگری انتخاب کنید.',
+          code: 'upstream_error',
+        };
+      }
+
+      const structured = parseMarkdownPlanResponse(completion.text, baseOriginalPrompt, prevVersion);
 
       if (structured) {
-        return { ok: true, plan: structured, source: 'codex', modelUsed: routed.model };
+        return { ok: true, plan: structured, source: channel.source, modelUsed: completion.modelUsed };
       }
 
       return {
         ok: false,
         status: 502,
-        error: 'پاسخ کامل پلن از مدل دریافت نشد (زمان تحلیل طولانی شد یا خروجی ناقص بود). لطفاً دوباره امتحان کنید.',
+        error: isRevision
+          ? 'پاسخ بازبینی پلن کامل نبود. لطفاً دوباره امتحان کنید.'
+          : 'پاسخ کامل پلن از مدل دریافت نشد (زمان تحلیل طولانی شد یا خروجی ناقص بود). لطفاً دوباره امتحان کنید.',
         code: 'upstream_error',
       };
+    } catch (error) {
+      const classified = classifyError(error);
+
+      return {
+        ok: false,
+        status: classified.code === 'timeout' ? 408 : 502,
+        error: error instanceof Error ? error.message : 'خطا در ارتباط با مدل برای تولید پلن.',
+        code: classified.code,
+      };
+    } finally {
+      await channel.settle();
     }
-
-    // 2. User API Keys & Admin Site Credit Models
-    if (body.provider) {
-      const manager = LLMManager.getInstance(env as any);
-      const providerModels = await resolveProviderModelsForRouting(manager, body.provider, { serverEnv: env });
-
-      const routed = routeTaskToModel({
-        requestedModel: body.model || AUTO_MODEL_ID,
-        availableModels: providerModels,
-        taskKind: 'greenfield-build',
-      });
-
-      const guard = await prepareGuardedLlmExecution({
-        request,
-        env: env as any,
-        provider: body.provider,
-        model: routed.model,
-        estimatedPromptChars: body.prompt.length + 2_500,
-        maxSteps: 1,
-      });
-
-      if (guard instanceof Response) {
-        const errBody = (await guard
-          .clone()
-          .json()
-          .catch(() => ({}))) as { message?: string; code?: CanonicalErrorCode };
-        return {
-          ok: false,
-          status: guard.status,
-          error: errBody.message || 'خطا در بررسی دسترسی یا اعتبار.',
-          code: errBody.code ?? (guard.status === 402 ? 'internal_error' : 'provider_unavailable'),
-        };
-      }
-
-      try {
-        const lightRouted = routeTaskToModel({
-          requestedModel: AUTO_MODEL_ID,
-          availableModels: providerModels,
-          taskKind: 'suggestions',
-        });
-        const llmPrompt = await buildLlmPromptWithResearch(async (decisionPrompt) => {
-          const decisionRes = await streamText({
-            messages: [
-              {
-                role: 'user',
-                parts: [
-                  {
-                    type: 'text',
-                    text: `[Model: ${lightRouted.model}]\n\n[Provider: ${body.provider}]\n\n${decisionPrompt}`,
-                  },
-                ],
-              },
-            ],
-            env: guard.serverEnv as any,
-            apiKeys: guard.apiKeys,
-            providerSettings: guard.providerSettings,
-            options: { maxOutputTokens: 120 },
-          });
-
-          return await decisionRes.text;
-        });
-
-        const result = await streamText({
-          messages: [
-            {
-              role: 'user',
-              parts: [
-                {
-                  type: 'text',
-                  text: `[Model: ${routed.model}]\n\n[Provider: ${body.provider}]\n\n${llmPrompt}`,
-                },
-              ],
-            },
-          ],
-          env: guard.serverEnv as any,
-          apiKeys: guard.apiKeys,
-          providerSettings: guard.providerSettings,
-          options: { maxOutputTokens: 4_000 },
-          onCanonicalEvent: (event) => {
-            if (!event.type.startsWith('thinking.')) {
-              return;
-            }
-
-            const payload = event.payload as { id?: string; summary?: string };
-            const summary = summarizeReasoning(payload.summary) || 'در حال آماده‌سازی پلن...';
-            emitProgress?.({
-              label: `llm-reasoning-${payload.id ?? 'model'}`,
-              kind: 'thinking',
-              status: event.type === 'thinking.completed' ? 'complete' : 'in-progress',
-              message: summary,
-              detail: summary,
-            });
-          },
-        });
-
-        let text = '';
-        let lastEmittedHeading = '';
-
-        for await (const part of result.fullStream) {
-          if (part.type === 'text-delta' && typeof (part as any).text === 'string') {
-            text += (part as any).text;
-
-            // Emit real Markdown section headings generated by the model itself
-            const headingMatches = text.match(/^##\s+(.+)$/gm);
-            const latestHeading = headingMatches?.[headingMatches.length - 1]?.replace(/^##\s+/, '').trim();
-
-            if (latestHeading && latestHeading !== lastEmittedHeading) {
-              lastEmittedHeading = latestHeading;
-              emitProgress?.({
-                label: `plan-section-${headingMatches?.length ?? 1}`,
-                kind: 'info',
-                status: 'complete',
-                message: latestHeading,
-              });
-            }
-          }
-        }
-
-        if (!text) {
-          text = await result.text;
-        }
-
-        const usage = await Promise.resolve(result.usage).catch(() => undefined);
-        await guard.settle({
-          promptTokens: usage?.inputTokens ?? 0,
-          completionTokens: usage?.outputTokens ?? 0,
-          totalTokens: usage?.totalTokens ?? 0,
-        });
-
-        const structured = parseMarkdownPlanResponse(text, baseOriginalPrompt, prevVersion);
-
-        if (structured) {
-          return { ok: true, plan: structured, source: 'llm', modelUsed: routed.model };
-        }
-
-        return {
-          ok: false,
-          status: 502,
-          error: 'خروجی پلن کامل نبود. لطفاً دوباره امتحان کنید.',
-          code: 'upstream_error',
-        };
-      } catch (error) {
-        await guard.settle({ promptTokens: 0, completionTokens: 0, failed: true });
-
-        const classified = classifyError(error);
-
-        return {
-          ok: false,
-          status: classified.code === 'timeout' ? 408 : 502,
-          error: error instanceof Error ? error.message : 'خطا در ارتباط با مدل برای تولید پلن.',
-          code: classified.code,
-        };
-      }
-    }
-
-    return {
-      ok: false,
-      status: 400,
-      error: 'هیچ ارائه‌دهنده فعالی برای تولید پلن متصل نیست.',
-      code: 'provider_unavailable',
-    };
   };
 
   /*
@@ -448,6 +342,16 @@ async function planAction({ request, context }: ActionFunctionArgs) {
     }
   };
 
+  const resolveOwnerAndPersist = async (plan: StructuredPlan): Promise<StructuredPlan> => {
+    const owner = await resolveWorkspaceOwner(request, env);
+
+    if (owner instanceof Response) {
+      return plan;
+    }
+
+    return persistGeneratedPlan(plan, owner.ownerKey);
+  };
+
   if (wantsNdjson) {
     const encoder = new TextEncoder();
 
@@ -466,11 +370,7 @@ async function planAction({ request, context }: ActionFunctionArgs) {
             const outcome = await executePlanPipeline((evt) => emit({ type: 'progress', ...evt }));
 
             if (outcome.ok) {
-              const owner = await resolveWorkspaceOwner(request, env);
-
-              if (!(owner instanceof Response)) {
-                outcome.plan = await persistGeneratedPlan(outcome.plan, owner.ownerKey);
-              }
+              outcome.plan = await resolveOwnerAndPersist(outcome.plan);
 
               emit({ type: 'plan', plan: outcome.plan, source: outcome.source, modelUsed: outcome.modelUsed });
             } else {
@@ -507,13 +407,9 @@ async function planAction({ request, context }: ActionFunctionArgs) {
   const outcome = await executePlanPipeline();
 
   if (outcome.ok) {
-    const owner = await resolveWorkspaceOwner(request, env);
+    const plan = await resolveOwnerAndPersist(outcome.plan);
 
-    if (!(owner instanceof Response)) {
-      outcome.plan = await persistGeneratedPlan(outcome.plan, owner.ownerKey);
-    }
-
-    return Response.json({ plan: outcome.plan, source: outcome.source, modelUsed: outcome.modelUsed });
+    return Response.json({ plan, source: outcome.source, modelUsed: outcome.modelUsed });
   }
 
   return canonicalErrorResponse({ code: outcome.code, message: outcome.error, status: outcome.status });

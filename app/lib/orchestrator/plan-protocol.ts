@@ -26,7 +26,12 @@ export function isSamePlan(a: StructuredPlan | null | undefined, b: StructuredPl
 export function buildPlanGenerationPrompt(input: {
   userPrompt: string;
   conversationSummary?: string;
-  webResearchContext?: string;
+
+  /**
+   * Serialized output of the read-only research subagents (Phase 15). It replaces
+   * the old single web-search blob and carries per-agent status plus evidence.
+   */
+  researchBlock?: string;
   workspaceContext?: string;
 }): string {
   return [
@@ -50,7 +55,18 @@ export function buildPlanGenerationPrompt(input: {
     input.workspaceContext
       ? '- This is an existing project only when the user explicitly asks to change an existing codebase. Otherwise treat the supplied workspace context as incidental and keep the plan product/domain-first. preserve unaffected behavior, and cite real relevant paths when the workspace is relevant.'
       : '',
-    input.webResearchContext ? `\n<verified_web_research>\n${input.webResearchContext}\n</verified_web_research>` : '',
+    input.researchBlock
+      ? [
+          '',
+          'RESEARCH USE RULES:',
+          '- The block below was produced by CodeArt read-only investigators for this exact request. Treat it as evidence, not as a suggestion.',
+          '- Where it names a file path, use that real path in the plan; where it cites a URL, you may rely on that fact without inventing other sources.',
+          '- If a finding contradicts the workspace snapshot, the snapshot wins for current code state and the finding wins for external requirements — say which and move on.',
+          '- A finding marked FAILED or SKIPPED is an unchecked assumption: either avoid depending on it or state the assumption explicitly in the plan.',
+          '- Do NOT quote the research block back to the user; fold its conclusions into the plan sections.',
+          `<verified_pre_plan_research>\n${input.researchBlock}\n</verified_pre_plan_research>`,
+        ].join('\n')
+      : '',
     input.conversationSummary ? `\n<prior_conversation>\n${input.conversationSummary}\n</prior_conversation>` : '',
     input.workspaceContext || '',
     `\n<user_request>\n${input.userPrompt.trim()}\n</user_request>`,

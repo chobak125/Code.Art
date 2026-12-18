@@ -64,6 +64,7 @@ export default [
   { file: 'routes/api.models.ts', path: '/api/models' },
   { file: 'routes/api.models.$provider.ts', path: '/api/models/:provider' },
   { file: 'routes/api.plan.ts', path: '/api/plan' },
+  { file: 'routes/api.plan.section.ts', path: '/api/plan/section' },
   { file: 'routes/api.plans.ts', path: '/api/plans' },
   { file: 'routes/api.projects.ts', path: '/api/projects' },
   { file: 'routes/api.repository-import.ts', path: '/api/repository-import' },

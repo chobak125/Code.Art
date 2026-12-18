@@ -48,9 +48,11 @@ import {
 } from '~/lib/orchestrator/conversation-actions';
 import {
   extractUserPaletteHexes,
+  migrateDesignDirection,
   peekDesignDirection,
   renderDesignDirectionBlock,
   resolveDesignDirectionForProject,
+  type DesignDirection,
 } from '~/lib/orchestrator/design-direction';
 import { createExecutionRunId } from '~/lib/orchestrator/execution-product-contract';
 import { serializeApprovedPlanToBuildPrompt, type StructuredPlan } from '~/lib/orchestrator/plan-protocol';
@@ -82,7 +84,7 @@ import {
   withMessageRunInfo,
   type AnyMessage,
 } from '~/lib/persistence/messageMigration';
-import { resolveApprovedPlan, restorePlan, savePlanToServer } from '~/lib/persistence/planPersistence';
+import { resolveApprovedPlan, restorePlan } from '~/lib/persistence/planPersistence';
 import { chatId } from '~/lib/persistence/useChatHistory';
 import type { PluginManifest } from '~/lib/plugins/schema';
 import { compileRulesAndSkillsPrompt } from '~/lib/rules-skills/types';
@@ -309,6 +311,64 @@ export const ChatImpl = memo(
       return chatId.get() || ephemeralWorkspaceIdRef.current;
     }, []);
 
+    /**
+     * Phase 9 — the durable scope of a plan.
+     *
+     * A plan must be saved, approved, section-revised and restored under **one
+     * and the same `workspace_id`**. `getIsolatedWorkspaceId()` alone is not
+     * enough: in a brand-new chat the id is still the ephemeral ref when the
+     * `/api/plan` body is built, but the real chat id has been assigned by the
+     * time the user clicks approve, so the approval looked for the plan under a
+     * different scope and reported "plan not found".
+     *
+     * The plan is therefore scoped to the durable chat id whenever it can be
+     * obtained. We wait a bounded time for the new chat to be persisted (which
+     * assigns `chatId`) and only fall back to the ephemeral id when persistence
+     * never produced one, so the value stays stable for the whole plan lifecycle
+     * and survives a refresh — the way a project-scoped plan should.
+     */
+    const waitForPlanChatScope = useCallback(
+      () =>
+        new Promise<string>((resolve) => {
+          const immediate = chatId.get();
+
+          if (immediate) {
+            resolve(immediate);
+            return;
+          }
+
+          let settled = false;
+
+          const unsubscribers: Array<() => void> = [];
+
+          const finish = () => {
+            if (settled) {
+              return;
+            }
+
+            settled = true;
+
+            for (const off of unsubscribers) {
+              off();
+            }
+
+            clearTimeout(timer);
+            resolve(chatId.get() || ephemeralWorkspaceIdRef.current);
+          };
+
+          unsubscribers.push(
+            chatId.listen((id) => {
+              if (id) {
+                finish();
+              }
+            }),
+          );
+
+          const timer = setTimeout(finish, 4000);
+        }),
+      [],
+    );
+
     const terminalContexts = useStore(terminalContextAttachments);
     const [agentMode, setAgentMode] = useState(() => Cookies.get('agentMode') !== 'false');
     const autoHealStateRef = useRef(createAutoHealState());
@@ -357,10 +417,35 @@ export const ChatImpl = memo(
 
         const previewPort = await waitForPreviewPort(() => workbenchStore.previews.get()[0]?.port, 16_000);
 
+        /*
+         * Design adherence scope: the first build of a project owns every file,
+         * so the whole source tree is checked. On later turns only the paths
+         * that changed since the previous audit are checked; the very first
+         * audit after a page reload of an existing project has no baseline, so
+         * it records one instead of retroactively flagging legacy screens.
+         */
+        const baseline = auditBaselineRef.current;
+        const isFirstProjectBuild = designDirectionFreshRef.current;
+        designDirectionFreshRef.current = false;
+
+        let changedPaths: string[] | undefined;
+
+        if (isFirstProjectBuild) {
+          changedPaths = undefined;
+        } else if (!baseline) {
+          changedPaths = [];
+        } else {
+          changedPaths = Object.keys(fileTextMap).filter((path) => baseline[path] !== fileTextMap[path]);
+        }
+
+        auditBaselineRef.current = { ...fileTextMap };
+
         const audit = await runUnifiedPostBuildAudit({
           files: fileTextMap,
           workspaceId: getIsolatedWorkspaceId(),
           previewPort,
+          designDirection: designDirectionObjectRef.current,
+          changedPaths,
           rtlExpected: Object.values(fileTextMap).some(
             (content) => /[\u0600-\u06ff]/.test(content) && /(?:dir=["']rtl["']|direction\s*:\s*rtl)/i.test(content),
           ),
@@ -500,6 +585,25 @@ export const ChatImpl = memo(
      * identity can never diverge between providers.
      */
     const designDirectionRef = useRef<string | undefined>(undefined);
+
+    /**
+     * The same identity as a structured object so the post-build audit can
+     * enforce design adherence against the exact palette the prompt mandated.
+     */
+    const designDirectionObjectRef = useRef<DesignDirection | undefined>(undefined);
+
+    /** Stable project key for the identity lock, migrated when the chat gets an id. */
+    const designProjectKeyRef = useRef<string | undefined>(undefined);
+
+    /** True when this page session created the lock, i.e. it is a first build. */
+    const designDirectionFreshRef = useRef(false);
+
+    /**
+     * File contents seen at the previous audit. Design adherence only runs on
+     * paths that changed since then, so a follow-up edit can never demand a
+     * retroactive visual refactor of untouched legacy files.
+     */
+    const auditBaselineRef = useRef<Record<string, string> | null>(null);
 
     /*
      * One canonical run id per turn, shared by the server journal, the timeline
@@ -839,7 +943,14 @@ export const ChatImpl = memo(
         resetParsedMessages();
         pendingDiscoveryStore.set(null);
 
-        const nextChatKey = chatId.get() || 'default';
+        /*
+         * The plan scope must be the *same* identity every other workspace call
+         * uses. It used to be `chatId || 'default'`, while `/api/plan` persisted
+         * the generated plan under the isolated workspace id, so a plan created
+         * before the chat got an id was written under two different scopes and
+         * disappeared on the next restore.
+         */
+        const nextChatKey = getIsolatedWorkspaceId();
 
         /*
          * Phase 9 — the server is the source of truth for the plan. The local
@@ -1351,6 +1462,16 @@ export const ChatImpl = memo(
 
         const conversationSummary = recentConversationSummary;
 
+        /*
+         * Phase 9 — freeze the plan scope once so the save, the approval and the
+         * per-section edits all address the exact same `workspace_id`. A revision
+         * of an already-open plan keeps that plan's scope; a brand-new plan waits
+         * for the durable chat id so it survives a refresh like every other
+         * project record instead of being written under an ephemeral id and then
+         * approved under the real one (which surfaced as "plan not found").
+         */
+        const planScope = activePlanStore.get()?.chatKey || (await waitForPlanChatScope());
+
         let generatedPlan: StructuredPlan | null = null;
         let planError: string | null = null;
         let planProvider: ProviderInfo | undefined;
@@ -1404,7 +1525,7 @@ export const ChatImpl = memo(
                 conversationSummary: conversationSummary || undefined,
                 webSearchEnabled: mcpSettings.webSearchEnabled,
                 currentPlan: currentPlanForRevision,
-                workspaceId: getIsolatedWorkspaceId(),
+                workspaceId: planScope,
                 projectContext: shouldSendWorkspaceContext ? buildProjectContextMetadata(workspaceFiles) : undefined,
                 workspaceContext: shouldSendWorkspaceContext
                   ? buildPlanWorkspaceContext(workspaceFiles, messageContent)
@@ -1527,26 +1648,16 @@ export const ChatImpl = memo(
           }) as unknown as UIMessage,
         ]);
 
-        const planChatKey = chatId.get() || 'default';
+        const planChatKey = planScope;
         persistActivePlan(planChatKey, generatedPlan);
 
         /*
-         * Phase 9 — the generated plan becomes the first server-side revision,
-         * so a refresh, a logout/login or a device change restores exactly
-         * this plan.
+         * Phase 9/15 — no extra server write here. `/api/plan` already stored the
+         * generated plan as revision N under this same workspace id and returned
+         * that revision, so the client copy is authoritative. The old duplicate
+         * `savePlanToServer` call created revision N+1 behind the client's back,
+         * which made the freshly generated plan stale for approval.
          */
-        void savePlanToServer({ workspaceId: planChatKey, plan: generatedPlan }).catch(() => {
-          /* the local cache still holds the plan; the server write is retried on the next edit */
-        });
-
-        /*
-         * Phase 9 — the generated plan becomes the first server-side revision,
-         * so a refresh, a logout/login or a device change restores exactly
-         * this plan.
-         */
-        void savePlanToServer({ workspaceId: planChatKey, plan: generatedPlan }).catch(() => {
-          /* the local cache still holds the plan; the server write is retried on the next edit */
-        });
 
         planBuildProviderRef.current = planProvider ?? null;
         planBuildModelRef.current = planModel || null;
@@ -1664,7 +1775,22 @@ export const ChatImpl = memo(
       if (effectiveWireMode === 'build') {
         const isSyntheticTurn = isFixErrorPrompt || enrichedMessageContent.startsWith('[CODEART SILENT AUTO-HEAL');
 
-        const projectKey = activeChatId || 'default';
+        /*
+         * The identity must be keyed per project. `activeChatId || 'default'`
+         * made every unsaved project share one lock, so two new projects in the
+         * same browser produced the same visual identity by construction.
+         */
+        const resolvedKey = activeChatId || getIsolatedWorkspaceId();
+        const previousKey = designProjectKeyRef.current;
+
+        if (previousKey && previousKey !== resolvedKey) {
+          migrateDesignDirection(previousKey, resolvedKey);
+        }
+
+        designProjectKeyRef.current = resolvedKey;
+
+        const projectKey = resolvedKey;
+        const hadLockedDirection = Boolean(peekDesignDirection(projectKey));
 
         const direction = isSyntheticTurn
           ? peekDesignDirection(projectKey)
@@ -1674,6 +1800,8 @@ export const ChatImpl = memo(
               userPaletteHexes: extractUserPaletteHexes(enrichedMessageContent),
             });
         designDirectionRef.current = direction ? renderDesignDirectionBlock(direction) : undefined;
+        designDirectionObjectRef.current = direction;
+        designDirectionFreshRef.current = designDirectionFreshRef.current || !hadLockedDirection;
       }
 
       if (isLoading || codexAbortRef.current) {

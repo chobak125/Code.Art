@@ -70,6 +70,7 @@ function createFakeDb(): { backend: DbBackend; rows: FakeRevision[]; queries: st
       if (normalized.startsWith('SELECT * FROM plan_revisions')) {
         const isHistory = normalized.includes('ORDER BY revision DESC LIMIT $4');
         const isApproved = normalized.includes("status = 'approved'");
+        const isLatestByUpdated = normalized.includes('ORDER BY updated_at DESC');
 
         let scoped = rows.filter((row) => matches(row, normalized, params));
 
@@ -77,7 +78,15 @@ function createFakeDb(): { backend: DbBackend; rows: FakeRevision[]; queries: st
           scoped = scoped.filter((row) => row.status === 'approved');
         }
 
-        scoped = [...scoped].sort((a, b) => b.revision - a.revision);
+        scoped = [...scoped].sort((a, b) => {
+          if (isLatestByUpdated) {
+            const byTime = new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime();
+
+            return byTime !== 0 ? byTime : b.revision - a.revision;
+          }
+
+          return b.revision - a.revision;
+        });
 
         const limit = isHistory ? Number(params[3]) : 1;
 
@@ -371,6 +380,54 @@ describe('Phase 9: durable versioned plan persistence', () => {
           revision: 1,
         }),
       ).rejects.toMatchObject({ code: 'plan_not_found' });
+    } finally {
+      await resetDbBackend();
+    }
+  });
+
+  it('restores the most recently updated plan when a workspace holds several plans', async () => {
+    const { savePlanRevision, getCurrentPlanRevision } = await import('~/lib/.server/persistence/plan-repo');
+    const { setDbBackendForTesting, resetDbBackend } = await import('~/lib/.server/db/client');
+
+    setDbBackendForTesting(fake.backend);
+
+    try {
+      const first = await savePlanRevision({
+        ownerKey: 'owner-1',
+        workspaceId: 'ws-1',
+        planId: 'plan-a',
+        title: 'پلن اول',
+        markdown: '# پلن A',
+        originalPrompt: 'prompt a',
+      });
+
+      const second = await savePlanRevision({
+        ownerKey: 'owner-1',
+        workspaceId: 'ws-1',
+        planId: 'plan-b',
+        title: 'پلن دوم',
+        markdown: '# پلن B',
+        originalPrompt: 'prompt b',
+      });
+
+      // Both plans sit at revision 1, so a bare revision-number sort is ambiguous.
+      expect(first.revision).toBe(1);
+      expect(second.revision).toBe(1);
+
+      // Make plan-b the most recently touched record deterministically.
+      fake.rows.find((row) => row.plan_id === 'plan-a')!.updated_at = '2026-01-01T00:00:00.000Z';
+      fake.rows.find((row) => row.plan_id === 'plan-b')!.updated_at = '2026-01-02T00:00:00.000Z';
+
+      const current = await getCurrentPlanRevision({ ownerKey: 'owner-1', workspaceId: 'ws-1' });
+
+      expect(current?.planId).toBe('plan-b');
+
+      // Editing plan-a afterwards makes it the latest, so restore follows the edit.
+      fake.rows.find((row) => row.plan_id === 'plan-a')!.updated_at = '2026-01-03T00:00:00.000Z';
+
+      const afterEdit = await getCurrentPlanRevision({ ownerKey: 'owner-1', workspaceId: 'ws-1' });
+
+      expect(afterEdit?.planId).toBe('plan-a');
     } finally {
       await resetDbBackend();
     }

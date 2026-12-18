@@ -24,6 +24,10 @@ export interface PlanRevisionPayload {
   markdown: string;
   originalPrompt: string;
   status: 'draft' | 'approved' | 'superseded';
+
+  /** ISO timestamps straight from the server record; the history strip shows them. */
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface PlanSaveResult {
@@ -306,6 +310,112 @@ export async function fetchCurrentPlanRevision(workspaceId: string): Promise<Pla
   } catch {
     return null;
   }
+}
+
+/**
+ * Phase 15 — section-scoped comments.
+ *
+ * `revisePlanSection` asks the server to rewrite **one** section and returns a
+ * preview; nothing is stored. `commitPlanSection` sends the exact section text
+ * back and the server re-derives the merge and stores a new revision. A preview
+ * against a revision that is no longer current fails with `plan_revision_stale`
+ * instead of rewriting a document the user is not looking at.
+ */
+
+export interface PlanSectionPreview {
+  id: string;
+  heading: string;
+  level: number;
+  previousText: string;
+  revisedText: string;
+}
+
+export interface PlanSectionReviseResult {
+  ok: boolean;
+  code?: string;
+  error?: string;
+  planId?: string;
+  baseRevision?: number;
+  section?: PlanSectionPreview;
+  mergedMarkdown?: string;
+  untouchedSectionIds?: string[];
+}
+
+async function postSectionRevision(body: Record<string, unknown>): Promise<PlanSectionReviseResult> {
+  try {
+    const response = await fetch('/api/plan/section', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+
+    const payload = (await response.json().catch(() => ({}))) as Record<string, unknown> & {
+      ok?: boolean;
+      code?: string;
+      error?: string;
+    };
+
+    if (!response.ok || payload.ok === false) {
+      return {
+        ok: false,
+        code: payload.code ?? (response.status === 409 ? 'plan_revision_stale' : 'section_revision_failed'),
+        error: payload.error || 'بازنویسی این بخش ناموفق بود.',
+      };
+    }
+
+    return payload as PlanSectionReviseResult;
+  } catch (error) {
+    return {
+      ok: false,
+      code: 'section_revision_unreachable',
+      error: error instanceof Error ? error.message : 'ارتباط با سرور پلن ناموفق بود.',
+    };
+  }
+}
+
+export function revisePlanSection(input: {
+  workspaceId: string;
+  planId: string;
+  baseRevision: number;
+  sectionId: string;
+  comment: string;
+  selectedText?: string;
+  provider?: string;
+  model?: string;
+}): Promise<PlanSectionReviseResult> {
+  return postSectionRevision({
+    mode: 'revise',
+    workspaceId: input.workspaceId,
+    planId: input.planId,
+    baseRevision: input.baseRevision,
+    sectionId: input.sectionId,
+    comment: input.comment,
+    selectedText: input.selectedText || undefined,
+    provider: input.provider,
+    model: input.model,
+  });
+}
+
+export function commitPlanSection(input: {
+  workspaceId: string;
+  planId: string;
+  baseRevision: number;
+  sectionId: string;
+  revisedSection: string;
+  provider?: string;
+  model?: string;
+}): Promise<PlanSectionReviseResult & { plan?: StructuredPlan }> {
+  return postSectionRevision({
+    mode: 'commit',
+    workspaceId: input.workspaceId,
+    planId: input.planId,
+    baseRevision: input.baseRevision,
+    sectionId: input.sectionId,
+    revisedSection: input.revisedSection,
+    provider: input.provider,
+    model: input.model,
+  }) as Promise<PlanSectionReviseResult & { plan?: StructuredPlan }>;
 }
 
 export { writeCache as writePlanCache, readCache as readPlanCache };
