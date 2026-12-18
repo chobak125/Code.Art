@@ -7,5 +7,4 @@ scope:
     - .husky/
 source_files: []
 depends_on: []
-related_to:
-    - path: electron_desktop
+related_to: []

@@ -5,3 +5,4 @@
 - Third-party integration tabs follow a consistent shape: a `XxxTab.tsx` entry plus a `components/` folder with connection, auth dialog, repository selector, and stats sub-components.
 - External cloud connectors are gated through `config/platform.ts` (`PLATFORM_CONFIG.features.externalCloudConnectors` / `externalDeployments` and `isConnectorEnabledInPlatform`) instead of ad-hoc feature flags inside individual tabs.
 - New settings tabs are registered in the central `TabType` union and `TAB_LABELS` map in `components/@settings/core/types.ts` so visibility, labels, categories, and icons stay in one place.
+- Phase-gated features (design direction, plan revisions, discovery rounds, auto-heal attempts) are tracked via refs and nanostore atoms rather than local component state, so the value survives re-renders and is shared across transports.

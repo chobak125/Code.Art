@@ -1,1 +1,0 @@
-Top-level orchestration for the CodeArt AI developer workspace, wiring a React Router v8 web app, Electron desktop shell, Cloudflare Worker server, shared contracts, tests, docs, and deployment tooling into one pnpm-managed build.

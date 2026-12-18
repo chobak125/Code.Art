@@ -1,1 +1,0 @@
-Bootstraps the React Router v8 application with client/server entry points, the root layout (theme, RTL, toasts, global styles), and an explicit route configuration mapping URLs to UI and API files.

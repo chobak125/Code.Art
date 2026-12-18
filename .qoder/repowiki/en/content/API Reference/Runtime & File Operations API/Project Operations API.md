@@ -9,6 +9,8 @@
 - [api.project-db.env.ts](file://app/routes/api.project-db.env.ts)
 - [unified-build-pipeline.ts](file://app/lib/orchestrator/unified-build-pipeline.ts)
 - [selectStarterTemplate.ts](file://app/utils/selectStarterTemplate.ts)
+- [domain-starter-library.ts](file://app/lib/templates/domain-starter-library.ts)
+- [domain-app-templates.ts](file://app/lib/templates/domain-app-templates.ts)
 - [StarterTemplateImport.client.tsx](file://app/components/chat/StarterTemplateImport.client.tsx)
 - [projectCommands.ts](file://app/utils/projectCommands.ts)
 - [fileUtils.ts](file://app/utils/fileUtils.ts)
@@ -16,6 +18,14 @@
 - [analyze-bundle.js](file://scripts/analyze-bundle.js)
 - [performance.yaml](file://.github/workflows/performance.yaml)
 </cite>
+
+## Update Summary
+**Changes Made**
+- Added comprehensive documentation for the new domain-aware starter template system
+- Updated project initialization and template import flow sections with domain detection
+- Enhanced build orchestration section to include domain-specific scaffolding
+- Added new architecture diagrams showing domain detection and template selection
+- Updated dependency analysis to include new domain template libraries
 
 ## Table of Contents
 1. [Introduction](#introduction)
@@ -29,7 +39,9 @@
 9. [Conclusion](#conclusion)
 
 ## Introduction
-This document provides detailed API documentation for project-level operations, including project creation, configuration management, dependency handling, and build orchestration. It explains project templates, configuration schemas, validation rules, and the end-to-end lifecycle from initialization to deployment preparation. The guidance is grounded in the repository’s server routes, runtime provisioning utilities, and build scripts.
+This document provides detailed API documentation for project-level operations, including project creation, configuration management, dependency handling, and build orchestration. It explains project templates, configuration schemas, validation rules, and the end-to-end lifecycle from initialization to deployment preparation. The guidance is grounded in the repository's server routes, runtime provisioning utilities, and build scripts.
+
+**Updated** The system now includes a domain-aware starter template system that automatically detects project domains (e-commerce, SaaS dashboard, landing page, portfolio, internal tool, booking app, content platform) and generates appropriate scaffolding based on semantic analysis of user prompts.
 
 ## Project Structure
 The project uses a React Router file-based routing structure under app/routes for API endpoints, with shared runtime logic in app/lib and utilities in app/utils. Build and performance tooling live at the repository root and in scripts.
@@ -45,25 +57,29 @@ end
 subgraph "Runtime & Orchestration"
 E["app/lib/.server/runtime/project-db-provisioning.ts"]
 F["app/lib/orchestrator/unified-build-pipeline.ts"]
+G["app/lib/templates/domain-starter-library.ts"]
+H["app/lib/templates/domain-app-templates.ts"]
 end
 subgraph "Utilities"
-G["app/utils/selectStarterTemplate.ts"]
-H["app/utils/projectCommands.ts"]
-I["app/utils/fileUtils.ts"]
+I["app/utils/selectStarterTemplate.ts"]
+J["app/utils/projectCommands.ts"]
+K["app/utils/fileUtils.ts"]
 end
 subgraph "Build & CI"
-J["package.json"]
-K["scripts/analyze-bundle.js"]
-L[".github/workflows/performance.yaml"]
+L["package.json"]
+M["scripts/analyze-bundle.js"]
+N[".github/workflows/performance.yaml"]
 end
 A --> E
 B --> E
 C --> E
-D --> I
+D --> K
 F --> G
 F --> H
-J --> K
-L --> J
+F --> I
+G --> H
+L --> M
+N --> L
 ```
 
 **Diagram sources**
@@ -72,7 +88,9 @@ L --> J
 - [api.project-db.env.ts:94-129](file://app/routes/api.project-db.env.ts#L94-L129)
 - [project-db-provisioning.ts:242-332](file://app/lib/.server/runtime/project-db-provisioning.ts#L242-L332)
 - [unified-build-pipeline.ts:41-79](file://app/lib/orchestrator/unified-build-pipeline.ts#L41-L79)
-- [selectStarterTemplate.ts:197-232](file://app/utils/selectStarterTemplate.ts#L197-L232)
+- [domain-starter-library.ts:1-255](file://app/lib/templates/domain-starter-library.ts#L1-L255)
+- [domain-app-templates.ts:1-800](file://app/lib/templates/domain-app-templates.ts#L1-L800)
+- [selectStarterTemplate.ts:1-233](file://app/utils/selectStarterTemplate.ts#L1-L233)
 - [projectCommands.ts:1-50](file://app/utils/projectCommands.ts#L1-L50)
 - [fileUtils.ts:88-121](file://app/utils/fileUtils.ts#L88-L121)
 - [package.json:1-247](file://package.json#L1-L247)
@@ -86,7 +104,9 @@ L --> J
 - [api.project-db.env.ts:94-129](file://app/routes/api.project-db.env.ts#L94-L129)
 - [project-db-provisioning.ts:242-332](file://app/lib/.server/runtime/project-db-provisioning.ts#L242-L332)
 - [unified-build-pipeline.ts:41-79](file://app/lib/orchestrator/unified-build-pipeline.ts#L41-L79)
-- [selectStarterTemplate.ts:197-232](file://app/utils/selectStarterTemplate.ts#L197-L232)
+- [domain-starter-library.ts:1-255](file://app/lib/templates/domain-starter-library.ts#L1-L255)
+- [domain-app-templates.ts:1-800](file://app/lib/templates/domain-app-templates.ts#L1-L800)
+- [selectStarterTemplate.ts:1-233](file://app/utils/selectStarterTemplate.ts#L1-L233)
 - [projectCommands.ts:1-50](file://app/utils/projectCommands.ts#L1-L50)
 - [fileUtils.ts:88-121](file://app/utils/fileUtils.ts#L88-L121)
 - [analyze-bundle.js:90-138](file://scripts/analyze-bundle.js#L90-L138)
@@ -96,6 +116,7 @@ L --> J
 - Project CRUD API: Create, list, update, and delete projects with Zod validation and database checks.
 - Project Database Provisioning: Idempotent provisioning, environment sync, and workspace .env management.
 - Environment Management: Read/write workspace .env with protected managed keys.
+- **Domain-Aware Template System**: Semantic prompt analysis for automatic domain detection and scaffold generation.
 - Build Orchestration: Starter seeding decision, framework detection, and bundle analysis.
 - Template Import: Selecting starter templates and generating initial chat messages and files.
 
@@ -103,11 +124,12 @@ L --> J
 - [api.projects.ts:1-118](file://app/routes/api.projects.ts#L1-L118)
 - [project-db-provisioning.ts:199-332](file://app/lib/.server/runtime/project-db-provisioning.ts#L199-L332)
 - [api.project-db.env.ts:94-129](file://app/routes/api.project-db.env.ts#L94-L129)
+- [domain-starter-library.ts:1-255](file://app/lib/templates/domain-starter-library.ts#L1-L255)
 - [unified-build-pipeline.ts:41-79](file://app/lib/orchestrator/unified-build-pipeline.ts#L41-L79)
-- [selectStarterTemplate.ts:197-232](file://app/utils/selectStarterTemplate.ts#L197-L232)
+- [selectStarterTemplate.ts:1-233](file://app/utils/selectStarterTemplate.ts#L1-L233)
 
 ## Architecture Overview
-The project operations flow integrates API routes, runtime provisioning, and build orchestration. Requests are validated, persisted or provisioned, and then wired into the workspace environment for builds and deployments.
+The project operations flow integrates API routes, runtime provisioning, and build orchestration with domain-aware template selection. Requests are validated, persisted or provisioned, then wired into the workspace environment for builds and deployments using semantically detected project scaffolds.
 
 ```mermaid
 sequenceDiagram
@@ -117,6 +139,8 @@ participant DB as "Persistence Layer"
 participant Provision as "project-db-provisioning.ts"
 participant EnvAPI as "api.project-db.env.ts"
 participant Build as "unified-build-pipeline.ts"
+participant DomainDetect as "detectProjectDomain()"
+participant DomainLibrary as "getDomainStarterFiles()"
 participant Templates as "selectStarterTemplate.ts"
 Client->>ProjectsAPI : POST /projects (create)
 ProjectsAPI->>DB : createUserProject()
@@ -127,8 +151,12 @@ EnvAPI->>Provision : writeWorkspaceEnvVars()
 Provision-->>EnvAPI : ok
 Client->>Build : resolveUnifiedStarterFiles()
 Build->>Templates : selectStarterTemplate()
-Templates-->>Build : template + files
-Build-->>Client : shouldSeed + files
+Templates-->>Build : template + title
+Build->>DomainDetect : detectProjectDomain(message)
+DomainDetect-->>Build : domain type
+Build->>DomainLibrary : getDomainStarterFiles(domain, rtl, title)
+DomainLibrary-->>Build : domain-specific files
+Build-->>Client : shouldSeed + files + domain
 ```
 
 **Diagram sources**
@@ -136,7 +164,8 @@ Build-->>Client : shouldSeed + files
 - [api.project-db.env.ts:94-129](file://app/routes/api.project-db.env.ts#L94-L129)
 - [project-db-provisioning.ts:276-322](file://app/lib/.server/runtime/project-db-provisioning.ts#L276-L322)
 - [unified-build-pipeline.ts:55-79](file://app/lib/orchestrator/unified-build-pipeline.ts#L55-L79)
-- [selectStarterTemplate.ts:197-232](file://app/utils/selectStarterTemplate.ts#L197-L232)
+- [domain-starter-library.ts:181-255](file://app/lib/templates/domain-starter-library.ts#L181-L255)
+- [selectStarterTemplate.ts:1-233](file://app/utils/selectStarterTemplate.ts#L1-L233)
 
 ## Detailed Component Analysis
 
@@ -242,6 +271,44 @@ EnvManager --> ProtectedKeys : "validates managed keys"
 - [project-db-provisioning.ts:218-283](file://app/lib/.server/runtime/project-db-provisioning.ts#L218-L283)
 - [api.project-db.env.ts:94-129](file://app/routes/api.project-db.env.ts#L94-L129)
 
+### Domain-Aware Starter Template System
+**New** The system now includes intelligent domain detection that analyzes user prompts to determine the appropriate project scaffold.
+
+- Domain Detection:
+  - Analyzes bilingual prompts (Persian/English) using weighted regex patterns.
+  - Supports 7 project domains: saas_dashboard, ecommerce, landing_page, portfolio, internal_tool, booking_app, content_platform.
+  - Falls back to general starter for ambiguous prompts.
+- Template Generation:
+  - Each domain has specialized application shells with working state and business logic.
+  - Shared infrastructure comes from CodeArt starter base files.
+  - RTL support with Persian localization built-in.
+- Confidence Thresholds:
+  - Domains require minimum score of 3 to be selected.
+  - Tie-breaking favors more literal/specific domains.
+
+```mermaid
+flowchart TD
+Prompt["User Prompt"] --> Detect["detectProjectDomain()"]
+Detect --> ScoreCalc["Calculate weighted scores"]
+ScoreCalc --> Threshold{"Score >= 3?"}
+Threshold --> |No| General["Use general starter"]
+Threshold --> |Yes| SelectDomain["Select highest scoring domain"]
+SelectDomain --> BuildFiles["getDomainStarterFiles()"]
+BuildFiles --> BaseFiles["CodeArt base files"]
+BuildFiles --> DomainShell["Domain-specific shell"]
+BaseFiles --> Result["Final template files"]
+DomainShell --> Result
+General --> Result
+```
+
+**Diagram sources**
+- [domain-starter-library.ts:181-255](file://app/lib/templates/domain-starter-library.ts#L181-L255)
+- [domain-app-templates.ts:1-800](file://app/lib/templates/domain-app-templates.ts#L1-L800)
+
+**Section sources**
+- [domain-starter-library.ts:1-255](file://app/lib/templates/domain-starter-library.ts#L1-L255)
+- [domain-app-templates.ts:1-800](file://app/lib/templates/domain-app-templates.ts#L1-L800)
+
 ### Dependency Handling and Framework Detection
 - Framework Detection:
   - Inspects dependencies object to determine framework (React, Angular, Vue, SvelteKit, Astro, Nuxt, Qwik, Expo, React Native) and build tools (Vite, Webpack, Parcel, Rollup).
@@ -273,6 +340,7 @@ ToolsFound --> |No| Default["Default: Unknown"]
 ### Build Orchestration and Starter Seeding
 - Unified Starter Decision:
   - If chat mode is build and no source files exist, selects a starter template and generates files.
+  - **Updated** Now integrates domain detection to provide semantically appropriate scaffolding.
   - Supports RTL detection and title derivation.
 - Build Stage Utilities:
   - clearBuildStage resets UI state.
@@ -287,21 +355,25 @@ HasSrc --> |Yes| NoSeed
 HasSrc --> |No| SelectTemplate["selectStarterTemplate(message)"]
 SelectTemplate --> Blank{"template == 'blank'?"}
 Blank --> |Yes| BlankSeed["shouldSeed=false, templateName='blank'"]
-Blank --> |No| GenerateFiles["getCodeArtShadcnStarterFiles(rtl,title)"]
-GenerateFiles --> SeedResult["shouldSeed=true, files"]
+Blank --> |No| DetectDomain["detectProjectDomain(message)"]
+DetectDomain --> GetFiles["getDomainStarterFiles(domain, rtl, title)"]
+GetFiles --> SeedResult["shouldSeed=true, files, domain"]
 ```
 
 **Diagram sources**
 - [unified-build-pipeline.ts:41-79](file://app/lib/orchestrator/unified-build-pipeline.ts#L41-L79)
-- [selectStarterTemplate.ts:197-232](file://app/utils/selectStarterTemplate.ts#L197-L232)
+- [domain-starter-library.ts:181-255](file://app/lib/templates/domain-starter-library.ts#L181-L255)
+- [selectStarterTemplate.ts:1-233](file://app/utils/selectStarterTemplate.ts#L1-L233)
 
 **Section sources**
 - [unified-build-pipeline.ts:41-79](file://app/lib/orchestrator/unified-build-pipeline.ts#L41-L79)
-- [selectStarterTemplate.ts:197-232](file://app/utils/selectStarterTemplate.ts#L197-L232)
+- [domain-starter-library.ts:181-255](file://app/lib/templates/domain-starter-library.ts#L181-L255)
+- [selectStarterTemplate.ts:1-233](file://app/utils/selectStarterTemplate.ts#L1-L233)
 
 ### Project Initialization and Template Import Flow
 - Template Selection:
   - Generates assistant and setup messages, includes instructions for importing template files.
+  - **Updated** Now includes domain-specific scaffolding with working business logic.
 - Chat Creation:
   - Creates a chat from messages and persists starter files as a snapshot to ensure restoration after navigation resets.
 - File Mapping:
@@ -311,10 +383,13 @@ GenerateFiles --> SeedResult["shouldSeed=true, files"]
 sequenceDiagram
 participant UI as "StarterTemplateImport"
 participant Templates as "selectStarterTemplate.ts"
+participant DomainLib as "domain-starter-library.ts"
 participant Chat as "createChatFromMessages"
 participant FS as "Snapshot Files"
 UI->>Templates : generateTemplatePrompt()
 Templates-->>UI : { assistantMessage, setupMessage, userMessage, files }
+UI->>DomainLib : getDomainStarterFiles(domain, rtl, title)
+DomainLib-->>UI : domain-specific files
 UI->>Chat : createChatFromMessages(db, title, messages)
 Chat-->>UI : urlId
 UI->>FS : map files to folders + files
@@ -322,11 +397,13 @@ FS-->>UI : snapshotFiles
 ```
 
 **Diagram sources**
-- [selectStarterTemplate.ts:197-232](file://app/utils/selectStarterTemplate.ts#L197-L232)
+- [selectStarterTemplate.ts:1-233](file://app/utils/selectStarterTemplate.ts#L1-L233)
+- [domain-starter-library.ts:1-255](file://app/lib/templates/domain-starter-library.ts#L1-L255)
 - [StarterTemplateImport.client.tsx:60-92](file://app/components/chat/StarterTemplateImport.client.tsx#L60-L92)
 
 **Section sources**
-- [selectStarterTemplate.ts:197-232](file://app/utils/selectStarterTemplate.ts#L197-L232)
+- [selectStarterTemplate.ts:1-233](file://app/utils/selectStarterTemplate.ts#L1-L233)
+- [domain-starter-library.ts:1-255](file://app/lib/templates/domain-starter-library.ts#L1-L255)
 - [StarterTemplateImport.client.tsx:60-92](file://app/components/chat/StarterTemplateImport.client.tsx#L60-L92)
 
 ### Versioning and Deployment Preparation
@@ -362,7 +439,7 @@ Budgets --> |No| Fail["❌ Exceeded budget"]
 ## Dependency Analysis
 - API Routes depend on persistence and runtime provisioning modules.
 - Runtime provisioning depends on orchestrator filesystem access and environment serialization.
-- Build orchestration depends on template selection utilities and file detection helpers.
+- **Updated** Build orchestration now depends on domain detection library and domain-specific template generators.
 - CI pipeline depends on package scripts and bundle analysis script.
 
 ```mermaid
@@ -371,6 +448,8 @@ ProjectsAPI["api.projects.ts"] --> Persistence["persistence layer"]
 EnvAPI["api.project-db.env.ts"] --> Provision["project-db-provisioning.ts"]
 Provision --> Orchestrator["dockerOrchestrator.fs*"]
 BuildPipeline["unified-build-pipeline.ts"] --> Templates["selectStarterTemplate.ts"]
+BuildPipeline --> DomainLib["domain-starter-library.ts"]
+DomainLib --> DomainTemplates["domain-app-templates.ts"]
 BuildPipeline --> FileUtils["fileUtils.ts"]
 CI[".github/workflows/performance.yaml"] --> Scripts["package.json scripts"]
 Scripts --> Analyzer["scripts/analyze-bundle.js"]
@@ -381,7 +460,9 @@ Scripts --> Analyzer["scripts/analyze-bundle.js"]
 - [api.project-db.env.ts:94-129](file://app/routes/api.project-db.env.ts#L94-L129)
 - [project-db-provisioning.ts:276-322](file://app/lib/.server/runtime/project-db-provisioning.ts#L276-L322)
 - [unified-build-pipeline.ts:41-79](file://app/lib/orchestrator/unified-build-pipeline.ts#L41-L79)
-- [selectStarterTemplate.ts:197-232](file://app/utils/selectStarterTemplate.ts#L197-L232)
+- [domain-starter-library.ts:1-255](file://app/lib/templates/domain-starter-library.ts#L1-L255)
+- [domain-app-templates.ts:1-800](file://app/lib/templates/domain-app-templates.ts#L1-L800)
+- [selectStarterTemplate.ts:1-233](file://app/utils/selectStarterTemplate.ts#L1-L233)
 - [fileUtils.ts:88-121](file://app/utils/fileUtils.ts#L88-L121)
 - [package.json:1-247](file://package.json#L1-L247)
 - [analyze-bundle.js:90-138](file://scripts/analyze-bundle.js#L90-L138)
@@ -392,7 +473,9 @@ Scripts --> Analyzer["scripts/analyze-bundle.js"]
 - [api.project-db.env.ts:94-129](file://app/routes/api.project-db.env.ts#L94-L129)
 - [project-db-provisioning.ts:276-322](file://app/lib/.server/runtime/project-db-provisioning.ts#L276-L322)
 - [unified-build-pipeline.ts:41-79](file://app/lib/orchestrator/unified-build-pipeline.ts#L41-L79)
-- [selectStarterTemplate.ts:197-232](file://app/utils/selectStarterTemplate.ts#L197-L232)
+- [domain-starter-library.ts:1-255](file://app/lib/templates/domain-starter-library.ts#L1-L255)
+- [domain-app-templates.ts:1-800](file://app/lib/templates/domain-app-templates.ts#L1-L800)
+- [selectStarterTemplate.ts:1-233](file://app/utils/selectStarterTemplate.ts#L1-L233)
 - [fileUtils.ts:88-121](file://app/utils/fileUtils.ts#L88-L121)
 - [package.json:1-247](file://package.json#L1-L247)
 - [analyze-bundle.js:90-138](file://scripts/analyze-bundle.js#L90-L138)
@@ -403,8 +486,7 @@ Scripts --> Analyzer["scripts/analyze-bundle.js"]
 - Cache pnpm store across jobs to speed up dependency resolution.
 - Run performance tests before building to catch regressions early.
 - Analyze bundle sizes post-build and enforce budgets to prevent bloat.
-
-[No sources needed since this section provides general guidance]
+- **Updated** Domain detection uses efficient regex patterns with weighted scoring for fast prompt analysis.
 
 ## Troubleshooting Guide
 - Project Creation Errors:
@@ -414,6 +496,10 @@ Scripts --> Analyzer["scripts/analyze-bundle.js"]
 - Database Provisioning Errors:
   - Secret vault not configured throws a specific error; ensure server-side configuration.
   - Managed environment variables are read-only from the client; use server-side sync.
+- **Updated** Domain Detection Issues:
+  - Ambiguous prompts fall back to general starter; refine prompts with specific domain keywords.
+  - Bilingual detection requires both Persian and English pattern matching.
+  - Domain confidence threshold of 3 prevents false positives.
 - Build and Deployment Issues:
   - Ensure build directory exists before running bundle analysis.
   - CI failures may indicate exceeded bundle budgets; review analyzer output.
@@ -422,7 +508,8 @@ Scripts --> Analyzer["scripts/analyze-bundle.js"]
 - [api.projects.ts:40-117](file://app/routes/api.projects.ts#L40-L117)
 - [project-db-provisioning.ts:327-332](file://app/lib/.server/runtime/project-db-provisioning.ts#L327-L332)
 - [api.project-db.env.ts:94-129](file://app/routes/api.project-db.env.ts#L94-L129)
+- [domain-starter-library.ts:181-255](file://app/lib/templates/domain-starter-library.ts#L181-L255)
 - [analyze-bundle.js:131-138](file://scripts/analyze-bundle.js#L131-L138)
 
 ## Conclusion
-The project operations API provides robust endpoints for creating and managing projects, provisioning isolated databases, and synchronizing workspace environments. Build orchestration integrates template selection and framework detection to streamline initialization. CI pipelines enforce performance budgets and consistent builds. Together, these components form a cohesive lifecycle from project creation through deployment preparation.
+The project operations API provides robust endpoints for creating and managing projects, provisioning isolated databases, and synchronizing workspace environments. **Updated** The new domain-aware starter template system intelligently detects project types from user prompts and generates semantically appropriate scaffolding with working business logic. Build orchestration integrates template selection, domain detection, and framework detection to streamline initialization. CI pipelines enforce performance budgets and consistent builds. Together, these components form a cohesive lifecycle from project creation through deployment preparation with intelligent project scaffolding.

@@ -3,11 +3,11 @@ schema_version: 1
 locale: en-US
 branch: main
 nodes_managed: true
-exported_at: "2026-12-17T21:56:37Z"
+exported_at: "2026-12-17T23:27:33Z"
 modules:
     "":
-        dir_name: CodeArt Monorepo Root
-        title: CodeArt Monorepo Root
+        dir_name: CodeArt AI Developer Workspace (Root Monorepo)
+        title: CodeArt AI Developer Workspace (Root Monorepo)
         scope:
             - .gitignore
             - package.json
@@ -61,29 +61,15 @@ modules:
         depends_on: []
         related_to: []
     app_frontend:
-        dir_name: Code.Art Frontend Application Shell
-        title: Code.Art Frontend Application Shell
+        dir_name: CodeArt Frontend Application Shell
+        title: CodeArt Frontend Application Shell
         scope:
             - app/
         source_files: []
-        children:
-            - app_frontend/config_and_entry
-        depends_on: []
-        related_to:
-            - path: electron_desktop
-    app_frontend/config_and_entry:
-        dir_name: React Router v8 App Entry, Root Layout & Route Registry
-        title: React Router v8 App Entry, Root Layout & Route Registry
-        scope:
-            - app/entry.client.tsx
-            - app/entry.server.tsx
-            - app/root.tsx
-            - app/routes.ts
-            - app/vite-env.d.ts
-        source_files: []
         children: []
         depends_on: []
-        related_to: []
+        related_to:
+            - path: tests/e2e_tests
     app_routes_and_lib:
         dir_name: React Router App Entry Points & Root Layout
         title: React Router App Entry Points & Root Layout
@@ -94,7 +80,8 @@ modules:
         source_files: []
         children: []
         depends_on: []
-        related_to: []
+        related_to:
+            - path: electron_desktop
     build_scripts:
         dir_name: Build, Dev & CI Tooling Scripts
         title: Build, Dev & CI Tooling Scripts
@@ -105,8 +92,7 @@ modules:
         source_files: []
         children: []
         depends_on: []
-        related_to:
-            - path: electron_desktop
+        related_to: []
     deploy_infra:
         dir_name: Deployment & Infrastructure Provisioning
         title: Deployment & Infrastructure Provisioning
@@ -126,7 +112,8 @@ modules:
         source_files: []
         children: []
         depends_on: []
-        related_to: []
+        related_to:
+            - path: tests/e2e_tests
     electron_desktop:
         dir_name: Electron Desktop Shell & Codex IPC Bridge
         title: Electron Desktop Shell & Codex IPC Bridge
@@ -136,8 +123,7 @@ modules:
         children: []
         depends_on: []
         related_to:
-            - path: app_frontend
-            - path: build_scripts
+            - path: app_routes_and_lib
             - path: shared_contracts
     shared_contracts:
         dir_name: Shared Execution & Canonical Prompt Contracts
@@ -168,4 +154,6 @@ modules:
         source_files: []
         children: []
         depends_on: []
-        related_to: []
+        related_to:
+            - path: app_frontend
+            - path: docs

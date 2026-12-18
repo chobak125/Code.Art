@@ -14,6 +14,10 @@
 - [server/runtime-gateway.mjs](file://server/runtime-gateway.mjs)
 - [electron/main/index.ts](file://electron/main/index.ts)
 - [electron/main/utils/serve.ts](file://electron/main/utils/serve.ts)
+- [app/lib/orchestrator/design-direction.ts](file://app/lib/orchestrator/design-direction.ts)
+- [shared/canonical-request.ts](file://shared/canonical-request.ts)
+- [app/lib/.server/llm/stream-text.ts](file://app/lib/.server/llm/stream-text.ts)
+- [app/routes/api.chat.ts](file://app/routes/api.chat.ts)
 </cite>
 
 ## Table of Contents
@@ -68,12 +72,16 @@ Server["Node Server<br/>server/index.mjs"]
 Gateway["Runtime Gateway<br/>server/runtime-gateway.mjs"]
 Electron["Electron Main Process<br/>electron/main/index.ts"]
 Serve["Desktop Asset Loader<br/>electron/main/utils/serve.ts"]
+DesignDirection["Design Direction Module<br/>app/lib/orchestrator/design-direction.ts"]
+CanonicalRequest["Canonical Request Serializer<br/>shared/canonical-request.ts"]
 Config["Build Configuration<br/>vite.config.ts<br/>react-router.config.ts"]
 Config --> App
 Config --> Server
 Config --> Electron
 Routes --> App
 App --> Server
+App --> DesignDirection
+DesignDirection --> CanonicalRequest
 Server --> Gateway
 Electron --> Server
 Electron --> Serve
@@ -85,6 +93,8 @@ Electron --> Serve
 - [server/runtime-gateway.mjs:1-800](file://server/runtime-gateway.mjs#L1-L800)
 - [electron/main/index.ts:1-652](file://electron/main/index.ts#L1-L652)
 - [electron/main/utils/serve.ts:1-73](file://electron/main/utils/serve.ts#L1-L73)
+- [app/lib/orchestrator/design-direction.ts:1-612](file://app/lib/orchestrator/design-direction.ts#L1-L612)
+- [shared/canonical-request.ts:110-189](file://shared/canonical-request.ts#L110-L189)
 - [vite.config.ts:17-252](file://vite.config.ts#L17-L252)
 - [react-router.config.ts:1-6](file://react-router.config.ts#L1-L6)
 
@@ -143,6 +153,51 @@ Root --> ApiRoutes
 **Section sources**
 - [app/routes.ts:1-100](file://app/routes.ts#L1-L100)
 - [app/root.tsx:1-157](file://app/root.tsx#L1-L157)
+
+### Deterministic Visual Identity Generation
+
+The design direction module generates a deterministic visual identity per project using FNV-1a hashing over the normalized prompt, detected domain, and optional seed. The generated identity includes layout, typography, palette, shape, background, motion, and density directives. It is persisted in browser localStorage under the key `codeart.designDirection.v1` so follow-up turns stay visually consistent.
+
+The generation pipeline:
+
+1. Normalize the prompt by lowercasing, removing zero-width characters, collapsing whitespace, and truncating to 2000 characters.
+2. Detect the project domain when not explicitly provided.
+3. Compute an FNV-1a hash over the normalized prompt, domain, and seed.
+4. Select curated options using affinity-aware selection with deterministic indices.
+5. Optionally override primary and accent colors when the user supplies hex swatches.
+6. Persist the resulting `DesignDirection` object alongside the source prompt length.
+7. Upgrade weak identities when a short initial prompt is later replaced by a detailed one.
+
+```mermaid
+flowchart TD
+Prompt["User Prompt"]
+Normalize["Normalize Prompt"]
+Domain["Detect Domain"]
+Hash["FNV-1a Hash"]
+Affinity["Affinity-Aware Selection"]
+Options["Curated Options"]
+Persist["localStorage<br/>codeart.designDirection.v1"]
+Render["renderDesignDirectionBlock"]
+Inject["Canonical Request<br/>designDirection"]
+Prompt --> Normalize
+Normalize --> Domain
+Domain --> Hash
+Hash --> Affinity
+Options --> Affinity
+Affinity --> Persist
+Persist --> Render
+Render --> Inject
+```
+
+**Diagram sources**
+- [app/lib/orchestrator/design-direction.ts:344-473](file://app/lib/orchestrator/design-direction.ts#L344-L473)
+- [app/lib/orchestrator/design-direction.ts:507-581](file://app/lib/orchestrator/design-direction.ts#L507-L581)
+- [shared/canonical-request.ts:114-119](file://shared/canonical-request.ts#L114-L119)
+
+The stored structure tracks both the locked `DesignDirection` and the original prompt length. Weak entries created from prompts shorter than 60 characters are regenerated once a longer prompt arrives. Explicit resets remove the stored entry, and read-only access is available for synthetic turns that must reuse an existing identity without generating a new one.
+
+**Section sources**
+- [app/lib/orchestrator/design-direction.ts:1-612](file://app/lib/orchestrator/design-direction.ts#L1-L612)
 
 ### Server-Side Rendering Setup
 
@@ -242,6 +297,7 @@ ReactApp["React Application"]
 Router["React Router v8"]
 Stores["Client Stores"]
 Components["Feature Components"]
+DesignDirection["Design Direction Module"]
 end
 subgraph "Backend Layer"
 HttpServer["Node HTTP Server"]
@@ -249,6 +305,7 @@ ApiRoutes["API Route Handlers"]
 PreviewProxy["Preview Proxy"]
 RuntimeGateway["Runtime Gateway"]
 StaticAssets["Static Asset Server"]
+StreamText["LLM Stream Builder"]
 end
 subgraph "Desktop Layer"
 ElectronMain["Electron Main Process"]
@@ -262,14 +319,18 @@ Database["Database"]
 Docker["Docker Containers"]
 RemoteServer["Remote CodeArt Server"]
 Storage["File System"]
+LocalStorage["Browser localStorage"]
 end
 ReactApp --> Router
 Router --> ApiRoutes
 Components --> Stores
+Components --> DesignDirection
+DesignDirection --> LocalStorage
 ApiRoutes --> HttpServer
 HttpServer --> PreviewProxy
 HttpServer --> RuntimeGateway
 HttpServer --> StaticAssets
+StreamText --> ApiRoutes
 ElectronMain --> IpcBridge
 IpcBridge --> LocalVault
 IpcBridge --> WorkspaceSync
@@ -283,8 +344,10 @@ ElectronMain --> RemoteServer
 **Diagram sources**
 - [app/root.tsx:1-157](file://app/root.tsx#L1-L157)
 - [app/routes.ts:1-100](file://app/routes.ts#L1-L100)
+- [app/lib/orchestrator/design-direction.ts:1-612](file://app/lib/orchestrator/design-direction.ts#L1-L612)
 - [server/index.mjs:1-210](file://server/index.mjs#L1-L210)
 - [server/runtime-gateway.mjs:1-800](file://server/runtime-gateway.mjs#L1-L800)
+- [app/lib/.server/llm/stream-text.ts:260-280](file://app/lib/.server/llm/stream-text.ts#L260-L280)
 - [electron/main/index.ts:1-652](file://electron/main/index.ts#L1-L652)
 
 ### Data Flow Between Layers
@@ -292,13 +355,18 @@ ElectronMain --> RemoteServer
 The data flow follows these patterns:
 
 1. **User Interaction**: React components trigger actions through stores or API calls.
-2. **API Communication**: Client calls `/api/*` endpoints handled by route files.
-3. **Server Processing**: Node server applies security headers, handles CORS, and routes to appropriate handlers.
-4. **Runtime Operations**: Runtime gateway manages Docker containers, previews, and terminal sessions.
-5. **Desktop Integration**: Electron IPC bridges native operations with the renderer process.
-6. **Remote Synchronization**: Desktop client synchronizes workspace snapshots with the remote server.
+2. **Design Direction Resolution**: The frontend resolves or regenerates a deterministic visual identity per project and persists it under `codeart.designDirection.v1`.
+3. **API Communication**: Client calls `/api/*` endpoints handled by route files, optionally including the rendered design direction block.
+4. **Server Processing**: Node server applies security headers, handles CORS, and routes to appropriate handlers.
+5. **System Prompt Injection**: LLM streaming builders inject the design direction block into build-mode system prompts.
+6. **Runtime Operations**: Runtime gateway manages Docker containers, previews, and terminal sessions.
+7. **Desktop Integration**: Electron IPC bridges native operations with the renderer process.
+8. **Remote Synchronization**: Desktop client synchronizes workspace snapshots with the remote server.
 
 **Section sources**
+- [app/lib/orchestrator/design-direction.ts:552-581](file://app/lib/orchestrator/design-direction.ts#L552-L581)
+- [shared/canonical-request.ts:114-119](file://shared/canonical-request.ts#L114-L119)
+- [app/lib/.server/llm/stream-text.ts:267-270](file://app/lib/.server/llm/stream-text.ts#L267-L270)
 - [server/index.mjs:86-135](file://server/index.mjs#L86-L135)
 - [server/runtime-gateway.mjs:420-596](file://server/runtime-gateway.mjs#L420-L596)
 - [electron/main/index.ts:109-459](file://electron/main/index.ts#L109-L459)
@@ -307,7 +375,7 @@ The data flow follows these patterns:
 
 ### React Application Layer
 
-The React application layer consists of the root layout, entry points, and route definitions.
+The React application layer consists of the root layout, entry points, route definitions, and the design direction module.
 
 #### Root Layout and Theme Management
 
@@ -365,6 +433,50 @@ LoadContext --> RootLayout : "augments"
 - [app/entry.client.tsx:1-9](file://app/entry.client.tsx#L1-L9)
 - [app/entry.server.tsx:1-39](file://app/entry.server.tsx#L1-L39)
 - [load-context.ts:1-18](file://load-context.ts#L1-L18)
+
+### Design Direction Orchestration
+
+The design direction module is a dedicated orchestration layer that converts prompt and project context into a locked visual identity. It is consumed by chat flows, canonical request serialization, and LLM system prompt construction.
+
+Key responsibilities:
+
+- Generate deterministic layouts, typography, palettes, shapes, backgrounds, motion, and density.
+- Apply domain affinity so similar projects receive compatible but nonidentical directions.
+- Honor explicit user color swatches when present.
+- Persist the locked identity under `codeart.designDirection.v1`.
+- Upgrade weak identities when prompt detail increases.
+- Provide read-only access for synthetic turns.
+- Render a strict `<design_direction locked="true">` block for downstream consumption.
+
+```mermaid
+flowchart TD
+Resolve["resolveDesignDirectionForProject"]
+Generate["generateDesignDirection"]
+Store["readStore / writeStore"]
+Render["renderDesignDirectionBlock"]
+Canonical["serializeCanonicalRequest"]
+SystemPrompt["stream-text system prompt"]
+Resolve --> Store
+Resolve --> Generate
+Generate --> Store
+Store --> Resolve
+Generate --> Render
+Render --> Canonical
+Canonical --> SystemPrompt
+```
+
+**Diagram sources**
+- [app/lib/orchestrator/design-direction.ts:388-473](file://app/lib/orchestrator/design-direction.ts#L388-L473)
+- [app/lib/orchestrator/design-direction.ts:479-501](file://app/lib/orchestrator/design-direction.ts#L479-L501)
+- [app/lib/orchestrator/design-direction.ts:552-581](file://app/lib/orchestrator/design-direction.ts#L552-L581)
+- [shared/canonical-request.ts:145-188](file://shared/canonical-request.ts#L145-L188)
+- [app/lib/.server/llm/stream-text.ts:267-270](file://app/lib/.server/llm/stream-text.ts#L267-L270)
+
+**Section sources**
+- [app/lib/orchestrator/design-direction.ts:1-612](file://app/lib/orchestrator/design-direction.ts#L1-L612)
+- [shared/canonical-request.ts:114-119](file://shared/canonical-request.ts#L114-L119)
+- [shared/canonical-request.ts:145-188](file://shared/canonical-request.ts#L145-L188)
+- [app/lib/.server/llm/stream-text.ts:267-270](file://app/lib/.server/llm/stream-text.ts#L267-L270)
 
 ### Backend Server Layer
 
@@ -500,12 +612,14 @@ Router["React Router 8"]
 Vite["Vite 8"]
 UnoCSS["UnoCSS"]
 Stores["Nanostores/Zustand"]
+DesignDirection["Design Direction Module"]
 end
 subgraph "Backend Dependencies"
 Express["@react-router/node"]
 Ws["WebSocket Server"]
 Pg["PostgreSQL Client"]
 Mime["Mime Types"]
+StreamText["LLM Stream Builder"]
 end
 subgraph "Desktop Dependencies"
 Electron["Electron 44"]
@@ -517,11 +631,13 @@ subgraph "Shared Dependencies"
 Dotenv["dotenv"]
 Zod["Zod Validation"]
 Isbot["isbot Detection"]
+Canonical["Canonical Request Serializer"]
 end
 React --> Router
 Router --> Vite
 Vite --> UnoCSS
 Router --> Stores
+DesignDirection --> Canonical
 Express --> Ws
 Express --> Pg
 Electron --> Log
@@ -529,10 +645,14 @@ Electron --> Store
 Electron --> Updater
 Express --> Dotenv
 Router --> Isbot
+StreamText --> Canonical
 ```
 
 **Diagram sources**
 - [package.json:64-218](file://package.json#L64-L218)
+- [app/lib/orchestrator/design-direction.ts:1-612](file://app/lib/orchestrator/design-direction.ts#L1-L612)
+- [shared/canonical-request.ts:114-189](file://shared/canonical-request.ts#L114-L189)
+- [app/lib/.server/llm/stream-text.ts:267-270](file://app/lib/.server/llm/stream-text.ts#L267-L270)
 
 ### Build and Development Dependencies
 
@@ -564,6 +684,7 @@ The system implements several performance optimizations:
 - Background refresh for authentication sessions.
 - Performance metrics collection and Web Vitals observation.
 - Frame rate monitoring and performance tracking.
+- Deterministic design direction generation avoids repeated randomization and expensive regeneration when a stored identity exists.
 
 ### Server Optimizations
 
@@ -590,6 +711,13 @@ The system implements several performance optimizations:
 - **Optimize Dep Outdated**: Pre-bundled dependencies prevent invalidation issues during first page load.
 - **Worker Script Issues**: Cross-Origin-Embedder-Policy header ensures worker scripts can load properly.
 
+#### Design Direction Persistence Issues
+
+- **Private Mode Storage**: When localStorage is unavailable, design direction degrades to per-turn generation instead of failing.
+- **Weak Prompt Upgrade**: Short initial prompts are regenerated once a longer prompt arrives.
+- **Explicit Reset**: Removing the stored entry forces regeneration on the next resolution.
+- **Storage Key Version**: The module uses `codeart.designDirection.v1`; schema changes should increment the version rather than mutate existing entries.
+
 #### Desktop Client Issues
 
 - **Workspace Directory Selection**: Ensure the selected directory is absolute and accessible.
@@ -610,6 +738,8 @@ The system implements several performance optimizations:
 
 **Section sources**
 - [vite.config.ts:254-278](file://vite.config.ts#L254-L278)
+- [app/lib/orchestrator/design-direction.ts:534-544](file://app/lib/orchestrator/design-direction.ts#L534-L544)
+- [app/lib/orchestrator/design-direction.ts:558-581](file://app/lib/orchestrator/design-direction.ts#L558-L581)
 - [electron/main/index.ts:75-107](file://electron/main/index.ts#L75-L107)
 - [server/index.mjs:86-135](file://server/index.mjs#L86-L135)
 
@@ -620,11 +750,12 @@ Code.Art's system architecture provides a robust foundation for an AI-powered de
 Key architectural strengths include:
 
 - **Modular Design**: Clear boundaries between layers with well-defined interfaces.
+- **Deterministic Visual Identity**: Per-project design direction generation produces stable, reproducible visual output while still allowing domain-appropriate diversity.
 - **Flexible Deployment**: Support for web, cloud workers, and desktop environments.
 - **Security Focus**: Comprehensive security headers, CORS handling, and IPC validation.
-- **Performance Optimization**: Bundle splitting, caching strategies, and runtime optimizations.
+- **Performance Optimization**: Bundle splitting, caching strategies, runtime optimizations, and deterministic storage-backed generation.
 - **Developer Experience**: Hot reload, debugging support, and comprehensive testing infrastructure.
 
-The system successfully balances complexity with usability, providing powerful features while maintaining clean architectural principles. The file-based routing, SSR setup, and cross-platform considerations demonstrate mature engineering practices suitable for enterprise-scale applications.
+The system successfully balances complexity with usability, providing powerful features while maintaining clean architectural principles. The file-based routing, SSR setup, cross-platform considerations, and deterministic design direction pipeline demonstrate mature engineering practices suitable for enterprise-scale applications.
 
 [No sources needed since this section summarizes without analyzing specific files]

@@ -6,6 +6,5 @@ scope:
 source_files: []
 depends_on: []
 related_to:
-    - path: app_frontend
-    - path: build_scripts
+    - path: app_routes_and_lib
     - path: shared_contracts

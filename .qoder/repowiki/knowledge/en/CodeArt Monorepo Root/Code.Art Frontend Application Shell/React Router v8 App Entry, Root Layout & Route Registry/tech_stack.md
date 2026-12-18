@@ -1,1 +1,0 @@
-React Router v8 (`react-router/dom`, `react-router`) with Vite; SSR via `renderToReadableStream`; bot detection via `isbot`; styling through UnoCSS (`virtual:uno.css`, `@unocss/reset/tailwind-compat.css`) plus Vazirmatn variable font; toast notifications via `react-toastify`; state via Nanostores (`@nanostores/react`).

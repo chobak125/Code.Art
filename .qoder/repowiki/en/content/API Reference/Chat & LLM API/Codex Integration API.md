@@ -8,6 +8,8 @@
 - [server-codex.ts](file://app/lib/.server/codex/server-codex.ts)
 - [run-journal.ts](file://app/lib/.server/orchestration/run-journal.ts)
 - [execution-product-contract.ts](file://shared/execution-product-contract.ts)
+- [canonical-request.ts](file://shared/canonical-request.ts)
+- [codex-protocol.ts](file://app/lib/desktop/codex-protocol.ts)
 </cite>
 
 ## Table of Contents
@@ -23,12 +25,12 @@
 
 ## Introduction
 This document provides detailed API documentation for the Codex integration endpoints that power AI-assisted coding sessions and execution status monitoring. It covers:
-- POST /api/codex/chat: initiating or resuming a streaming coding session, including workspace seeding, model routing, rules and skills compilation, and NDJSON event streaming.
+- POST /api/codex/chat: initiating or resuming a streaming coding session, including workspace seeding, model routing, rules and skills compilation, design direction injection, and NDJSON event streaming.
 - GET /api/codex/runs/:runId: retrieving an execution run snapshot with incremental replay support.
 - DELETE /api/codex/runs/:runId: cancelling an active run.
-- Run lifecycle management, code generation workflows, build process integration, deployment coordination, execution contexts, workspace management, and result handling.
+- Run lifecycle management, code generation workflows, build process integration, deployment coordination, execution contexts, workspace management, result handling, and canonical prompt serialization.
 
-The endpoints are implemented as React Router server routes backed by server-side orchestration utilities and a persistent execution journal.
+The endpoints are implemented as React Router server routes backed by server-side orchestration utilities, a persistent execution journal, and shared canonical request serialization used by both web and desktop Codex transports.
 
 ## Project Structure
 The Codex integration is organized around three route files and supporting server libraries:
@@ -39,8 +41,11 @@ The Codex integration is organized around three route files and supporting serve
 - Server orchestration and persistence:
   - app/lib/.server/codex/server-codex.ts
   - app/lib/.server/orchestration/run-journal.ts
-- Shared execution contract:
+- Shared execution contract and canonical request serialization:
   - shared/execution-product-contract.ts
+  - shared/canonical-request.ts
+- Desktop and CLI protocol bridge:
+  - app/lib/desktop/codex-protocol.ts
 
 ```mermaid
 graph TB
@@ -50,35 +55,43 @@ Client --> RunsDelete["DELETE /api/codex/runs/:runId<br/>Action"]
 ChatRoute --> ServerCodex["createWebCodexStream()<br/>server-codex.ts"]
 ChatRoute --> Journal["ExecutionRunJournal<br/>run-journal.ts"]
 ChatRoute --> Contract["Execution Product Contract<br/>execution-product-contract.ts"]
+ChatRoute --> CanonicalRequest["serializeCanonicalRequest<br/>canonical-request.ts"]
+ChatRoute --> Protocol["buildCodexOrchestratedPrompt<br/>codex-protocol.ts"]
 RunsGet --> Journal
 RunsDelete --> ServerCodex
 ServerCodex --> Workspace["Workspace Paths & Docker Touch<br/>workspace-paths + docker orchestrator"]
 ServerCodex --> Journal
+Protocol --> CanonicalRequest
 ```
 
 **Diagram sources**
-- [api.codex.chat.ts:83-266](file://app/routes/api.codex.chat.ts#L83-L266)
+- [api.codex.chat.ts:84-268](file://app/routes/api.codex.chat.ts#L84-L268)
 - [api.codex.runs.$runId.ts:7-53](file://app/routes/api.codex.runs.$runId.ts#L7-L53)
 - [server-codex.ts:652-724](file://app/lib/.server/codex/server-codex.ts#L652-L724)
 - [run-journal.ts:101-195](file://app/lib/.server/orchestration/run-journal.ts#L101-L195)
 - [execution-product-contract.ts:106-138](file://shared/execution-product-contract.ts#L106-L138)
+- [canonical-request.ts:145-188](file://shared/canonical-request.ts#L145-L188)
+- [codex-protocol.ts:441-535](file://app/lib/desktop/codex-protocol.ts#L441-L535)
 
 **Section sources**
-- [api.codex.chat.ts:1-267](file://app/routes/api.codex.chat.ts#L1-L267)
+- [api.codex.chat.ts:1-269](file://app/routes/api.codex.chat.ts#L1-L269)
 - [api.codex.runs.$runId.ts:1-54](file://app/routes/api.codex.runs.$runId.ts#L1-L54)
 - [api.codex.ts:1-81](file://app/routes/api.codex.ts#L1-L81)
 - [server-codex.ts:1-800](file://app/lib/.server/codex/server-codex.ts#L1-L800)
 - [run-journal.ts:1-211](file://app/lib/.server/orchestration/run-journal.ts#L1-L211)
 - [execution-product-contract.ts:1-457](file://shared/execution-product-contract.ts#L1-L457)
+- [canonical-request.ts:1-189](file://shared/canonical-request.ts#L1-L189)
+- [codex-protocol.ts:1-536](file://app/lib/desktop/codex-protocol.ts#L1-L536)
 
 ## Core Components
 - POST /api/codex/chat
   - Validates request body using a strict schema.
   - Normalizes canonical requests and merges stored rules and skills into the prompt.
+  - Accepts an optional `designDirectionBlock` string up to 4000 characters.
   - Optionally seeds starter files atomically on the server to avoid browser races.
-  - Resolves effective file paths and builds an orchestrated prompt.
+  - Resolves effective file paths and builds an orchestrated prompt through `buildCodexOrchestratedPrompt`.
   - Routes to an appropriate model via hybrid router and auto-heal detection.
-  - Streams NDJSON events from createWebCodexStream, which manages workspaces, images, snapshots, and the execution journal.
+  - Streams NDJSON events from `createWebCodexStream`, which manages workspaces, images, snapshots, and the execution journal.
 - GET /api/codex/runs/:runId
   - Loads owner context, validates runId, supports after query parameter for incremental replay, and returns a JSON snapshot of the run and its events.
 - DELETE /api/codex/runs/:runId
@@ -86,14 +99,15 @@ ServerCodex --> Journal
 
 Key responsibilities:
 - Request validation and normalization
+- Design direction block acceptance and propagation
 - Workspace initialization and file seeding
 - Model routing and capability selection
 - Execution journaling and event replay
 - Streaming NDJSON responses for real-time progress
 
 **Section sources**
-- [api.codex.chat.ts:23-81](file://app/routes/api.codex.chat.ts#L23-L81)
-- [api.codex.chat.ts:83-266](file://app/routes/api.codex.chat.ts#L83-L266)
+- [api.codex.chat.ts:23-82](file://app/routes/api.codex.chat.ts#L23-L82)
+- [api.codex.chat.ts:84-268](file://app/routes/api.codex.chat.ts#L84-L268)
 - [api.codex.runs.$runId.ts:7-53](file://app/routes/api.codex.runs.$runId.ts#L7-L53)
 - [server-codex.ts:652-724](file://app/lib/.server/codex/server-codex.ts#L652-L724)
 - [run-journal.ts:101-195](file://app/lib/.server/orchestration/run-journal.ts#L101-L195)
@@ -101,32 +115,42 @@ Key responsibilities:
 ## Architecture Overview
 The Codex integration follows a layered architecture:
 - Route layer: React Router server routes handle HTTP requests, validate inputs, resolve ownership, and return responses.
-- Orchestration layer: server-codex.ts coordinates spawning the Codex CLI, managing workspaces, saving images, building prompts, and streaming events.
-- Persistence layer: run-journal.ts persists execution snapshots and events to disk with atomic writes and in-memory caching.
-- Contract layer: execution-product-contract.ts defines the canonical event vocabulary, run descriptors, and replay utilities.
+- Orchestration layer: `server-codex.ts` coordinates spawning the Codex CLI, managing workspaces, saving images, building prompts, and streaming events.
+- Persistence layer: `run-journal.ts` persists execution snapshots and events to disk with atomic writes and in-memory caching.
+- Contract layer: `execution-product-contract.ts` defines the canonical event vocabulary, run descriptors, and replay utilities.
+- Canonical prompt layer: `canonical-request.ts` serializes mode directives, architect mandate, design direction, rules and skills, conversation history, and current user request into a single prompt text consumed by both API and desktop Codex transports.
+- Desktop protocol layer: `codex-protocol.ts` builds the orchestrated prompt, injects architect mandate, execution contract, platform policy, and design direction before delegating to the shared serializer.
 
 ```mermaid
 sequenceDiagram
 participant C as "Client"
 participant R as "POST /api/codex/chat"
-participant S as "server-codex.createWebCodexStream"
+participant P as "buildCodexOrchestratedPrompt"
+participant S as "serializeCanonicalRequest"
+participant SC as "server-codex.createWebCodexStream"
 participant J as "ExecutionRunJournal"
 participant W as "Workspace & Docker"
 participant E as "Codex CLI Process"
-C->>R : POST {prompt, workspaceId, chatMode, ...}
+C->>R : POST {prompt, workspaceId, chatMode, designDirectionBlock, ...}
 R->>R : Validate & normalize request
+R->>P : Build orchestrated prompt with designDirectionBlock
+P->>S : Serialize modeDirective, architectMandate, designDirection, rulesAndSkillsPrompt, conversation, current_user_request
+S-->>P : Canonical prompt text
+P-->>R : fullPrompt
 R->>W : Ensure workspace dir exists
-R->>S : Create stream with prompt, filesSnapshot, images
-S->>J : Create or load execution journal
-S->>W : Seed files if build mode
-S->>E : Spawn codex with args
-E-->>S : Stream events (thinking, tool, text.delta, usage, completion)
-S-->>R : NDJSON stream of canonical events
+R->>SC : Create stream with prompt, filesSnapshot, images
+SC->>J : Create or load execution journal
+SC->>W : Seed files if build mode
+SC->>E : Spawn codex with args
+E-->>SC : Stream events (thinking, tool, text.delta, usage, completion)
+SC-->>R : NDJSON stream of canonical events
 R-->>C : application/x-ndjson stream
 ```
 
 **Diagram sources**
-- [api.codex.chat.ts:83-266](file://app/routes/api.codex.chat.ts#L83-L266)
+- [api.codex.chat.ts:84-268](file://app/routes/api.codex.chat.ts#L84-L268)
+- [codex-protocol.ts:441-535](file://app/lib/desktop/codex-protocol.ts#L441-L535)
+- [canonical-request.ts:145-188](file://shared/canonical-request.ts#L145-L188)
 - [server-codex.ts:652-724](file://app/lib/.server/codex/server-codex.ts#L652-L724)
 - [run-journal.ts:101-195](file://app/lib/.server/orchestration/run-journal.ts#L101-L195)
 
@@ -136,7 +160,7 @@ R-->>C : application/x-ndjson stream
 Purpose:
 - Start or resume a streaming AI-assisted coding session.
 - Supports both “build” (full-auto) and “discuss” modes.
-- Accepts conversation history, rules and skills, optional files snapshot, and images.
+- Accepts conversation history, rules and skills, optional files snapshot, images, and an optional design direction block.
 - Returns an NDJSON stream of canonical execution events.
 
 Request:
@@ -150,6 +174,7 @@ Request:
   - provider: string, optional.
   - workspaceId: string, optional, default 'default'.
   - chatMode: enum 'build' | 'discuss', optional, default 'build'.
+  - designDirectionBlock: string, optional, maximum 4000 characters. Passed into the orchestrated prompt for build-mode identity guidance.
   - projectId: string, optional. Used to resolve stored rules and skills.
   - internalDbActive: boolean, optional.
   - webSearchEnabled: boolean, optional, default true.
@@ -177,7 +202,7 @@ Processing flow:
 - Resolve workspace owner and check Codex CLI status.
 - Normalize canonical request and merge stored rules and skills into prompt.
 - Compute effective file paths by combining provided filesSnapshot with disk snapshot.
-- Build orchestrated prompt including conversation turns, rules and skills, and flags.
+- Build orchestrated prompt including conversation turns, rules and skills, flags, and design direction block.
 - Detect auto-heal attempts from prompt pattern.
 - Route task to model using hybrid router with classifier fallback.
 - Create NDJSON stream via createWebCodexStream, which handles workspace seeding, image saving, journal creation, and event streaming.
@@ -193,7 +218,7 @@ Normalize --> Rules["Load stored rules and skills"]
 Rules --> Snapshot["Read workspace files snapshot"]
 Snapshot --> StarterPlan["Resolve unified starter files"]
 StarterPlan --> EffectiveFiles["Compute effective file paths"]
-EffectiveFiles --> Prompt["Build orchestrated prompt"]
+EffectiveFiles --> Prompt["Build orchestrated prompt with designDirectionBlock"]
 Prompt --> AutoHeal["Detect auto-heal attempt"]
 AutoHeal --> RouteModel["Route task to model"]
 RouteModel --> Stream["Create NDJSON stream"]
@@ -201,22 +226,26 @@ Stream --> End(["Send NDJSON events"])
 ```
 
 **Diagram sources**
-- [api.codex.chat.ts:83-266](file://app/routes/api.codex.chat.ts#L83-L266)
-- [server-codex.ts:652-724](file://app/lib/.server/codex/server-codex.ts#L652-L724)
+- [api.codex.chat.ts:84-268](file://app/routes/api.codex.chat.ts#L84-L268)
+- [codex-protocol.ts:441-535](file://app/lib/desktop/codex-protocol.ts#L441-L535)
+- [canonical-request.ts:145-188](file://shared/canonical-request.ts#L145-L188)
 
 Example usage patterns:
 - Initiate a new build session:
-  - Provide prompt, workspaceId, and optionally filesSnapshot and images.
+  - Provide prompt, workspaceId, and optionally filesSnapshot, images, and designDirectionBlock.
   - The server will seed starter files if needed and start a new run.
 - Resume an interrupted session:
   - Provide runId and afterSequence to receive only new events since the last sequence.
 - Discuss-only mode:
   - Set chatMode to 'discuss' to avoid workspace write operations.
+- Include project design direction:
+  - Pass designDirectionBlock to guide generated output with locked per-project visual identity while keeping build-mode behavior.
 
 **Section sources**
-- [api.codex.chat.ts:23-81](file://app/routes/api.codex.chat.ts#L23-L81)
-- [api.codex.chat.ts:83-266](file://app/routes/api.codex.chat.ts#L83-L266)
-- [server-codex.ts:652-724](file://app/lib/.server/codex/server-codex.ts#L652-L724)
+- [api.codex.chat.ts:23-82](file://app/routes/api.codex.chat.ts#L23-L82)
+- [api.codex.chat.ts:84-268](file://app/routes/api.codex.chat.ts#L84-L268)
+- [codex-protocol.ts:441-535](file://app/lib/desktop/codex-protocol.ts#L441-L535)
+- [canonical-request.ts:145-188](file://shared/canonical-request.ts#L145-L188)
 
 ### GET /api/codex/runs/:runId
 Purpose:
@@ -333,7 +362,7 @@ Key behaviors:
 - [server-codex.ts:652-724](file://app/lib/.server/codex/server-codex.ts#L652-L724)
 
 ### Code Generation Workflows and Build Process Integration
-- The orchestrated prompt includes conversation turns, compiled rules and skills, effective file paths, and feature flags such as internal database and web search availability.
+- The orchestrated prompt includes conversation turns, compiled rules and skills, effective file paths, feature flags such as internal database and web search availability, and design direction block.
 - Hybrid model routing selects an appropriate model based on available models, prompt characteristics, and auto-heal state.
 - CanonicalExecutionCore integrates tool calls, verification, and completion evidence into the execution journal.
 - Completion reports capture outcome, summary, verification status, criteria, and usage metrics.
@@ -342,10 +371,13 @@ Integration points:
 - Unified build pipeline resolves starter files based on existing paths and chat mode.
 - Rules and skills store is queried per project or workspace to enrich prompts.
 - Docker orchestrator ensures runtime environment readiness.
+- Desktop protocol builds the orchestrated prompt and delegates to the shared canonical serializer so API, Web Codex, and Desktop Codex obey the same prompt policy.
 
 **Section sources**
-- [api.codex.chat.ts:160-215](file://app/routes/api.codex.chat.ts#L160-L215)
-- [api.codex.chat.ts:220-257](file://app/routes/api.codex.chat.ts#L220-L257)
+- [api.codex.chat.ts:161-217](file://app/routes/api.codex.chat.ts#L161-L217)
+- [api.codex.chat.ts:220-259](file://app/routes/api.codex.chat.ts#L220-L259)
+- [codex-protocol.ts:441-535](file://app/lib/desktop/codex-protocol.ts#L441-L535)
+- [canonical-request.ts:145-188](file://shared/canonical-request.ts#L145-L188)
 - [server-codex.ts:652-724](file://app/lib/.server/codex/server-codex.ts#L652-L724)
 
 ### Deployment Coordination
@@ -365,7 +397,41 @@ Integration points:
 **Section sources**
 - [execution-product-contract.ts:106-138](file://shared/execution-product-contract.ts#L106-L138)
 - [execution-product-contract.ts:328-330](file://shared/execution-product-contract.ts#L328-L330)
-- [api.codex.chat.ts:259-265](file://app/routes/api.codex.chat.ts#L259-L265)
+- [api.codex.chat.ts:259-267](file://app/routes/api.codex.chat.ts#L259-L267)
+
+### Design Direction Block Propagation
+The desktop Codex client and protocol now accept and pass `designDirectionBlock` into orchestrated prompts. The change affects:
+- Request schema: `designDirectionBlock` is accepted as an optional string with a maximum length of 4000 characters.
+- Prompt construction: `buildCodexOrchestratedPrompt` receives `designDirectionBlock` and passes it into the shared canonical serializer as `context.designDirection`.
+- Canonical serialization: `serializeCanonicalRequest` renders `context.architectMandate`, then `context.designDirection`, then `context.rulesAndSkillsPrompt`, ensuring design direction appears between architect mandate and rules/skills in the final prompt.
+- Desktop protocol behavior: `designDirection` is set only in build mode, preserving discuss-mode semantics while still allowing API consumers to supply design guidance.
+
+Usage guidance:
+- Include `designDirectionBlock` when you want generated output to follow a locked per-project visual identity or style directive.
+- Keep the block concise and focused on identity, layout conventions, color tokens, typography, or component structure.
+- Combine with `chatMode: 'build'` for full agent behavior; in discuss mode, the block is not injected into the serialized prompt.
+
+```mermaid
+flowchart TD
+Input["POST /api/codex/chat<br/>designDirectionBlock"] --> Schema["Zod validation<br/>max 4000 chars"]
+Schema --> BuildPrompt["buildCodexOrchestratedPrompt"]
+BuildPrompt --> Serialize["serializeCanonicalRequest"]
+Serialize --> Order["architectMandate → designDirection → rulesAndSkillsPrompt"]
+Order --> FullPrompt["Final canonical prompt"]
+FullPrompt --> Stream["createWebCodexStream"]
+```
+
+**Diagram sources**
+- [api.codex.chat.ts:31-31](file://app/routes/api.codex.chat.ts#L31-L31)
+- [api.codex.chat.ts:208-217](file://app/routes/api.codex.chat.ts#L208-L217)
+- [codex-protocol.ts:517-534](file://app/lib/desktop/codex-protocol.ts#L517-L534)
+- [canonical-request.ts:174-187](file://shared/canonical-request.ts#L174-L187)
+
+**Section sources**
+- [api.codex.chat.ts:31-31](file://app/routes/api.codex.chat.ts#L31-L31)
+- [api.codex.chat.ts:208-217](file://app/routes/api.codex.chat.ts#L208-L217)
+- [codex-protocol.ts:517-534](file://app/lib/desktop/codex-protocol.ts#L517-L534)
+- [canonical-request.ts:174-187](file://shared/canonical-request.ts#L174-L187)
 
 ## Dependency Analysis
 The Codex integration depends on several modules:
@@ -375,38 +441,51 @@ The Codex integration depends on several modules:
   - Rules and skills store.
   - Canonical request normalization.
   - Execution journal and product contract.
+  - Desktop protocol builder for orchestrated prompts.
 - server-codex.ts depends on:
   - Child process spawning for Codex CLI.
   - File system operations for workspace and audit directories.
   - Docker orchestrator for workspace lifecycle.
   - Execution journal for persistence.
   - Product contract for event normalization and replay.
+- Desktop protocol depends on:
+  - Shared canonical request serializer.
+  - Architect mandate, execution contract, and canonical context builders.
+- Canonical request serializer depends on:
+  - Conversation formatting, Unicode truncation, and context envelope rendering.
 
 ```mermaid
 graph LR
 ChatRoute["api.codex.chat.ts"] --> ServerCodex["server-codex.ts"]
 ChatRoute --> Journal["run-journal.ts"]
 ChatRoute --> Contract["execution-product-contract.ts"]
+ChatRoute --> Protocol["codex-protocol.ts"]
+ChatRoute --> CanonicalRequest["canonical-request.ts"]
 RunsRoute["api.codex.runs.$runId.ts"] --> Journal
 RunsRoute --> ServerCodex
+Protocol --> CanonicalRequest
 ServerCodex --> Workspace["Workspace Paths"]
 ServerCodex --> Docker["Docker Orchestrator"]
 Journal --> Contract
 ```
 
 **Diagram sources**
-- [api.codex.chat.ts:1-267](file://app/routes/api.codex.chat.ts#L1-L267)
+- [api.codex.chat.ts:1-269](file://app/routes/api.codex.chat.ts#L1-L269)
 - [api.codex.runs.$runId.ts:1-54](file://app/routes/api.codex.runs.$runId.ts#L1-L54)
 - [server-codex.ts:1-800](file://app/lib/.server/codex/server-codex.ts#L1-L800)
 - [run-journal.ts:1-211](file://app/lib/.server/orchestration/run-journal.ts#L1-L211)
 - [execution-product-contract.ts:1-457](file://shared/execution-product-contract.ts#L1-L457)
+- [codex-protocol.ts:1-536](file://app/lib/desktop/codex-protocol.ts#L1-L536)
+- [canonical-request.ts:1-189](file://shared/canonical-request.ts#L1-L189)
 
 **Section sources**
-- [api.codex.chat.ts:1-267](file://app/routes/api.codex.chat.ts#L1-L267)
+- [api.codex.chat.ts:1-269](file://app/routes/api.codex.chat.ts#L1-L269)
 - [api.codex.runs.$runId.ts:1-54](file://app/routes/api.codex.runs.$runId.ts#L1-L54)
 - [server-codex.ts:1-800](file://app/lib/.server/codex/server-codex.ts#L1-L800)
 - [run-journal.ts:1-211](file://app/lib/.server/orchestration/run-journal.ts#L1-L211)
 - [execution-product-contract.ts:1-457](file://shared/execution-product-contract.ts#L1-L457)
+- [codex-protocol.ts:1-536](file://app/lib/desktop/codex-protocol.ts#L1-L536)
+- [canonical-request.ts:1-189](file://shared/canonical-request.ts#L1-L189)
 
 ## Performance Considerations
 - Request body size limit for chat endpoint is 4 MB to prevent oversized payloads.
@@ -415,11 +494,13 @@ Journal --> Contract
 - Images are limited to 4 entries and saved under audit directory.
 - Status cache for Codex CLI avoids repeated checks within TTL window.
 - Execution journal uses atomic writes and in-memory snapshots to ensure consistency and fast reads.
+- `designDirectionBlock` is limited to 4000 characters to keep prompt size predictable.
 
 Recommendations:
 - Use afterSequence to minimize event transfer during reconnection.
 - Prefer discuss mode when no workspace changes are needed.
 - Avoid sending large filesSnapshot; rely on workspace contents instead.
+- Keep designDirectionBlock concise and focused on identity or style constraints.
 
 [No sources needed since this section provides general guidance]
 
@@ -435,18 +516,26 @@ Common issues and resolutions:
   - GET /api/codex/runs/:runId returns 404. Verify runId and ownership.
 - Cancel failed:
   - DELETE /api/codex/runs/:runId returns 409 if already terminal. Check run status before cancelling.
+- Design direction block ignored:
+  - Ensure `chatMode` is 'build' when relying on design direction injection.
+  - Keep `designDirectionBlock` under 4000 characters.
+  - Confirm the block is part of the canonical prompt order: architect mandate, design direction, rules and skills.
 
 Operational tips:
 - Monitor NDJSON stream for 'error' type events and handle reconnection using afterSequence.
 - Inspect completion report for outcome, summary, and usage metrics.
 - Use workspace APIs to inspect generated files and build artifacts after completion.
+- Validate canonical prompt ordering when debugging unexpected rule or design direction placement.
 
 **Section sources**
 - [api.codex.chat.ts:95-131](file://app/routes/api.codex.chat.ts#L95-L131)
+- [api.codex.chat.ts:31-31](file://app/routes/api.codex.chat.ts#L31-L31)
 - [api.codex.runs.$runId.ts:17-30](file://app/routes/api.codex.runs.$runId.ts#L17-L30)
 - [api.codex.runs.$runId.ts:32-53](file://app/routes/api.codex.runs.$runId.ts#L32-L53)
+- [canonical-request.ts:174-187](file://shared/canonical-request.ts#L174-L187)
+- [codex-protocol.ts:517-534](file://app/lib/desktop/codex-protocol.ts#L517-L534)
 
 ## Conclusion
-The Codex integration endpoints provide a robust foundation for AI-assisted coding sessions with strong lifecycle management, secure workspace handling, and reliable event streaming. By leveraging the canonical execution contract and persistent journal, clients can initiate tasks, monitor progress, retrieve generated code, and coordinate build and deployment processes effectively. Proper use of runId and afterSequence enables resilient reconnection and incremental updates, while workspace isolation and file safeguards ensure safe operation across multi-user environments.
+The Codex integration endpoints provide a robust foundation for AI-assisted coding sessions with strong lifecycle management, secure workspace handling, reliable event streaming, and consistent canonical prompt serialization across API, Web Codex, and Desktop Codex transports. The addition of `designDirectionBlock` allows clients to inject locked per-project design guidance into build-mode prompts while preserving discuss-mode behavior. By leveraging the canonical execution contract, persistent journal, and shared canonical serializer, clients can initiate tasks, monitor progress, retrieve generated code, coordinate build and deployment processes, and apply consistent design direction. Proper use of runId and afterSequence enables resilient reconnection and incremental updates, while workspace isolation and file safeguards ensure safe operation across multi-user environments.
 
 [No sources needed since this section summarizes without analyzing specific files]

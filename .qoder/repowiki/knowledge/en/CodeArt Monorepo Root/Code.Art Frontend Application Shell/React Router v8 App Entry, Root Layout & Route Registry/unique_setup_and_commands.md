@@ -1,1 +1,0 @@
-The server entry must be used by a Vite-compatible SSR adapter that supplies `EntryContext`/`RouterContextProvider` to `handleRequest`; the `Cross-Origin-Embedder-Policy: credentialless` header is required for the embedded WebContainer preview iframe.

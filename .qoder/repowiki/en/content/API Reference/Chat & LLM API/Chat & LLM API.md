@@ -9,6 +9,8 @@
 - [api.codex.ts](file://app/routes/api.codex.ts)
 - [api.codex.chat.ts](file://app/routes/api.codex.chat.ts)
 - [api.codex.runs.$runId.ts](file://app/routes/api.codex.runs.$runId.ts)
+- [api.clarify.ts](file://app/routes/api.clarify.ts)
+- [smart-discovery.ts](file://app/lib/orchestrator/smart-discovery.ts)
 - [schemas.ts](file://app/lib/.server/api/schemas.ts)
 </cite>
 
@@ -29,14 +31,15 @@ This document provides comprehensive API documentation for chat and LLM endpoint
 - Direct LLM calls via `/api/llmcall`
 - Chat management via `/api/chats` and `/api/chats/:id`
 - Codex integration via `/api/codex/*`
+- Clarification and discovery rounds via `/api/clarify`
 - Conversation history operations
 - Streaming response handling, message schemas, tool call formats, context management, rate limiting, and error handling
 - Examples of real-time chat interactions, file attachments, and multi-turn conversations
 
-The endpoints are implemented as React Router server actions and loaders, with strict request validation, bounded body sizes, provider billing guards, and structured streaming responses.
+The endpoints are implemented as React Router server actions and loaders, with strict request validation, bounded body sizes, provider billing guards, structured streaming responses, and a clarification engine that can ask targeted questions before building or planning.
 
 ## Project Structure
-The relevant API routes live under `app/routes`. Each route exports either a loader (GET) or action (POST/PATCH/DELETE), and uses shared schema validation and error utilities from `app/lib/.server/api`.
+The relevant API routes live under `app/routes`. Each route exports either a loader (GET) or action (POST/PATCH/DELETE), and uses shared schema validation and error utilities from `app/lib/.server/api`. The clarification flow is coordinated by `app/lib/orchestrator/smart-discovery.ts`, which defines round limits, question parsing, and intent heuristics.
 
 ```mermaid
 graph TB
@@ -48,9 +51,11 @@ D["/api/chats/:id<br/>GET / PATCH / DELETE / POST"]
 E["/api/codex<br/>GET / POST"]
 F["/api/codex/chat<br/>POST"]
 G["/api/codex/runs/:runId<br/>GET / DELETE"]
+H["/api/clarify<br/>POST"]
 end
 subgraph "Shared Validation"
 S["schemas.ts<br/>REQUEST_LIMITS + Zod schemas"]
+SD["smart-discovery.ts<br/>MAX_DISCOVERY_ROUNDS, shouldAskDiscoveryQuestions"]
 end
 A --> S
 B --> S
@@ -59,6 +64,7 @@ D --> S
 E --> S
 F --> S
 G --> S
+H --> SD
 ```
 
 **Diagram sources**
@@ -67,8 +73,10 @@ G --> S
 - [api.chats.ts:26-108](file://app/routes/api.chats.ts#L26-L108)
 - [api.chats.$id.ts:17-130](file://app/routes/api.chats.$id.ts#L17-L130)
 - [api.codex.ts:18-80](file://app/routes/api.codex.ts#L18-L80)
-- [api.codex.chat.ts:83-266](file://app/routes/api.codex.chat.ts#L83-L266)
+- [api.codex.chat.ts:23-82](file://app/routes/api.codex.chat.ts#L23-L82)
 - [api.codex.runs.$runId.ts:7-53](file://app/routes/api.codex.runs.$runId.ts#L7-L53)
+- [api.clarify.ts:25-32](file://app/routes/api.clarify.ts#L25-L32)
+- [smart-discovery.ts:119-162](file://app/lib/orchestrator/smart-discovery.ts#L119-L162)
 - [schemas.ts:17-45](file://app/lib/.server/api/schemas.ts#L17-L45)
 
 **Section sources**
@@ -77,8 +85,10 @@ G --> S
 - [api.chats.ts:26-108](file://app/routes/api.chats.ts#L26-L108)
 - [api.chats.$id.ts:17-130](file://app/routes/api.chats.$id.ts#L17-L130)
 - [api.codex.ts:18-80](file://app/routes/api.codex.ts#L18-L80)
-- [api.codex.chat.ts:83-266](file://app/routes/api.codex.chat.ts#L83-L266)
+- [api.codex.chat.ts:23-82](file://app/routes/api.codex.chat.ts#L23-L82)
 - [api.codex.runs.$runId.ts:7-53](file://app/routes/api.codex.runs.$runId.ts#L7-L53)
+- [api.clarify.ts:25-32](file://app/routes/api.clarify.ts#L25-L32)
+- [smart-discovery.ts:119-162](file://app/lib/orchestrator/smart-discovery.ts#L119-L162)
 - [schemas.ts:17-45](file://app/lib/.server/api/schemas.ts#L17-L45)
 
 ## Core Components
@@ -88,6 +98,7 @@ G --> S
 - Context management: `/api/chat` can summarize conversation history, select relevant files, and build a context envelope for the model.
 - Tooling: `/api/chat` integrates MCP tools, project tools, plugin tools, and agent loop tools, emitting tool call annotations into the stream.
 - Persistence: `/api/chats` and `/api/chats/:id` manage chat creation, retrieval, updates, duplication, forking, and snapshots.
+- Clarification and discovery: `/api/clarify` performs intent classification, generates up to four focused questions, enforces a maximum of two discovery rounds, truncates understanding summaries to 1000 characters, and applies final-round behavior that avoids re-asking already answered decisions.
 
 **Section sources**
 - [schemas.ts:17-45](file://app/lib/.server/api/schemas.ts#L17-L45)
@@ -95,10 +106,14 @@ G --> S
 - [api.llmcall.ts:26-97](file://app/routes/api.llmcall.ts#L26-L97)
 - [api.chats.ts:26-108](file://app/routes/api.chats.ts#L26-L108)
 - [api.chats.$id.ts:17-130](file://app/routes/api.chats.$id.ts#L17-L130)
-- [api.codex.chat.ts:83-266](file://app/routes/api.codex.chat.ts#L83-L266)
+- [api.codex.chat.ts:23-82](file://app/routes/api.codex.chat.ts#L23-L82)
+- [api.clarify.ts:25-32](file://app/routes/api.clarify.ts#L25-L32)
+- [api.clarify.ts:40-119](file://app/routes/api.clarify.ts#L40-L119)
+- [api.clarify.ts:121-176](file://app/routes/api.clarify.ts#L121-L176)
+- [smart-discovery.ts:119-162](file://app/lib/orchestrator/smart-discovery.ts#L119-L162)
 
 ## Architecture Overview
-High-level flow for chat and LLM endpoints:
+High-level flow for chat, LLM, Codex, and clarification endpoints:
 
 ```mermaid
 sequenceDiagram
@@ -107,6 +122,8 @@ participant ChatRoute as "/api/chat"
 participant Guard as "Billing Guard"
 participant Stream as "streamText"
 participant Provider as "LLM Provider"
+participant Clarify as "/api/clarify"
+participant Discovery as "smart-discovery"
 Client->>ChatRoute : POST messages, files, options
 ChatRoute->>ChatRoute : Validate body (schemas.ts)
 ChatRoute->>Guard : prepareGuardedLlmExecution(...)
@@ -116,11 +133,19 @@ Stream->>Provider : Call model with tokens capped
 Provider-->>Stream : Chunks, usage
 Stream-->>ChatRoute : UIMessage stream
 ChatRoute-->>Client : UI Message Stream (data chunks, toolCall, usage)
+Client->>Clarify : POST prompt, mode, conversationSummary, discoveryRound
+Clarify->>Discovery : shouldAskDiscoveryQuestions(prompt, mode, round)
+Discovery-->>Clarify : boolean
+Clarify->>Provider : Build clarify prompt with round-aware instructions
+Provider-->>Clarify : JSON plan with understanding and questions
+Clarify-->>Client : needsClarification, understanding, questions
 ```
 
 **Diagram sources**
 - [api.chat.ts:58-78](file://app/routes/api.chat.ts#L58-L78)
 - [api.chat.ts:276-781](file://app/routes/api.chat.ts#L276-L781)
+- [api.clarify.ts:182-413](file://app/routes/api.clarify.ts#L182-L413)
+- [smart-discovery.ts:119-162](file://app/lib/orchestrator/smart-discovery.ts#L119-L162)
 - [schemas.ts:168-228](file://app/lib/.server/api/schemas.ts#L168-L228)
 
 ## Detailed Component Analysis
@@ -354,6 +379,66 @@ DELETE
 - [api.codex.runs.$runId.ts:7-30](file://app/routes/api.codex.runs.$runId.ts#L7-L30)
 - [api.codex.runs.$runId.ts:32-53](file://app/routes/api.codex.runs.$runId.ts#L32-L53)
 
+### POST /api/clarify
+Purpose: Decide whether a request needs clarification and generate focused questions before planning or building.
+
+Request
+- Method: POST
+- Content-Type: application/json
+- Body fields (validated by `clarifySchema`):
+  - `prompt`: required user prompt, trimmed and limited to 20,000 characters.
+  - `provider`: optional provider name.
+  - `model`: optional model name.
+  - `mode`: optional enum defaulting to `"plan"`; accepted values are `"build"`, `"plan"`, and `"discuss"`.
+  - `conversationSummary`: optional prior conversation summary, limited to 12,000 characters.
+  - `discoveryRound`: optional integer between 1 and `MAX_DISCOVERY_ROUNDS`, defaulting to 1.
+
+Response
+- JSON object with:
+  - `needsClarification`: boolean indicating whether questions should be shown.
+  - `understanding`: short human-readable summary of what the AI understood, truncated to 1000 characters.
+  - `questions`: array of up to four focused questions, each with validated labels, descriptions, swatches, and multi-select flags.
+  - `source`: indicates the origin of the plan, such as `"context-synthesizer"`, `"codex-ai"`, or `"llm-ai"`.
+
+Discovery round behavior
+- `shouldAskDiscoveryQuestions` rejects discussion-only prompts, very short inputs, trivial acknowledgments, and any round beyond `MAX_DISCOVERY_ROUNDS`.
+- `MAX_DISCOVERY_ROUNDS` is currently 2. Round 1 opens material ambiguities; round 2 is final and only asks about blocking decisions newly introduced by earlier answers.
+- On the final round, the clarify prompt instructs the model to treat previously answered questions as decided, avoid re-asking them, and stop asking once no blocking ambiguity remains.
+
+Question generation limits
+- Parsed questions are sliced to a maximum of four.
+- Question text is trimmed and truncated to 180 characters.
+- Options are trimmed to 100 characters, descriptions to 140 characters, and swatches to four hex colors.
+- Questions must have at least two valid options after filtering.
+
+Understanding summary length
+- The understanding field is trimmed and truncated to 1000 characters so clients can display it safely without overflowing UI containers.
+
+Provider routing
+- When `provider` is `"CodexCLI"`, the endpoint checks Codex installation and login status, routes to a suggested model, and runs a quick completion with a generous timeout.
+- For other providers, the endpoint resolves available models, prepares a guarded LLM execution, streams a single-step result, and parses the returned JSON into a `DiscoveryPlan`.
+- A failure to produce a valid plan returns a structured upstream error rather than silently falling back to “no clarification needed.”
+
+Rate limiting
+- The endpoint uses scoped rate limiting keyed by workspace owner and model to prevent unbounded provider round-trips.
+
+Error handling
+- Invalid requests return `invalid_request`.
+- Missing or unavailable providers return `provider_unavailable`.
+- Upstream parse or timeout failures return `upstream_error` with appropriate HTTP status codes.
+
+Examples
+- Initial clarification: send `prompt`, `mode: "build"`, and omit `discoveryRound` to start round 1.
+- Final round: send `discoveryRound: 2` with the same prompt plus the prior conversation summary; the model will only ask about newly introduced blocking ambiguities.
+- No clarification needed: short or purely informational prompts return `needsClarification: false` with an empty question list.
+
+**Section sources**
+- [api.clarify.ts:25-32](file://app/routes/api.clarify.ts#L25-L32)
+- [api.clarify.ts:40-119](file://app/routes/api.clarify.ts#L40-L119)
+- [api.clarify.ts:121-176](file://app/routes/api.clarify.ts#L121-L176)
+- [api.clarify.ts:178-413](file://app/routes/api.clarify.ts#L178-L413)
+- [smart-discovery.ts:119-162](file://app/lib/orchestrator/smart-discovery.ts#L119-L162)
+
 ## Dependency Analysis
 Key dependencies across endpoints:
 - Shared validation: `schemas.ts` defines `REQUEST_LIMITS` and Zod schemas used by all routes.
@@ -362,6 +447,7 @@ Key dependencies across endpoints:
 - Context optimization: `/api/chat` summarizes and selects files when enabled.
 - Tools: `/api/chat` composes MCP, project, plugin, and agent loop tools and emits tool call annotations.
 - Persistence: `/api/chats*` interacts with chat repository functions for CRUD and advanced operations.
+- Clarification orchestration: `/api/clarify` depends on `smart-discovery.ts` for round gating, intent heuristics, and question parsing, and on provider routing for dynamic question generation.
 
 ```mermaid
 graph LR
@@ -372,12 +458,14 @@ S --> CID["/api/chats/:id"]
 S --> CDX["/api/codex"]
 S --> CDC["/api/codex/chat"]
 S --> R["/api/codex/runs/:runId"]
+SD["smart-discovery.ts"] --> CL["/api/clarify"]
 C --> G["Billing Guard"]
 L --> G
 C --> ST["streamText"]
 L --> ST
 C --> TOOLS["MCP/Project/Plugin/Agent Tools"]
 CDC --> STREAM["NDJSON Stream"]
+CL --> PROVIDER["CodexCLI or User API Key Provider"]
 ```
 
 **Diagram sources**
@@ -387,8 +475,10 @@ CDC --> STREAM["NDJSON Stream"]
 - [api.chats.ts:26-108](file://app/routes/api.chats.ts#L26-L108)
 - [api.chats.$id.ts:17-130](file://app/routes/api.chats.$id.ts#L17-L130)
 - [api.codex.ts:18-80](file://app/routes/api.codex.ts#L18-L80)
-- [api.codex.chat.ts:83-266](file://app/routes/api.codex.chat.ts#L83-L266)
+- [api.codex.chat.ts:23-82](file://app/routes/api.codex.chat.ts#L23-L82)
 - [api.codex.runs.$runId.ts:7-53](file://app/routes/api.codex.runs.$runId.ts#L7-L53)
+- [api.clarify.ts:182-413](file://app/routes/api.clarify.ts#L182-L413)
+- [smart-discovery.ts:119-162](file://app/lib/orchestrator/smart-discovery.ts#L119-L162)
 
 **Section sources**
 - [schemas.ts:17-45](file://app/lib/.server/api/schemas.ts#L17-L45)
@@ -397,8 +487,10 @@ CDC --> STREAM["NDJSON Stream"]
 - [api.chats.ts:26-108](file://app/routes/api.chats.ts#L26-L108)
 - [api.chats.$id.ts:17-130](file://app/routes/api.chats.$id.ts#L17-L130)
 - [api.codex.ts:18-80](file://app/routes/api.codex.ts#L18-L80)
-- [api.codex.chat.ts:83-266](file://app/routes/api.codex.chat.ts#L83-L266)
+- [api.codex.chat.ts:23-82](file://app/routes/api.codex.chat.ts#L23-L82)
 - [api.codex.runs.$runId.ts:7-53](file://app/routes/api.codex.runs.$runId.ts#L7-L53)
+- [api.clarify.ts:182-413](file://app/routes/api.clarify.ts#L182-L413)
+- [smart-discovery.ts:119-162](file://app/lib/orchestrator/smart-discovery.ts#L119-L162)
 
 ## Performance Considerations
 - Request bodies are bounded to prevent excessive memory and compute usage.
@@ -407,6 +499,9 @@ CDC --> STREAM["NDJSON Stream"]
 - Streaming reduces latency by delivering chunks progressively.
 - Context optimization can reduce prompt size by summarizing and selecting relevant files.
 - Tool call processing and agent loops add overhead but improve capability; ensure appropriate timeouts and retries.
+- Clarification rounds are intentionally shallow: at most two rounds, with the final round restricted to blocking ambiguities and a hard cap of four questions per round.
+- Understanding summaries are truncated to 1000 characters to keep client-side rendering predictable.
+- Scoped rate limiting protects `/api/clarify` from unbounded provider calls.
 
 [No sources needed since this section provides general guidance]
 
@@ -417,15 +512,21 @@ Common issues and resolutions:
 - Missing credentials: Configure provider keys securely; do not pass them in request bodies.
 - Run conflicts: When using `runId`, ensure uniqueness; replay existing runs instead of re-executing side effects.
 - Database unavailable: Chat listing and persistence endpoints return specific statuses when the database is not configured.
+- Clarification always returns no questions: Verify `mode` is not `"discuss"`, the prompt is longer than six characters, and the input is not a trivial acknowledgment.
+- Clarification exceeds question limits: The parser slices questions to four and filters out invalid options; ensure the model returns well-formed choices.
+- Clarification never reaches final round: `discoveryRound` must not exceed `MAX_DISCOVERY_ROUNDS`, which is currently 2.
+- Clarification fails with upstream error: Check provider availability, authentication, and timeout settings; retry only after confirming the request payload is valid.
 
 **Section sources**
 - [api.chat.ts:58-78](file://app/routes/api.chat.ts#L58-L78)
 - [api.llmcall.ts:138-184](file://app/routes/api.llmcall.ts#L138-L184)
 - [api.chats.ts:26-108](file://app/routes/api.chats.ts#L26-L108)
 - [api.chats.$id.ts:17-130](file://app/routes/api.chats.$id.ts#L17-L130)
-- [api.codex.chat.ts:83-266](file://app/routes/api.codex.chat.ts#L83-L266)
+- [api.codex.chat.ts:23-82](file://app/routes/api.codex.chat.ts#L23-L82)
+- [api.clarify.ts:182-413](file://app/routes/api.clarify.ts#L182-L413)
+- [smart-discovery.ts:119-162](file://app/lib/orchestrator/smart-discovery.ts#L119-L162)
 
 ## Conclusion
-The Chat & LLM API provides robust, secure, and scalable endpoints for conversational AI features. With strict validation, billing guards, streaming support, and rich tool integrations, clients can implement real-time chat, file attachments, multi-turn conversations, and Codex workflows reliably. Proper error handling and rate limiting ensure predictable behavior under load.
+The Chat & LLM API provides robust, secure, and scalable endpoints for conversational AI features. With strict validation, billing guards, streaming support, rich tool integrations, and a clarification engine that asks focused questions before building, clients can implement real-time chat, file attachments, multi-turn conversations, and Codex workflows reliably. Proper error handling, scoped rate limiting, and bounded discovery rounds ensure predictable behavior under load while keeping clarifications concise and actionable.
 
 [No sources needed since this section summarizes without analyzing specific files]

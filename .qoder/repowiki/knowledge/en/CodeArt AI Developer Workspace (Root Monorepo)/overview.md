@@ -1,0 +1,1 @@
+Top-level pnpm workspace that composes the React Router web app, Electron desktop shell, Cloudflare Worker server, shared contracts, tests, docs, and deployment tooling into a single build pipeline.
