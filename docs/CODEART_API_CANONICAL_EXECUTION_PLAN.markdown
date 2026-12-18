@@ -963,6 +963,15 @@
 - Evidence: `pnpm exec tsc --noEmit` exit 0؛ `pnpm exec eslint` روی فایل‌های changed exit 0؛ `pnpm exec vitest --run tests/unit/phase15-plan-codex-timeout.spec.ts` → ۳ تست پاس (کف پلن ≥ ۳۰۰s، کف light ≥ ۶۰s، برنده‌شدن timeout صریح بزرگ‌تر)؛ `pnpm exec vitest --run tests/unit/phase15-plan-section-route.spec.ts tests/unit/phase15-plan-section-ui.spec.tsx` → ۳۲ تست پاس (بدون رگرسیون).
 - Rollback: بازگرداندن `timeoutMs` به `input.timeoutMs ?? (suggestions ? 7_500 : 120_000)` و حذف تست جدید؛ هیچ migration/secret/داده‌ای تغییر نکرده.
 
+### Phase 15 — follow-up ۳ (رفع فریز UI در build: بنر «building» و حلقهٔ بازیابی بی‌بازخورد)
+- Status: DONE
+- دلیل: پس از تأیید پلن و اجرای build، UI روی «در حال آماده‌سازی قالب...» با دکمهٔ stop فعال فریز شد. شواهد زنده (بررسی مرورگر): timeline روی ۳۵ ورودی منجمد، صفر تغییر فایل، هیچ درخواست استریم فعالی وجود نداشت اما UI همچنان «در حال اجرا» را نشان می‌داد. دو باگ کلاینت ریشهٔ فریز بودند: (۱) در هر دو مسیر build (web-codex و desktop-codex) بنر `building` هرگز در مسیر خطا/لغو پاک نمی‌شد — `catch` هیچ‌جا `clearBuildStage()` صدا نمی‌زد و cancel با `exitCode 130` به گیت کیفیت/auto-heal می‌افتاد؛ (۲) وقتی استریم بدون رویداد `done` تمام می‌شد، حلقهٔ بازیابی `/api/runs/{runId}` تا ۱۰ دقیقه (۱۲۰۰×۵۰۰ms) بی‌هیچ بازخوردی poll می‌کرد و UI کاملاً ساکت می‌ماند.
+- تغییرات: در `app/components/chat/Chat.client.tsx` هر دو مسیر build: `wasCancelled = result.exitCode === 130` به گیت post-build اضافه شد (cancel هیچ‌گاه وارد audit/heal نمی‌شود و بنر را پاک می‌کند) و `clearBuildStage()` به هر دو بلوک `catch` افزوده شد. در `app/lib/desktop/codex-client.ts` پیش از حلقهٔ بازیابی یک رویداد `onProgress` با `label: 'stream-recovery'` («ارتباط استریم قطع شد؛ در حال بازیابی وضعیت اجرا از سرور...») منتشر می‌شود تا کاربر بداند بازیابی در جریان است.
+- Files changed: `app/components/chat/Chat.client.tsx`، `app/lib/desktop/codex-client.ts`، `tests/unit/phase15-build-stuck-state.spec.ts` (new)، این سند.
+- Evidence: `pnpm exec tsc --noEmit -p tsconfig.json` exit 0؛ `pnpm exec eslint` روی فایل‌های changed exit 0؛ `pnpm exec vitest --run tests/unit/phase15-build-stuck-state.spec.ts tests/unit/phase11-route-contracts.spec.ts tests/unit/phase5-desktop-codex.spec.ts` → ۳۲ تست پاس (۳ جدید + ۲۹ موجود، بدون رگرسیون).
+- Remaining blocker (must be concrete; no vague TODO): این اصلاح فقط علامت «فریز UI» را رفع می‌کند. علت عمیق‌ترِ اجرای آن build — مدل ۳۱ گام تشخیصی تکراری (docker info/ps، بررسی‌های TS/build) زد، صفر فایل تولید کرد و «کانتینر متوقف» شد — با این تغییرات حل نشده و برای تشخیص به بررسی journal سمت سرور یا یک اجرای زندهٔ جدید نیاز دارد.
+- Rollback: بازگرداندن شرط `wasCancelled`/`wasCancelledDesktop`، حذف `clearBuildStage()` از دو `catch` و حذف رویداد `stream-recovery` و تست جدید؛ هیچ migration/secret/داده‌ای تغییر نکرده.
+
 ## 8. Definition of Done نهایی
 
 این برنامه فقط وقتی بسته می‌شود که:

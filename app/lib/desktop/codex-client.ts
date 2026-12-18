@@ -1074,6 +1074,19 @@ export async function executeWebCodexPromptStreaming(input: {
   }
 
   if (!sawDone) {
+    /*
+     * The stream ended without a terminal `done` event. Instead of freezing on a
+     * stale banner, tell the user we are recovering the run state from the server
+     * journal, then poll it. Without this the UI looks permanently stuck while the
+     * recovery loop silently waits for the run to reach a terminal status.
+     */
+    input.onProgress?.({
+      label: 'stream-recovery',
+      status: 'in-progress',
+      kind: 'info',
+      message: 'ارتباط استریم قطع شد؛ در حال بازیابی وضعیت اجرا از سرور...',
+    });
+
     for (let attempt = 0; attempt < 1200 && !sawDone && !input.signal?.aborted; attempt++) {
       const replayResponse = await fetch(`/api/runs/${encodeURIComponent(runId)}?after=${lastSequence}`, {
         credentials: 'same-origin',

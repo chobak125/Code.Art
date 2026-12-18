@@ -2069,8 +2069,15 @@ export const ChatImpl = memo(
 
             setMessages(nextMessages);
 
+            /*
+             * A user-cancelled turn (exitCode 130) must not fall into the quality
+             * gate / auto-heal, and must clear the build banner — otherwise the UI
+             * stays stuck on "در حال آماده‌سازی..." with a live stop button forever.
+             */
+            const wasCancelled = result.exitCode === 130;
+
             // Unified Post-Build Quality Gate + Silent Auto-Heal
-            if (effectiveMode === 'build') {
+            if (effectiveMode === 'build' && !wasCancelled) {
               void runPostBuildAuditAndHeal({ forceBuildMode: true });
             } else {
               clearBuildStage();
@@ -2078,6 +2085,9 @@ export const ChatImpl = memo(
           } catch (err) {
             const errText = err instanceof Error ? err.message : 'اجرای Codex CLI با خطا مواجه شد.';
             toast.error(errText);
+
+            // A failed/disconnected build must never leave the "building" banner up.
+            clearBuildStage();
             setMessages(
               baseMessages.map((m) =>
                 m.id === assistantMsgId
@@ -2309,7 +2319,14 @@ export const ChatImpl = memo(
 
           setMessages(nextMessages);
 
-          if (effectiveMode === 'build') {
+          /*
+           * Same cancel guard as the web-codex path: a user-cancelled turn
+           * (exitCode 130) must skip the quality gate / auto-heal and clear the
+           * build banner, otherwise the UI stays stuck on "building" forever.
+           */
+          const wasCancelledDesktop = result.exitCode === 130;
+
+          if (effectiveMode === 'build' && !wasCancelledDesktop) {
             void runPostBuildAuditAndHeal({ forceBuildMode: true });
           } else {
             clearBuildStage();
@@ -2317,6 +2334,9 @@ export const ChatImpl = memo(
         } catch (err) {
           const errText = err instanceof Error ? err.message : 'اجرای Codex CLI با خطا مواجه شد.';
           toast.error(errText);
+
+          // A failed/disconnected build must never leave the "building" banner up.
+          clearBuildStage();
           setMessages(
             baseMessages.map((m) =>
               m.id === assistantMsgId
