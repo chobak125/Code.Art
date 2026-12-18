@@ -955,6 +955,14 @@
 - Evidence: `pnpm exec tsc --noEmit` exit 0؛ `pnpm exec eslint app` exit 0؛ `pnpm exec vitest --run tests/unit/phase15-design-adherence.spec.ts app/lib/orchestrator/auto-heal-controller.spec.ts tests/unit/phase13-verification-evidence.spec.ts` → ۵۱ تست پاس.
 - Rollback: بازگرداندن چهار severity به error و متن‌های قبلی؛ هیچ migration/secret/داده‌ای تغییر نکرده.
 
+### Phase 15 — follow-up ۲ (رفع خطای «پاسخ کامل از مدل دریافت نشد» در تولید پلن)
+- Status: DONE
+- دلیل: در اجرای زنده، تولید پلن با Codex CLI با پیام گمراه‌کنندهٔ «پاسخ کامل پلن از مدل دریافت نشد (زمان تحلیل طولانی شد یا خروجی ناقص بود)» شکست خورد؛ اسکرین‌شات نشان می‌داد مدل ۱۱۸ ثانیه فقط «فکر کرد». ریشه: هر completion در Codex CLI یک subprocess تازهٔ `codex exec` است، اما `openCodexChannel` بودجهٔ زمانی API-محور `120_000ms` برای پلن و `7_500/10_000ms` برای تحقیق را نگه داشته بود؛ پروسه پیش از انتشار Markdown نهاییِ پلن کشته می‌شد و `runServerCodexQuickCompletion` مقدار `null` برمی‌گرداند. مسیر کلاینت (`fetchWithRetry` با `retries:0`) و آرگومان‌های Codex هیچ تایم‌اوت دیگری نداشتند، پس تنها همین کفِ زمانی مقصر بود.
+- تغییر سیاست: در `app/lib/.server/llm/plan-model.ts` دو کفِ آگاه از subprocess اضافه شد — `CODEX_PLAN_TIMEOUT_MS = 300_000` برای فراخوانی سنگین پلن و `CODEX_LIGHT_TIMEOUT_MS = 60_000` برای تحقیق؛ `timeoutMs = Math.max(input.timeoutMs ?? 0, floor)` تا مقدار بزرگ‌ترِ صریح همیشه برنده باشد و completion زودهنگام همان‌ لحظه برگردد (برنامه‌ریزی به‌اندازهٔ سرعت مدل، سریع می‌ماند). پیام خطای null هم صادق و actionable شد (تفکیک light از plan).
+- Files changed: `app/lib/.server/llm/plan-model.ts`، `tests/unit/phase15-plan-codex-timeout.spec.ts` (new)، این سند.
+- Evidence: `pnpm exec tsc --noEmit` exit 0؛ `pnpm exec eslint` روی فایل‌های changed exit 0؛ `pnpm exec vitest --run tests/unit/phase15-plan-codex-timeout.spec.ts` → ۳ تست پاس (کف پلن ≥ ۳۰۰s، کف light ≥ ۶۰s، برنده‌شدن timeout صریح بزرگ‌تر)؛ `pnpm exec vitest --run tests/unit/phase15-plan-section-route.spec.ts tests/unit/phase15-plan-section-ui.spec.tsx` → ۳۲ تست پاس (بدون رگرسیون).
+- Rollback: بازگرداندن `timeoutMs` به `input.timeoutMs ?? (suggestions ? 7_500 : 120_000)` و حذف تست جدید؛ هیچ migration/secret/داده‌ای تغییر نکرده.
+
 ## 8. Definition of Done نهایی
 
 این برنامه فقط وقتی بسته می‌شود که:

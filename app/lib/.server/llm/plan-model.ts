@@ -114,6 +114,19 @@ function isCanonicalErrorCode(value: unknown): value is CanonicalErrorCode {
   return typeof value === 'string' && (CANONICAL_ERROR_CODES as readonly string[]).includes(value);
 }
 
+/*
+ * Codex CLI runs every completion as a fresh `codex exec` subprocess, so its
+ * wall-clock budget has to absorb process cold-start plus a reasoning model's
+ * thinking phase before any plan text is emitted. The API-oriented caps
+ * (7.5s light / 120s plan) were far too tight for that: a strong model still
+ * "thinking" at ~118s was killed mid-reasoning, produced no final Markdown, and
+ * surfaced as the misleading "پاسخ کامل از مدل دریافت نشد". These are floors —
+ * an explicit larger `timeoutMs` always wins, and a completion that finishes
+ * early still returns immediately, so planning stays as fast as the model is.
+ */
+const CODEX_LIGHT_TIMEOUT_MS = 60_000;
+const CODEX_PLAN_TIMEOUT_MS = 300_000;
+
 async function openCodexChannel(access: PlanModelAccess, taskKind: ModelTaskKind): Promise<ChannelOutcome> {
   const owner = await resolveWorkspaceOwner(access.request, access.env);
 
@@ -157,12 +170,16 @@ async function openCodexChannel(access: PlanModelAccess, taskKind: ModelTaskKind
         : primary;
 
     try {
+      const isLightCall = input.taskKind === 'suggestions';
+
+      const timeoutMs = Math.max(input.timeoutMs ?? 0, isLightCall ? CODEX_LIGHT_TIMEOUT_MS : CODEX_PLAN_TIMEOUT_MS);
+
       const text = await runServerCodexQuickCompletion({
         ownerKey: owner.ownerKey,
         prompt: input.prompt,
         model: routed.model,
         env: access.env,
-        timeoutMs: input.timeoutMs ?? (input.taskKind === 'suggestions' ? 7_500 : 120_000),
+        timeoutMs,
         retries: 0,
         onProgress: input.onProgress,
       });
@@ -171,7 +188,9 @@ async function openCodexChannel(access: PlanModelAccess, taskKind: ModelTaskKind
         return {
           ok: false,
           status: 502,
-          error: 'پاسخ کامل پلن از مدل دریافت نشد (زمان تحلیل طولانی شد یا خروجی ناقص بود). لطفاً دوباره امتحان کنید.',
+          error: isLightCall
+            ? 'پاسخ مدل برای این بخش کامل نشد.'
+            : 'زمان تحلیل مدل طولانی شد و پلن کامل تولید نشد. دوباره تلاش کنید یا درخواست را کوچک‌تر/مدل سبک‌تر انتخاب کنید.',
           code: 'upstream_error',
         };
       }
