@@ -1,10 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { parseNanoClassifierVerdict, routeTaskHybrid } from './hybrid-model-router';
-import {
-  buildWebSearchDecisionPrompt,
-  parseWebSearchDecisionJson,
-  runAiDrivenWebResearch,
-} from './unified-web-research';
+import * as unifiedWebResearch from './unified-web-research';
 import { getProductArchitectMandate } from '~/lib/common/prompts/product-architect';
 import { buildCodexOrchestratedPrompt } from '~/lib/desktop/codex-protocol';
 import { AUTO_MODEL_ID } from '~/lib/modules/llm/model-router';
@@ -15,6 +11,11 @@ import {
   type ExecutionRunSnapshot,
 } from '~/lib/orchestrator/execution-product-contract';
 import { buildPlanGenerationPrompt, parseMarkdownPlanResponse } from '~/lib/orchestrator/plan-protocol';
+import {
+  buildResearchPlannerPrompt,
+  parseResearchPlanJson,
+  PLAN_RESEARCH_AGENT_LABELS,
+} from '~/lib/orchestrator/plan-research-contract';
 import {
   buildCorpusReport,
   computeRubricMax,
@@ -97,31 +98,101 @@ describe('Benchmark Parity — Behavioral Suite', () => {
     });
   });
 
-  describe('3. AI-Driven Web Search (Zero Brittle Keyword Regexes)', () => {
-    it('runs zero searches when AI decides live search is unnecessary', async () => {
-      const onSearchQuery = vi.fn();
+  describe('3. Model-Decided Plan Research (Zero Brittle Keyword Regexes)', () => {
+    /*
+     * The single AI-decided web search was replaced by a read-only investigator
+     * fleet. The parity property being claimed is unchanged: the *model* decides
+     * whether live research is worth running, never a keyword table.
+     */
+    it('selects zero investigations when the planner decides research is unnecessary', () => {
+      const plan = parseResearchPlanJson('{"agents":[]}', true);
 
-      const result = await runAiDrivenWebResearch({
-        userPrompt: 'رنگ دکمه ثبت نام را آبی کن',
-        decideWithAi: async () => '{"shouldSearch":false,"queries":[]}',
-        onSearchQuery,
-      });
-
-      expect(result).toBeUndefined();
-      expect(onSearchQuery).not.toHaveBeenCalled();
+      expect(plan.agents).toEqual([]);
+      expect(buildResearchPlannerPrompt({ userPrompt: 'رنگ دکمه را آبی کن', hasWorkspaceFiles: true })).toContain(
+        'Never select a web agent for knowledge you already have',
+      );
     });
 
-    it('parses valid AI search decisions cleanly and rejects malformed output', () => {
+    it('accepts a valid research plan and rejects malformed or invented agent ids', () => {
       expect(
-        parseWebSearchDecisionJson(
-          '{"shouldSearch":true,"queries":["Fresha salon booking features","Booksy scheduling"]}',
-        ),
-      ).toEqual({
-        shouldSearch: true,
-        queries: ['Fresha salon booking features', 'Booksy scheduling'],
-      });
-      expect(parseWebSearchDecisionJson('not json at all')).toEqual({ shouldSearch: false, queries: [] });
-      expect(buildWebSearchDecisionPrompt('تست')).toContain('Return ONLY valid JSON');
+        parseResearchPlanJson(
+          '{"agents":[{"id":"domain-researcher","queries":["Fresha salon booking features","Booksy scheduling"],"rationale":"domain standards"}]}',
+          true,
+        ).agents,
+      ).toEqual([
+        {
+          id: 'domain-researcher',
+          queries: ['Fresha salon booking features', 'Booksy scheduling'],
+          rationale: 'domain standards',
+        },
+      ]);
+      expect(parseResearchPlanJson('not json at all', true).agents).toEqual([]);
+      expect(parseResearchPlanJson('{"agents":[{"id":"hacker"}]}', true).agents).toEqual([]);
+
+      // The workspace investigator cannot be selected against an empty workspace.
+      expect(
+        parseResearchPlanJson('{"agents":[{"id":"workspace-investigator","queries":[],"rationale":"x"}]}', false)
+          .agents,
+      ).toEqual([]);
+      expect(PLAN_RESEARCH_AGENT_LABELS['workspace-investigator']).toBeTruthy();
+    });
+
+    it('caps queries so one planning call cannot fan out into unbounded search', () => {
+      const plan = parseResearchPlanJson(
+        JSON.stringify({
+          agents: [
+            {
+              id: 'domain-researcher',
+              queries: ['salon booking obligations', 'cancellation policy rules', 'no-show handling', 'deposit flows'],
+              rationale: 'x',
+            },
+            {
+              id: 'technical-benchmark-researcher',
+              queries: ['availability api rate limits'],
+              rationale: 'y',
+            },
+            {
+              id: 'workspace-investigator',
+              queries: [],
+              rationale: 'z',
+            },
+            {
+              id: 'domain-researcher',
+              queries: ['duplicate agent'],
+              rationale: 'duplicate',
+            },
+          ],
+        }),
+        true,
+      );
+
+      expect(plan.agents.length).toBe(3);
+      expect(plan.agents[0].queries).toEqual(['salon booking obligations', 'cancellation policy rules']);
+      expect(plan.agents.filter((agent) => agent.id === 'domain-researcher').length).toBe(1);
+    });
+
+    it('drops a web agent whose queries are all too thin to search with', () => {
+      const plan = parseResearchPlanJson(
+        JSON.stringify({
+          agents: [
+            { id: 'domain-researcher', queries: ['a', 'bb', '   '], rationale: 'weak' },
+            { id: 'technical-benchmark-researcher', queries: ['valid benchmark query'], rationale: 'ok' },
+          ],
+        }),
+        false,
+      );
+
+      expect(plan.agents.map((agent) => agent.id)).toEqual(['technical-benchmark-researcher']);
+    });
+
+    it('keeps the legacy search-decision surface removed', () => {
+      // A second, parallel "should I search?" implementation would be dead weight.
+      const surface = unifiedWebResearch as unknown as Record<string, unknown>;
+      expect(surface.runAiDrivenWebResearch).toBeUndefined();
+      expect(surface.buildWebSearchDecisionPrompt).toBeUndefined();
+      expect(surface.parseWebSearchDecisionJson).toBeUndefined();
+      expect(typeof surface.enhancedWebSearch).toBe('function');
+      expect(vi.isMockFunction(surface.enhancedWebSearch as unknown)).toBe(false);
     });
   });
 

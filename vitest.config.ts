@@ -66,6 +66,7 @@ const DOM_TESTS = [
   'app/lib/persistence/chatCache.spec.ts',
   'app/lib/services/importExportService.spec.ts',
   'app/lib/security/sanitize.spec.ts',
+  'app/lib/stores/mcp-settings-sync.spec.ts',
 
   /*
    * tests/ — every suite here is UI-facing.
@@ -87,6 +88,7 @@ const DOM_TESTS = [
   'tests/unit/performance-monitor.test.ts',
   'tests/unit/starter-template-import.test.tsx',
   'tests/unit/StaticComposer.test.tsx',
+  'tests/unit/phase15-plan-section-ui.spec.tsx',
   'tests/unit/syntax-highlighter-client.test.ts',
 ];
 

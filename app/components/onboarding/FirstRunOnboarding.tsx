@@ -5,7 +5,7 @@ import { API_KEYS_UPDATED_EVENT, type ApiKeysUpdatedDetail } from '~/lib/api/api
 import { setSecureCookie } from '~/lib/api/secure-cookies';
 import { getAll, openDatabase } from '~/lib/persistence/db';
 import type { MCPConfig } from '~/lib/services/mcpService';
-import { useMCPStore } from '~/lib/stores/mcp';
+import { isUnauthenticatedError, useMCPStore } from '~/lib/stores/mcp';
 import { DEFAULT_AVATARS, DEFAULT_AVATAR, updateProfile } from '~/lib/stores/profile';
 import { providersStore, updateProviderSettings } from '~/lib/stores/settings';
 import { setTheme, themeStore } from '~/lib/stores/theme';
@@ -40,10 +40,12 @@ export function FirstRunOnboarding() {
   });
 
   const [error, setError] = useState('');
+  const [deferred, setDeferred] = useState('');
   const [saving, setSaving] = useState(false);
 
   const initializeMcp = useMCPStore((store) => store.initialize);
   const updateMcpSettings = useMCPStore((store) => store.updateSettings);
+  const saveMcpSettingsLocally = useMCPStore((store) => store.saveSettingsLocally);
   const mcpInitialized = useMCPStore((store) => store.isInitialized);
   const stepTitles = useMemo(() => ['پروفایل شما', 'اتصال هوش مصنوعی', 'سرورهای MCP', 'ظاهر برنامه'], []);
 
@@ -107,6 +109,18 @@ export function FirstRunOnboarding() {
     setOpen(false);
   };
 
+  /*
+   * Step 2 is optional and runs before the visitor necessarily has a session.
+   * Anything that only means "sign in first" is answered by keeping the JSON in
+   * localStorage and moving on; the text is shown again on the next attempt.
+   */
+  const saveMcpDeferred = (config: MCPConfig) => {
+    saveMcpSettingsLocally({ ...useMCPStore.getState().settings, mcpConfig: config });
+    setDeferred(
+      'پیکربندی MCP روی این مرورگر ذخیره شد؛ پس از ورود به حساب کاربری، از بخش تنظیمات ← سرورهای MCP اعمال می‌شود.',
+    );
+  };
+
   const saveApiKey = () => {
     const current = Cookies.get('apiKeys');
 
@@ -159,24 +173,47 @@ export function FirstRunOnboarding() {
     }
 
     if (step === 2) {
+      let config: MCPConfig;
+
       try {
-        const config = JSON.parse(mcpText) as MCPConfig;
+        config = JSON.parse(mcpText) as MCPConfig;
 
         if (!config || typeof config.mcpServers !== 'object' || config.mcpServers === null) {
-          throw new Error('Configuration must include an mcpServers object.');
+          throw new Error('پیکربندی باید شامل یک شیء mcpServers باشد.');
         }
-
-        setSaving(true);
-
-        const currentSettings = useMCPStore.getState().settings;
-        await updateMcpSettings({ ...currentSettings, mcpConfig: config });
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Could not save MCP configuration.');
-        setSaving(false);
+        setError(err instanceof Error ? err.message : 'پیکربندی MCP قابل ذخیره نیست.');
 
         return;
       }
-      setSaving(false);
+
+      const currentSettings = useMCPStore.getState().settings;
+
+      /*
+       * Untouched default: there is nothing to push, so no request and no error
+       * for a visitor who has not signed in yet.
+       */
+      if (JSON.stringify(config) === JSON.stringify(currentSettings.mcpConfig)) {
+        setDeferred('');
+      } else {
+        setSaving(true);
+
+        try {
+          await updateMcpSettings({ ...currentSettings, mcpConfig: config });
+          setDeferred('');
+        } catch (err) {
+          if (isUnauthenticatedError(err)) {
+            saveMcpDeferred(config);
+          } else {
+            setError(err instanceof Error ? err.message : 'پیکربندی MCP قابل ذخیره نیست.');
+            setSaving(false);
+
+            return;
+          }
+        }
+
+        setSaving(false);
+      }
     }
 
     if (step === 3) {
@@ -378,6 +415,9 @@ export function FirstRunOnboarding() {
               <p role="alert" className="text-sm text-red-500">
                 {error}
               </p>
+            )}
+            {deferred && !error && (
+              <p className="rounded-md bg-[#22212a] p-3 text-xs leading-5 text-[#e5c07b]">{deferred}</p>
             )}
           </div>
         )}

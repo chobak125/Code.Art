@@ -13,7 +13,7 @@ import { PendingDiscoveryHost } from './DiscoveryCard';
 import GitCloneButton from './GitCloneButton';
 import LlmErrorAlert from './LLMApiAlert';
 import type { DisplayMessage } from './Messages.client';
-import { ActivePlanHost } from './PlanArtifactCard';
+import { ActivePlanHost, activePlanStore } from './PlanArtifactCard';
 import ProgressCompilation from './ProgressCompilation';
 import { ProjectDatabaseChatAlert } from './ProjectDatabaseAlert';
 import { RepositoryWorkspaceManager } from './RepositoryWorkspaceManager';
@@ -29,6 +29,7 @@ import { Menu } from '~/components/sidebar/Menu.client';
 import type { ElementInfo } from '~/components/workbench/Inspector';
 import { WorkbenchReopenButton } from '~/components/workbench/WorkbenchReopenButton';
 import { API_KEYS_UPDATED_EVENT, type ApiKeysUpdatedDetail } from '~/lib/api/apiKeys';
+import { readModelCatalog } from '~/lib/api/model-catalog';
 import { removeSecureCookie, setSecureCookie } from '~/lib/api/secure-cookies';
 import { CODEX_CLI_MODELS, desktopStore, syncDesktopApiKeysToVault, webCodexStore } from '~/lib/desktop/codex-client';
 
@@ -186,8 +187,18 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
     const expoUrl = useStore(expoUrlAtom);
     const showWorkbench = useStore(workbenchStore.showWorkbench);
     const workbenchHasContent = useStore(hasWorkbenchContent);
+    const activePlan = useStore(activePlanStore);
     const [requestedWorkbench, setRequestedWorkbench] = useState(false);
-    const shouldLoadWorkbench = !isSavedChat || requestedWorkbench || workbenchHasContent || !showChat;
+
+    /*
+     * An open plan is workbench content of its own. Without this the "نمایش پلن"
+     * action in the plan strip only flipped `showWorkbench` and the pane stayed
+     * unmounted for a saved chat that has no files yet, i.e. exactly the state
+     * after a refresh during the planning phase.
+     */
+    const shouldLoadWorkbench =
+      !isSavedChat || requestedWorkbench || workbenchHasContent || !showChat || Boolean(activePlan);
+
     const desktop = useStore(desktopStore);
     const webCodex = useStore(webCodexStore);
 
@@ -291,9 +302,17 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
         fetch(`/api/models?providers=${encodeURIComponent(activeProviderNames)}`)
           .then((response) => response.json())
           .then((data) => {
-            const typedData = data as { modelList: ModelInfo[] };
+            const catalog = readModelCatalog(data);
 
-            const combined = [...typedData.modelList.filter((m) => m.provider !== 'CodexCLI'), ...liveCodexModels];
+            /* A rate-limited or unauthorized catalog must not empty the selector. */
+            if (!catalog) {
+              console.error('Error fetching model list: the catalog response carried no model list');
+              setModelList((prev) => (prev.length ? prev : liveCodexModels));
+
+              return;
+            }
+
+            const combined = [...catalog.filter((m) => m.provider !== 'CodexCLI'), ...liveCodexModels];
             setModelList(combined);
           })
           .catch((error) => {
@@ -319,21 +338,34 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
 
       setIsModelLoading(providerName);
 
-      let providerModels: ModelInfo[] = [];
+      let providerModels: ModelInfo[] | null = null;
 
       try {
         const response = await fetch(`/api/models/${encodeURIComponent(providerName)}`);
-        const data = await response.json();
-        providerModels = (data as { modelList: ModelInfo[] }).modelList;
+        providerModels = readModelCatalog(await response.json());
+
+        if (!providerModels) {
+          console.error('Error loading dynamic models for:', providerName, `HTTP ${response.status}`);
+        }
       } catch (error) {
         console.error('Error loading dynamic models for:', providerName, error);
       }
 
-      // Only update models for the specific provider
-      setModelList((prevModels) => {
-        const otherModels = prevModels.filter((model) => model.provider !== providerName);
-        return [...otherModels, ...providerModels];
-      });
+      /*
+       * Only a usable list may replace the provider's models. Spreading `undefined`
+       * inside the updater throws during render, which used to take the whole chat
+       * shell down on a transient 429.
+       */
+      const loadedModels = providerModels;
+
+      if (loadedModels) {
+        // Only update models for the specific provider
+        setModelList((prevModels) => [
+          ...prevModels.filter((model) => model.provider !== providerName),
+          ...loadedModels,
+        ]);
+      }
+
       setIsModelLoading(undefined);
     };
 
@@ -346,7 +378,14 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
         fetch(`/api/models/${encodeURIComponent(providerName)}`)
           .then((response) => response.json())
           .then((data) => {
-            const providerModels = (data as { modelList: ModelInfo[] }).modelList;
+            const providerModels = readModelCatalog(data);
+
+            if (!providerModels) {
+              console.error('Error loading dynamic models for:', providerName, 'response had no model list');
+
+              return;
+            }
+
             setModelList((currentModels) => [
               ...currentModels.filter((model) => model.provider !== providerName),
               ...providerModels,

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   checkIpRateLimit,
   checkScopedRateLimit,
@@ -168,6 +168,49 @@ describe('canonical rate limiting', () => {
     });
 
     expect(getTrustedClientIP(request)).toBeUndefined();
+  });
+
+  /*
+   * `react-router dev` passes the request handler no load context, so the
+   * address can only come from the served host. Without this exemption every
+   * wrapped API route answered 503 on a developer machine.
+   */
+  describe('local runtime address', () => {
+    const nodeEnv = process.env.NODE_ENV;
+
+    afterEach(() => {
+      if (nodeEnv === undefined) {
+        delete process.env.NODE_ENV;
+        return;
+      }
+
+      process.env.NODE_ENV = nodeEnv;
+    });
+
+    it('identifies a loopback caller when the dev server reports no address', () => {
+      process.env.NODE_ENV = 'development';
+
+      expect(getTrustedClientIP(new Request('http://localhost:5173/api/clarify'))).toBe('127.0.0.1');
+      expect(getTrustedClientIP(new Request('http://[::1]:5173/api/clarify'))).toBe('::1');
+      expect(getTrustedClientIP(new Request('http://192.168.1.20:5173/api/clarify'))).toBe('192.168.1.20');
+      expect(checkIpRateLimit(new Request('http://localhost:5173/api/chat'), '/api/chat').allowed).toBe(true);
+    });
+
+    it('does not treat a public host name as local just because the process is a dev one', () => {
+      process.env.NODE_ENV = 'development';
+
+      expect(getTrustedClientIP(new Request('https://codeart.example.com/api/chat'))).toBeUndefined();
+    });
+
+    it('keeps failing closed in production when no proxy address is configured', () => {
+      process.env.NODE_ENV = 'production';
+
+      expect(getTrustedClientIP(new Request('http://localhost:5173/api/clarify'))).toBeUndefined();
+      expect(checkIpRateLimit(new Request('http://localhost:5173/api/chat'), '/api/chat')).toEqual({
+        allowed: false,
+        unavailable: true,
+      });
+    });
   });
 
   it('enforces the IP budget per endpoint', () => {

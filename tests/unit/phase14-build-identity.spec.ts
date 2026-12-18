@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildCodexOrchestratedPrompt } from '~/lib/desktop/codex-protocol';
 import { serializeCanonicalRequest } from '~/lib/orchestrator/canonical-request-contract';
 import {
+  DESIGN_DIRECTION_BLOCK_MAX_CHARS,
   extractUserPaletteHexes,
   generateDesignDirection,
   peekDesignDirection,
@@ -10,7 +11,15 @@ import {
   resolveDesignDirectionForProject,
 } from '~/lib/orchestrator/design-direction';
 import { MAX_DISCOVERY_ROUNDS, shouldAskDiscoveryQuestions } from '~/lib/orchestrator/smart-discovery';
-import { getDomainStarterFiles, detectProjectDomain } from '~/lib/templates/domain-starter-library';
+import { detectProjectDomain, getInfraStarterFiles } from '~/lib/templates/domain-starter-library';
+import * as starterLibrary from '~/lib/templates/domain-starter-library';
+import {
+  DOMAIN_BLUEPRINTS,
+  DOMAIN_BLUEPRINT_MAX_CHARS,
+  renderDomainBlueprint,
+} from '~/lib/templates/domain-blueprints';
+import type { ProjectDomain } from '~/lib/templates/domain-starter-library';
+import type { StarterTemplateFile } from '~/lib/templates/codeart-shadcn-starter';
 import { buildClarifyLlmPrompt, parseDynamicDiscoveryJson } from '~/routes/api.clarify';
 
 /**
@@ -57,36 +66,94 @@ describe('domain detection', () => {
   });
 });
 
-describe('domain starter library', () => {
-  it('returns a domain-shaped shell with the shared infrastructure', () => {
-    const files = getDomainStarterFiles({ domain: 'ecommerce', rtl: true, title: 'فروشگاه من' });
-    const paths = files.map((f) => f.path);
+/**
+ * Phase 15 removed the domain-shaped seeded fixture: the starter is infrastructure
+ * only and the domain expertise is prompt content. These pins are what keeps it
+ * from creeping back — the API must not accept a domain, no `src/domain/` file may
+ * ever be written, and every detected domain must still reach the model.
+ */
+describe('infra-only starter (no seeded fake data)', () => {
+  it('seeds shared infrastructure and nothing domain-shaped', () => {
+    const files = getInfraStarterFiles({ rtl: true, title: 'فروشگاه من' });
+    const paths = files.map((f: StarterTemplateFile) => f.path);
 
     expect(paths).toContain('package.json');
     expect(paths).toContain('src/App.tsx');
-    expect(paths.some((p) => p.startsWith('src/domain/'))).toBe(true);
-
-    const app = files.find((f) => f.path === 'src/App.tsx')!;
-
-    expect(app.content).toContain('Cart');
-    expect(files.every((f) => f.content.length > 0)).toBe(true);
+    expect(paths.some((p: string) => p.startsWith('src/domain/'))).toBe(false);
+    expect(files.every((f: StarterTemplateFile) => f.content.length > 0)).toBe(true);
   });
 
-  it('keeps the general starter App for the general domain', () => {
-    const files = getDomainStarterFiles({ domain: 'general', rtl: false, title: 'My App' });
-    const paths = files.map((f) => f.path);
+  it('takes no domain argument — the seeded file set cannot vary by domain', () => {
+    expect(getInfraStarterFiles.length).toBe(0);
 
-    expect(paths).toContain('src/App.tsx');
-    expect(paths.some((p) => p.startsWith('src/domain/'))).toBe(false);
+    const shop = getInfraStarterFiles({ title: 'shop' }).map((f: StarterTemplateFile) => f.path);
+    const dash = getInfraStarterFiles({ title: 'dash' }).map((f: StarterTemplateFile) => f.path);
+
+    expect(shop).toEqual(dash);
   });
 
-  it('never ships the same shell for two different domains', () => {
-    const shop = getDomainStarterFiles({ domain: 'ecommerce', rtl: true, title: 'x' });
-    const dash = getDomainStarterFiles({ domain: 'saas_dashboard', rtl: true, title: 'x' });
-    const shopApp = shop.find((f) => f.path === 'src/App.tsx')!.content;
-    const dashApp = dash.find((f) => f.path === 'src/App.tsx')!.content;
+  it('ships a neutral shell with no invented catalog, orders or records', () => {
+    const app = getInfraStarterFiles({
+      rtl: true,
+      title: 'x',
+    }).find((f: StarterTemplateFile) => f.path === 'src/App.tsx')!;
 
-    expect(shopApp).not.toBe(dashApp);
+    expect(app.content).not.toMatch(/\bcatalog\b|\bcart\b|\borders?\b|\binvoice\b|\btoman\b|تومان/);
+    expect(app.content).toContain('useTheme');
+  });
+
+  it('keeps the deleted domain-fixture export gone', () => {
+    expect((starterLibrary as unknown as Record<string, unknown>).getDomainStarterFiles).toBeUndefined();
+  });
+});
+
+describe('domain blueprints (domain knowledge as prompt content)', () => {
+  it('covers every detectable domain with all four mandate groups', () => {
+    const domains = Object.keys(DOMAIN_BLUEPRINTS) as ProjectDomain[];
+
+    expect(domains).toContain('general');
+
+    for (const domain of domains) {
+      const blueprint = DOMAIN_BLUEPRINTS[domain];
+
+      expect(blueprint.structure.length).toBeGreaterThan(40);
+      expect(blueprint.model.length).toBeGreaterThan(0);
+      expect(blueprint.behaviors.length).toBeGreaterThan(1);
+      expect(blueprint.states.length).toBeGreaterThan(0);
+      expect(blueprint.avoid.length).toBeGreaterThan(0);
+    }
+  });
+
+  it('renders a bounded block naming the domain', () => {
+    const block = renderDomainBlueprint('booking_app');
+
+    expect(block.startsWith('<domain_blueprint domain="booking_app">')).toBe(true);
+    expect(block).toContain('</domain_blueprint>');
+    expect(block).toContain('service → day → time slot');
+    expect(block.length).toBeLessThan(DOMAIN_BLUEPRINT_MAX_CHARS);
+  });
+
+  it('holds its prompt budget for every domain, with a tag the model can parse', () => {
+    for (const domain of Object.keys(DOMAIN_BLUEPRINTS) as ProjectDomain[]) {
+      const block = renderDomainBlueprint(domain);
+
+      expect(block.length, domain).toBeLessThanOrEqual(DOMAIN_BLUEPRINT_MAX_CHARS);
+      expect(block.endsWith('</domain_blueprint>'), domain).toBe(true);
+      expect(block, domain).toContain('<domain_blueprint domain="');
+    }
+  });
+
+  it('reaches the model through the locked design direction block for every engine', () => {
+    const direction = generateDesignDirection({
+      prompt: 'یک فروشگاه آنلاین کتاب با سبد خرید بساز',
+      domain: 'ecommerce',
+      seed: 'chat-15',
+    });
+    const block = renderDesignDirectionBlock(direction);
+
+    expect(block).toContain('<domain_blueprint domain="ecommerce">');
+    expect(block).toContain('A fixed list of invented products');
+    expect(block.length).toBeLessThan(DESIGN_DIRECTION_BLOCK_MAX_CHARS);
   });
 });
 
@@ -118,7 +185,7 @@ describe('design direction generation', () => {
     expect(block).toContain('</design_direction>');
     expect(block).toContain('Project domain: dashboard/admin product');
     expect(block).toContain(direction.palette.colors.primary);
-    expect(block.length).toBeLessThan(4000);
+    expect(block.length).toBeLessThan(DESIGN_DIRECTION_BLOCK_MAX_CHARS);
   });
 
   it('extracts up to three lowercase hex swatches from the enriched prompt', () => {

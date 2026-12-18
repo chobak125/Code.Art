@@ -1,21 +1,13 @@
-import { buildGeneralAppFile, getCodeArtStarterBaseFiles, type StarterTemplateFile } from './codeart-shadcn-starter';
-import {
-  buildBookingFiles,
-  buildContentPlatformFiles,
-  buildEcommerceFiles,
-  buildInternalToolFiles,
-  buildLandingPageFiles,
-  buildPortfolioFiles,
-  buildSaasDashboardFiles,
-} from './domain-app-templates';
+import { getCodeArtShadcnStarterFiles, type StarterTemplateFile } from './codeart-shadcn-starter';
 
 /**
  * Domain-aware starter library.
  *
- * Lovable-grade product behavior: the workspace skeleton is chosen from the
- * semantic domain of the user's prompt, so an online shop never starts from a
- * dashboard shell. Detection is deterministic, offline and bilingual; when no
- * domain reaches the confidence threshold the general starter is used.
+ * The detected semantic domain decides **what the model is told to build** (see
+ * `./domain-blueprints`), never **what files get written into the workspace**.
+ * Seeding an invented catalog or fake records made every project start from the
+ * same boilerplate and kept that fiction as its data layer, so the starter is
+ * deliberately infrastructure-only for every domain.
  */
 
 export type ProjectDomain =
@@ -32,9 +24,6 @@ export interface DomainMeta {
   id: ProjectDomain;
   labelFa: string;
   labelEn: string;
-
-  /** Injected into build prompts so every engine (API and CLI) shapes the same skeleton. */
-  structureDirective: string;
 }
 
 export const DOMAIN_META: Record<ProjectDomain, DomainMeta> = {
@@ -42,57 +31,41 @@ export const DOMAIN_META: Record<ProjectDomain, DomainMeta> = {
     id: 'saas_dashboard',
     labelFa: 'داشبورد و پنل SaaS',
     labelEn: 'SaaS Dashboard',
-    structureDirective:
-      'Project domain: dashboard/admin product. Structure: persistent sidebar navigation, KPI summary cards computed from real state, one live data table with search + filters, one chart panel, working dark/light theme toggle.',
   },
   ecommerce: {
     id: 'ecommerce',
     labelFa: 'فروشگاه آنلاین',
     labelEn: 'E-commerce Store',
-    structureDirective:
-      'Project domain: online store. Structure: product catalog with category filters and search, product cards with price/availability states, a working cart (add/increase/decrease/remove with totals), checkout confirmation flow, currency formatting for the user locale.',
   },
   landing_page: {
     id: 'landing_page',
     labelFa: 'صففر فرود و معرفی محصول',
     labelEn: 'Landing / Marketing Page',
-    structureDirective:
-      'Project domain: marketing landing page. Structure: strong hero with one primary CTA wired to a real action, feature grid, pricing section with a working monthly/yearly toggle, FAQ accordion, footer. Visual identity must be distinctive, not a generic centered hero trio.',
   },
   portfolio: {
     id: 'portfolio',
     labelFa: 'نمونه‌کار و شخصی',
     labelEn: 'Portfolio / Personal Site',
-    structureDirective:
-      'Project domain: portfolio site. Structure: intro, filterable project grid (tag filters wired to state), project cards with external links, validated contact form with success feedback.',
   },
   internal_tool: {
     id: 'internal_tool',
     labelFa: 'ابزار داخلی و تیمی',
     labelEn: 'Internal Tool / CRM',
-    structureDirective:
-      'Project domain: internal team tool. Structure: master list + detail pane, working search and status filters, create-record dialog with validation, status changes persisted in app state and reflected everywhere.',
   },
   booking_app: {
     id: 'booking_app',
     labelFa: 'رزرو و نوبت‌دهی',
     labelEn: 'Booking / Scheduling',
-    structureDirective:
-      'Project domain: booking flow. Structure: a visible step sequence (service → day → time slot → details → confirm), selectable days generated from the real calendar, slot availability states, confirm dialog summarizing the selection, honest disabled states.',
   },
   content_platform: {
     id: 'content_platform',
     labelFa: 'محتوا و مقالات',
     labelEn: 'Content / Blog Platform',
-    structureDirective:
-      'Project domain: content site. Structure: article feed with search and tag filters, readable article detail (author, date, computed reading time), empty state for no results.',
   },
   general: {
     id: 'general',
     labelFa: 'عمومی',
     labelEn: 'General',
-    structureDirective:
-      'Project domain: general application. Derive the structure directly from the user request; do not force dashboard/store conventions that were not asked for.',
   },
 };
 
@@ -111,8 +84,8 @@ const DOMAIN_SIGNALS: Array<{ domain: Exclude<ProjectDomain, 'general'>; signals
     domain: 'ecommerce',
     signals: [
       { pattern: /(?:فروشگاه|سبد خرید|checkout|ecommerce|\bstore\b)/i, weight: 3 },
-      { pattern: /(?:محصول|خرید|پرداخت|سفارش|تسویه|\bproduct\b|\bcart\b|\bpricing plan sell\b)/i, weight: 2 },
-      { pattern: /(?:\bshop\b|\bbuy\b|\border\b|\bseller\b|\bmerchant\b|کالای|کالا)/i, weight: 1 },
+      { pattern: /(?:محصول|خرید|فروش|پرداخت|سفارش|تسویه|\bproduct\b|\bcart\b|\bpricing plan sell\b)/i, weight: 2 },
+      { pattern: /(?:\bshop\b|\bbuy\b|\border\b|\bseller\b|\bmerchant\b|کالای|کالا|قطعه|کاتالوگ)/i, weight: 1 },
     ],
   },
   {
@@ -178,8 +151,20 @@ const DOMAIN_TIE_ORDER: ProjectDomain[] = [
 
 const DOMAIN_THRESHOLD = 3;
 
+/**
+ * Normalizes the text the signals run against: Persian/Arabic letter variants
+ * and the ZWNJ that splits most compound Persian words (`می‌شود`, `نوبت‌دهی`).
+ * Without this, perfectly on-domain prompts score zero.
+ */
+function normalizeDomainText(prompt: string): string {
+  return prompt
+    .replace(/[\u200c\u200f\u200e\u0640]/g, '')
+    .replace(/[\u064a\u0643]/g, (ch) => (ch === '\u064a' ? '\u06cc' : '\u06a9'))
+    .replace(/[\u0622\u0623\u0625]/g, '\u0627');
+}
+
 export function detectProjectDomain(prompt: string): ProjectDomain {
-  const clean = prompt.trim();
+  const clean = normalizeDomainText(prompt.trim());
 
   if (!clean) {
     return 'general';
@@ -216,39 +201,25 @@ export function detectProjectDomain(prompt: string): ProjectDomain {
   return bestDomain;
 }
 
-export interface DomainStarterOptions {
-  domain: ProjectDomain;
+export interface InfraStarterOptions {
   rtl?: boolean;
   title?: string;
 }
 
-const DOMAIN_BUILDERS: Record<
-  Exclude<ProjectDomain, 'general'>,
-  (o: { rtl: boolean; title: string }) => StarterTemplateFile[]
-> = {
-  saas_dashboard: buildSaasDashboardFiles,
-  ecommerce: buildEcommerceFiles,
-  landing_page: buildLandingPageFiles,
-  portfolio: buildPortfolioFiles,
-  internal_tool: buildInternalToolFiles,
-  booking_app: buildBookingFiles,
-  content_platform: buildContentPlatformFiles,
-};
-
 /**
- * Returns the full file set for a domain: shared infrastructure from the
- * CodeArt starter base + a domain-shaped application shell. `general` keeps
- * the plain starter App so existing behavior is preserved exactly.
+ * The starter file set: shared infrastructure only — build config, token layer,
+ * design-system primitives, theme provider and one neutral application shell.
+ *
+ * No domain entities, no invented records, no pre-written screens. Everything
+ * domain-specific reaches the model as a prompt blueprint through the locked
+ * design direction block, so the first real turn designs the product instead of
+ * decorating a fixture.
+ *
+ * There is intentionally **one** starter implementation: this is the
+ * domain-library-facing name for the shadcn starter factory, not a copy of it.
+ * The signature carries no `domain` on purpose — the domain must not be able to
+ * change the seeded files.
  */
-export function getDomainStarterFiles(options: DomainStarterOptions): StarterTemplateFile[] {
-  const rtl = options.rtl ?? true;
-  const title = (options.title || (rtl ? 'اپلیکیشن CodeArt' : 'CodeArt App')).replace(/[<>]/g, '').slice(0, 80);
-  const base = getCodeArtStarterBaseFiles({ rtl, title });
-  const builder = DOMAIN_BUILDERS[options.domain as Exclude<ProjectDomain, 'general'>];
-
-  if (!builder) {
-    return [...base, buildGeneralAppFile({ rtl, title })];
-  }
-
-  return [...base, ...builder({ rtl, title })];
+export function getInfraStarterFiles(options: InfraStarterOptions = {}): StarterTemplateFile[] {
+  return getCodeArtShadcnStarterFiles(options);
 }

@@ -163,6 +163,14 @@ function consume(key: string, rule: RateLimitRule, now: number): RateLimitDecisi
 }
 
 /**
+ * Bucket used for a local dev server whose host is not an IP literal.
+ *
+ * Every request of a dev session comes from the same machine anyway, so a
+ * single shared bucket is the honest identity, not a shortcut.
+ */
+const LOCAL_RUNTIME_ADDRESS = '127.0.0.1';
+
+/**
  * Extracts the trusted client address.
  *
  * A caller-supplied forwarding header is never trusted unless an operator has
@@ -185,10 +193,76 @@ export function getTrustedClientIP(request: Request, context?: unknown): string 
   }
 
   if (process.env.BUG_REPORT_TRUSTED_IP_HEADER === 'x-real-ip') {
-    return normalizeIpAddress(request.headers.get('x-real-ip'));
+    const forwarded = normalizeIpAddress(request.headers.get('x-real-ip'));
+
+    if (forwarded) {
+      return forwarded;
+    }
   }
 
-  return undefined;
+  return getLocalRuntimeAddress(request);
+}
+
+/**
+ * Address of a request served by a local runtime (the `react-router dev`
+ * server, `vite preview`, or the desktop shell's embedded handler).
+ *
+ * `react-router dev` hands the request handler no load context at all, so
+ * neither `clientAddress` nor a Cloudflare `ExecutionContext` exists there. The
+ * limiter used to treat that as "the caller cannot be identified" and fail
+ * closed, which answered *every* wrapped API route with a 503 and made the local
+ * development server unusable — a chat prompt never reached its engine.
+ *
+ * A dev machine has no anonymous-internet callers to defend against, so the
+ * host that is already serving the request is a trustworthy identity. Production
+ * keeps the fail-closed rule: an unreachable address there means a misconfigured
+ * proxy, which is exactly the case the budgets must not paper over.
+ */
+function getLocalRuntimeAddress(request: Request): string | undefined {
+  if (process.env.NODE_ENV === 'production') {
+    return undefined;
+  }
+
+  let hostname: string;
+
+  try {
+    hostname = new URL(request.url).hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  } catch {
+    return undefined;
+  }
+
+  return isTrustedLocalHost(hostname) ? (normalizeIpAddress(hostname) ?? LOCAL_RUNTIME_ADDRESS) : undefined;
+}
+
+/**
+ * Loopback and private ranges only: a publicly reachable host name is never
+ * treated as local, even when the process is not marked as production.
+ */
+function isTrustedLocalHost(hostname: string): boolean {
+  if (!hostname) {
+    return false;
+  }
+
+  if (hostname === 'localhost' || hostname.endsWith('.localhost')) {
+    return true;
+  }
+
+  const octets = hostname.split('.').map((part) => Number(part));
+
+  if (octets.length === 4 && octets.every((part) => Number.isInteger(part) && part >= 0 && part <= 255)) {
+    const [first, second] = octets as [number, number, number, number];
+
+    return (
+      first === 127 ||
+      first === 10 ||
+      (first === 172 && second >= 16 && second <= 31) ||
+      (first === 192 && second === 168) ||
+      (first === 169 && second === 254)
+    );
+  }
+
+  /* IPv6 loopback, unique-local (fc00::/7) and link-local (fe80::/10). */
+  return hostname === '::1' || /^f[cd][0-9a-f]{2}:/i.test(hostname) || /^fe80:/i.test(hostname);
 }
 
 function normalizeIpAddress(value: string | null): string | undefined {

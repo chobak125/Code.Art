@@ -6,6 +6,7 @@ import {
   type VerificationEvidenceRecord,
   type VerificationState,
 } from '~/lib/orchestrator/browser-verification';
+import type { DesignDirection } from '~/lib/orchestrator/design-direction';
 import type { PreviewQualityReport } from '~/lib/orchestrator/preview-quality';
 import { formatStaticAuditForAutoHeal, runStaticCodeAudit } from '~/lib/quality/static-code-audit';
 import { upsertActivityEntry } from '~/lib/stores/activityTimeline';
@@ -14,7 +15,7 @@ import {
   detectIsPersianPrompt,
   type StarterTemplateFile,
 } from '~/lib/templates/codeart-shadcn-starter';
-import { detectProjectDomain, DOMAIN_META, getDomainStarterFiles } from '~/lib/templates/domain-starter-library';
+import { detectProjectDomain, DOMAIN_META, getInfraStarterFiles } from '~/lib/templates/domain-starter-library';
 import { fetchWithRetry } from '~/utils/retry';
 import { selectStarterTemplate } from '~/utils/selectStarterTemplate';
 
@@ -55,8 +56,11 @@ export function hasProjectSourceFiles(filePaths: string[]): boolean {
 /**
  * Unified starter seeding decision shared by BOTH API providers and Codex CLI.
  * Ensures empty or broken (`package.json`-only) workspaces receive the offline
- * CodeArt starter, shaped by the semantic domain of the user's request so an
- * online shop, a dashboard and a landing page never start from the same shell.
+ * CodeArt starter. The seed is infrastructure only — build config, token layer,
+ * design-system primitives and a neutral shell. The detected semantic domain is
+ * returned so the build prompt can carry the matching domain blueprint; it never
+ * decides which application files are written, because pre-written fake domain
+ * data is what made every generated product look identical.
  */
 export async function resolveUnifiedStarterFiles(options: {
   existingFilePaths: string[];
@@ -76,8 +80,7 @@ export async function resolveUnifiedStarterFiles(options: {
   const rtl = detectIsPersianPrompt(options.userPrompt);
   const domain = detectProjectDomain(options.userPrompt);
 
-  const files = getDomainStarterFiles({
-    domain,
+  const files = getInfraStarterFiles({
     rtl,
     title: selection.title || options.userPrompt.slice(0, 60),
   });
@@ -182,8 +185,26 @@ export async function runUnifiedPostBuildAudit(input: {
 
   /** Test evidence observed for this turn; recorded separately. */
   testState?: VerificationState;
+
+  /**
+   * Locked project identity. When supplied, the static gate also enforces
+   * design adherence (token layer, no inline overrides, no re-implemented
+   * primitives) on the files this turn touched.
+   */
+  designDirection?: DesignDirection;
+
+  /**
+   * Paths written during the current turn. Design adherence never rewrites a
+   * project that was built before the identity was locked, so a small follow-up
+   * edit cannot trigger a full visual refactor.
+   */
+  changedPaths?: string[];
 }): Promise<UnifiedPostBuildAuditReport> {
-  const staticResult = runStaticCodeAudit(input.files);
+  const staticResult = runStaticCodeAudit(
+    input.files,
+    input.designDirection ? { direction: input.designDirection, scopePaths: input.changedPaths } : undefined,
+  );
+
   const diagnostics: string[] = [];
 
   if (!staticResult.passed) {
